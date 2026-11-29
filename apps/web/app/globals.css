@@ -150,6 +150,12 @@
   html {
     @apply font-sans;
   }
+  details.hud-accordion > summary {
+    list-style: none;
+  }
+  details.hud-accordion > summary::-webkit-details-marker {
+    display: none;
+  }
 }
 
 @layer utilities {

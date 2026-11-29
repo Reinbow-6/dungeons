@@ -16,7 +16,7 @@ import {
 import {
   FlameIcon,
   HeartPulseIcon,
-  PanelLeftIcon,
+  MenuIcon,
   PanelRightIcon,
   PauseIcon,
   ShieldIcon,
@@ -38,11 +38,11 @@ import { GameSidebar } from "@/components/game/game-sidebar";
 import { HybridCheckCard } from "@/components/game/hybrid-check-card";
 import { TensionMeter } from "@/components/game/tension-meter";
 import { extractTurnOutcomeSummary } from "@/components/game/tool-parts";
+import { WelcomeScreen } from "@/components/game/welcome-screen";
 import { PromptForm, type PromptFormHandle } from "@/components/prompt-form";
 import { QuestionCard } from "@/components/question-card";
 import { SoundToggle } from "@/components/sound-toggle";
 import { StatusIcon } from "@/components/status-icon";
-import { Suggestions } from "@/components/suggestions";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
   Alert,
@@ -51,14 +51,6 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Message, MessageContent } from "@/components/ui/message";
 import {
   MessageScroller,
@@ -138,7 +130,7 @@ function LiveTurnStatus({ status }: { status: "submitted" | "streaming" }) {
   return (
     <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
       <div className="flex items-center gap-2">
-        <span className="size-1.5 animate-pulse rounded-full bg-amber-400" />
+        <span className="size-1.5 animate-pulse rounded-full bg-primary" />
         <span>
           {status === "submitted"
             ? "El DM está resolviendo reglas y pensando…"
@@ -218,12 +210,10 @@ const SIDEBAR_PREFS_STORAGE_KEY = "dungeons:sidebar-prefs:v1";
 const SIDEBAR_PREFS_CHANGED_EVENT = "dungeons:sidebar-prefs-changed";
 
 interface SidebarPrefs {
-  campaignOpen: boolean;
   hudOpen: boolean;
 }
 
 const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = Object.freeze({
-  campaignOpen: false,
   hudOpen: false,
 });
 
@@ -241,8 +231,6 @@ function normalizeSidebarPrefs(raw: unknown): SidebarPrefs {
   }
   const obj = raw as Record<string, unknown>;
   return {
-    campaignOpen:
-      typeof obj.campaignOpen === "boolean" ? obj.campaignOpen : false,
     hudOpen: typeof obj.hudOpen === "boolean" ? obj.hudOpen : false,
   };
 }
@@ -363,29 +351,22 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     null,
   );
   const promptFormRef = React.useRef<PromptFormHandle | null>(null);
-  // HUD lateral derecho y panel de campañas izquierdo colapsados por defecto (persistidos)
+  // HUD lateral derecho persistido; drawer de campañas efímero
   const sidebarPrefs = React.useSyncExternalStore(
     subscribeSidebarPrefs,
     getSidebarSnapshot,
     getSidebarServerSnapshot,
   );
   const sidebarOpen = sidebarPrefs.hudOpen;
-  const campaignSidebarOpen = sidebarPrefs.campaignOpen;
+  const [campaignSidebarOpen, setCampaignSidebarOpen] = React.useState(false);
+  const campaignSidebarOpenRef = React.useRef(campaignSidebarOpen);
+  React.useEffect(() => {
+    campaignSidebarOpenRef.current = campaignSidebarOpen;
+  }, [campaignSidebarOpen]);
   const setSidebarOpen = React.useCallback(
     (value: boolean | ((prev: boolean) => boolean)) => {
       writeSidebarPrefs((prev) => ({
-        ...prev,
         hudOpen: typeof value === "function" ? value(prev.hudOpen) : value,
-      }));
-    },
-    [],
-  );
-  const setCampaignSidebarOpen = React.useCallback(
-    (value: boolean | ((prev: boolean) => boolean)) => {
-      writeSidebarPrefs((prev) => ({
-        ...prev,
-        campaignOpen:
-          typeof value === "function" ? value(prev.campaignOpen) : value,
       }));
     },
     [],
@@ -639,50 +620,6 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     [fetchAdventurePacks],
   );
 
-  React.useEffect(() => {
-    function handleShortcut(event: KeyboardEvent) {
-      if (event.altKey && event.key.toLowerCase() === "h") {
-        event.preventDefault();
-        const next = !getSidebarSnapshot().hudOpen;
-        setSidebarOpen(next);
-        playSoundRef.current(next ? "overlay.open" : "overlay.close");
-      } else if (event.altKey && event.key.toLowerCase() === "c") {
-        event.preventDefault();
-        const next = !getSidebarSnapshot().campaignOpen;
-        setCampaignSidebarOpen(next);
-        playSoundRef.current(next ? "overlay.open" : "overlay.close");
-        if (next) {
-          void fetchCampaignsList();
-          void fetchAdventurePacks();
-        }
-      } else if (
-        event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        event.key >= "1" &&
-        event.key <= "4"
-      ) {
-        const idx = Number(event.key) - 1;
-        const targetId = partyIdsRef.current[idx];
-        if (targetId && partyIdsRef.current.length > 1) {
-          event.preventDefault();
-          playSoundRef.current("interaction.subtle");
-          setSelectedActorId(targetId);
-        }
-      } else if (event.key === "Escape" && !event.defaultPrevented) {
-        const current = getSidebarSnapshot();
-        if (current.hudOpen || current.campaignOpen) {
-          playSoundRef.current("overlay.close");
-          writeSidebarPrefs(() => ({ campaignOpen: false, hudOpen: false }));
-        }
-      }
-    }
-    window.addEventListener("keydown", handleShortcut);
-    return () => {
-      window.removeEventListener("keydown", handleShortcut);
-    };
-  }, [fetchAdventurePacks, fetchCampaignsList, setCampaignSidebarOpen, setSidebarOpen]);
-
   const {
     messages,
     setMessages,
@@ -725,6 +662,52 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   React.useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  React.useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      if (event.altKey && event.key.toLowerCase() === "h") {
+        if (messagesRef.current.length === 0) return;
+        event.preventDefault();
+        const next = !getSidebarSnapshot().hudOpen;
+        setSidebarOpen(next);
+        playSoundRef.current(next ? "overlay.open" : "overlay.close");
+      } else if (event.altKey && event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        const next = !campaignSidebarOpenRef.current;
+        setCampaignSidebarOpen(next);
+        playSoundRef.current(next ? "overlay.open" : "overlay.close");
+        if (next) {
+          void fetchCampaignsList();
+          void fetchAdventurePacks();
+        }
+      } else if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.key >= "1" &&
+        event.key <= "4"
+      ) {
+        const idx = Number(event.key) - 1;
+        const targetId = partyIdsRef.current[idx];
+        if (targetId && partyIdsRef.current.length > 1) {
+          event.preventDefault();
+          playSoundRef.current("interaction.subtle");
+          setSelectedActorId(targetId);
+        }
+      } else if (event.key === "Escape" && !event.defaultPrevented) {
+        const current = getSidebarSnapshot();
+        if (current.hudOpen || campaignSidebarOpenRef.current) {
+          playSoundRef.current("overlay.close");
+          writeSidebarPrefs(() => ({ hudOpen: false }));
+          setCampaignSidebarOpen(false);
+        }
+      }
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => {
+      window.removeEventListener("keydown", handleShortcut);
+    };
+  }, [fetchAdventurePacks, fetchCampaignsList, setSidebarOpen]);
 
   const lastCombatTurnKeyRef = React.useRef<string | null>(null);
 
@@ -1085,9 +1068,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     );
     setPausedMode(false);
     setPausedQueue([]);
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setCampaignSidebarOpen(false);
-    }
+    setCampaignSidebarOpen(false);
     playSound("navigation.forward");
     void fetchCampaignsList();
   }
@@ -1430,6 +1411,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   }
 
   const isBusy = status === "submitted" || status === "streaming";
+  const hasActiveConversation = messages.length > 0;
   const lastMessage = messages.at(-1);
   const currentScene = gameState ? gameState.scenes[gameState.sceneId] : undefined;
   const activePack = adventurePack ?? AGUAS_QUIETAS_PACK;
@@ -1634,35 +1616,25 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                 void fetchAdventurePacks();
               }
             }}
-            title="Campañas (Alt+C)"
-            aria-label="Abrir panel de campañas (Alt+C)"
+            title="Menú de campañas (Alt+C)"
+            aria-label="Abrir menú de campañas (Alt+C)"
             aria-controls="campaign-list-sidebar"
             aria-expanded={campaignSidebarOpen}
             className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "inline-flex size-7 shrink-0 items-center justify-center rounded-none border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               campaignSidebarOpen
                 ? "border-primary bg-primary/10 text-primary"
                 : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
             )}
           >
-            <PanelLeftIcon className="size-3.5 shrink-0" />
-            <span
-              className={cn(
-                "hidden",
-                partyChars.length > 1 ? "xl:inline" : "lg:inline",
-              )}
-            >
-              Campañas
-            </span>
+            <MenuIcon className="size-4 shrink-0" />
           </button>
-
-          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
 
           <Link
             href="/"
             className="flex shrink-0 items-center gap-1.5 transition-opacity hover:opacity-85"
           >
-            <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-none border border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-none border border-primary/40 bg-primary/10 text-primary">
               <FlameIcon className="size-3.5" />
             </span>
             <span className="hidden font-serif text-sm font-semibold tracking-tight text-foreground min-[360px]:inline sm:text-base">
@@ -1672,26 +1644,30 @@ export function Chat({ models }: { models: GatewayModel[] }) {
 
           <AuthButton className="h-7 rounded-none px-2 text-xs" />
 
-          <span
-            aria-hidden="true"
-            className="hidden h-4 w-px shrink-0 bg-border md:inline-block"
-          />
+          {hasActiveConversation && (
+            <>
+              <span
+                aria-hidden="true"
+                className="hidden h-4 w-px shrink-0 bg-border md:inline-block"
+              />
 
-          <div className="hidden min-w-0 items-center gap-2 md:flex">
-            <span className="truncate font-serif text-sm font-medium text-foreground">
-              {currentScene?.titleEs ?? activeAdventureTitle}
-            </span>
-            {questProgress && (
-              <span className="hidden shrink-0 rounded-none border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground lg:inline-flex">
-                Etapa {questProgress.currentStageIndex + 1}/
-                {questProgress.quest.stages.length}
-              </span>
-            )}
-          </div>
+              <div className="hidden min-w-0 items-center gap-2 md:flex">
+                <span className="truncate font-serif text-sm font-medium text-foreground">
+                  {currentScene?.titleEs ?? activeAdventureTitle}
+                </span>
+                {questProgress && (
+                  <span className="hidden shrink-0 rounded-none border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground lg:inline-flex">
+                    Etapa {questProgress.currentStageIndex + 1}/
+                    {questProgress.quest.stages.length}
+                  </span>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-          {activeChar && gameState && (
+          {hasActiveConversation && activeChar && gameState && (
             <button
               type="button"
               onClick={() => {
@@ -1769,31 +1745,33 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             </Button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              const next = !sidebarOpen;
-              setSidebarOpen(next);
-              playSound(next ? "overlay.open" : "overlay.close");
-            }}
-            title="Ver ficha completa, conjuros, memoria y rollback (Alt+H)"
-            aria-label="Abrir panel de ficha (Alt+H)"
-            aria-controls="campaign-hud-panel"
-            aria-expanded={sidebarOpen}
-            className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              sidebarOpen
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-            )}
-          >
-            <PanelRightIcon className="size-3.5 shrink-0" />
-            <span className="hidden lg:inline">Ficha</span>
-          </button>
+          {hasActiveConversation && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !sidebarOpen;
+                setSidebarOpen(next);
+                playSound(next ? "overlay.open" : "overlay.close");
+              }}
+              title="Ver ficha y diario de campaña (Alt+H)"
+              aria-label="Abrir panel de ficha (Alt+H)"
+              aria-controls="campaign-hud-panel"
+              aria-expanded={sidebarOpen}
+              className={cn(
+                "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                sidebarOpen
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+              )}
+            >
+              <PanelRightIcon className="size-3.5 shrink-0" />
+              <span className="hidden lg:inline">Ficha</span>
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Shell de 3 zonas: flujo izquierdo + columna editorial + flujo derecho */}
+      {/* Shell principal: drawer modal izquierdo + columna central + HUD derecho */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <CampaignSidebar
           open={campaignSidebarOpen}
@@ -1804,6 +1782,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           presets={presets}
           adventurePacks={adventurePacks}
           selectedAdventureId={selectedAdventureId}
+          showDevMeta={settings.showDevEventLog}
           onSelectAdventure={(id) => {
             setSelectedAdventureId(id);
           }}
@@ -1821,7 +1800,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           className="relative mx-auto flex min-h-0 min-w-0 flex-1 flex-col"
         >
           {/* Party HUD estilo RPG apilado en el margen derecho */}
-          {partyHudOpen && !sidebarOpen && activeChar && gameState && (
+          {hasActiveConversation &&
+            partyHudOpen &&
+            !sidebarOpen &&
+            activeChar &&
+            gameState && (
             <aside
               aria-label="Estado del grupo"
               className="pointer-events-auto absolute right-3 top-3 z-20 hidden w-48 flex-col gap-1 sm:flex"
@@ -1921,63 +1904,36 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               )}
             </aside>
           )}
-          {messages.length === 0 ? (
-            <div className="flex min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-              <Empty className="m-auto max-w-2xl rounded-none border-none p-4 sm:p-8">
-                <EmptyHeader className="max-w-lg">
-                  <span className="inline-flex items-center gap-1.5 rounded-none border border-amber-500/25 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                    SRD 5.2.1 · {gameState?.ruleset ?? "5e-full"} · Motor determinista · Voz STT
-                  </span>
-                  <EmptyTitle className="mt-2 font-serif text-3xl font-semibold tracking-tight">
-                    <h1>{activeAdventureTitle}</h1>
-                  </EmptyTitle>
-                  <EmptyDescription className="text-[14px] leading-relaxed">
-                    Crónica interactiva 5e asistida por motor determinista. Escribí,
-                    dictá con el micrófono o abrí el panel lateral (
-                    <KbdGroup>
-                      <Kbd>Alt</Kbd>
-                      <span>+</span>
-                      <Kbd>H</Kbd>
-                    </KbdGroup>
-                    ) para elegir ficha o modo híbrido.
-                  </EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent className="max-w-xl">
-                  <Suggestions
-                    onStartCampaign={() => {
-                      void handleStartCampaignIntro();
-                    }}
-                    onSelect={(prompt) => {
-                      void submitPrompt(prompt);
-                    }}
-                    presets={presets}
-                    adventurePack={adventurePack}
-                    adventurePacks={adventurePacks}
-                    selectedAdventureId={selectedAdventureId}
-                    onSelectAdventure={(id) => {
-                      setSelectedAdventureId(id);
-                    }}
-                    onStartLocalParty={async (
-                      party,
-                      mode,
-                      ruleset,
-                      adventureId,
-                    ) => {
-                      const createdId = await handleNewCampaign(
-                        party,
-                        mode,
-                        ruleset,
-                        adventureId,
-                      );
-                      if (createdId) {
-                        await handleStartCampaignIntro(createdId);
-                      }
-                    }}
-                    disabled={isBusy || seedingIntro}
-                  />
-                </EmptyContent>
-              </Empty>
-            </div>
+          {!hasActiveConversation ? (
+            <WelcomeScreen
+              campaigns={campaignsList}
+              presets={presets}
+              adventurePacks={adventurePacks}
+              selectedAdventureId={selectedAdventureId}
+              onSelectAdventure={(id) => {
+                setSelectedAdventureId(id);
+              }}
+              onImportPack={handleImportPack}
+              onResumeCampaign={handleSelectCampaign}
+              onOpenCampaignsDrawer={() => {
+                setCampaignSidebarOpen(true);
+                void fetchCampaignsList();
+                void fetchAdventurePacks();
+              }}
+              onLaunchCampaign={async (party, mode, ruleset, adventureId) => {
+                const createdId = await handleNewCampaign(
+                  party,
+                  mode,
+                  ruleset,
+                  adventureId,
+                );
+                if (createdId) {
+                  await handleStartCampaignIntro(createdId);
+                }
+              }}
+              disabled={isBusy || seedingIntro}
+              errorMessage={error?.message ?? null}
+            />
           ) : (
             <MessageScrollerProvider autoScroll>
               <MessageScroller className="relative flex-1">
@@ -2019,7 +1975,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                           };
                         } else if (idx === firstAssistantIndex && currentScene) {
                           sceneHeader = {
-                            microLabel: `${activePack.titleEs.toUpperCase()} · ${gameState?.ruleset.toUpperCase() ?? "5E-FULL"}`,
+                            microLabel: `${activePack.titleEs.toUpperCase()} · ${settings.showDevEventLog ? (gameState?.ruleset.toUpperCase() ?? "5E-FULL") : "INICIO"}`,
                             title: currentScene.titleEs,
                           };
                         }
@@ -2162,10 +2118,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                           messageId={`paused-${entry.id}`}
                         >
                           <div className="flex justify-end">
-                            <div className="w-full max-w-[88%] rounded-none border border-dashed border-amber-500/45 bg-amber-500/[0.04] px-3.5 py-2.5 sm:max-w-[78%]">
+                            <div className="w-full max-w-[88%] rounded-none border border-dashed border-primary/45 bg-primary/[0.04] px-3.5 py-2.5 sm:max-w-[78%]">
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex min-w-0 items-center gap-1.5">
-                                  <span className="truncate text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                  <span className="truncate text-xs font-semibold text-primary">
                                     {speakerChar?.name ?? entry.actorId}
                                   </span>
                                   {speakerChar?.playerName && (
@@ -2173,7 +2129,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                                       {speakerChar.playerName}
                                     </span>
                                   )}
-                                  <span className="inline-flex items-center gap-1 rounded-none border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-700 dark:text-amber-300">
+                                  <span className="inline-flex items-center gap-1 rounded-none border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9.5px] font-medium text-primary">
                                     <PauseIcon className="size-2.5" />
                                     En pausa
                                   </span>
@@ -2263,94 +2219,96 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             </MessageScrollerProvider>
           )}
 
-          {/* Dock inferior recto */}
-          <div className="mx-auto w-full max-w-[700px] shrink-0 px-4 pb-4 pt-2 sm:px-6 sm:pb-5">
-            {(error || ttsPlayer.error) && (
-              <div className="mb-2 flex flex-col gap-2">
-                {error && (
-                  <Alert variant="destructive" className="rounded-none">
-                    <AlertTitle>Error en la solicitud</AlertTitle>
-                    <AlertDescription>{error.message}</AlertDescription>
-                  </Alert>
-                )}
-                {ttsPlayer.error && (
-                  <Alert variant="destructive" className="rounded-none">
-                    <AlertTitle>Error de audio (TTS)</AlertTitle>
-                    <AlertDescription>{ttsPlayer.error}</AlertDescription>
-                    <AlertAction>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label="Cerrar alerta de audio"
-                        onClick={ttsPlayer.clearError}
-                        className="rounded-none"
-                      >
-                        <XIcon className="size-3.5" />
-                      </Button>
-                    </AlertAction>
-                  </Alert>
-                )}
-              </div>
-            )}
-            <div className="flex flex-col rounded-none">
-              {(showContextMeter ||
-                (showTensionMeter && gameState) ||
-                activeTurnStatus !== null) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x border-t border-border bg-card/70 px-2.5 py-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {showContextMeter && (
-                      <ContextMeter messages={messages} isBusy={isBusy} />
-                    )}
-                    {showTensionMeter && gameState && (
-                      <TensionMeter
-                        state={gameState}
-                        events={events}
-                        adventurePack={adventurePack}
-                        pendingPlayerRoll={Boolean(
-                          pendingDeclareCheck || pendingQuestion,
-                        )}
-                        isStreaming={isBusy}
-                      />
-                    )}
-                  </div>
-                  {activeTurnStatus && (
-                    <LiveTurnStatus status={activeTurnStatus} />
+          {/* Dock inferior recto (oculto en pantalla de bienvenida) */}
+          {hasActiveConversation && (
+            <div className="mx-auto w-full max-w-[700px] shrink-0 px-4 pb-4 pt-2 sm:px-6 sm:pb-5">
+              {(error || ttsPlayer.error) && (
+                <div className="mb-2 flex flex-col gap-2">
+                  {error && (
+                    <Alert variant="destructive" className="rounded-none">
+                      <AlertTitle>Error en la solicitud</AlertTitle>
+                      <AlertDescription>{error.message}</AlertDescription>
+                    </Alert>
+                  )}
+                  {ttsPlayer.error && (
+                    <Alert variant="destructive" className="rounded-none">
+                      <AlertTitle>Error de audio (TTS)</AlertTitle>
+                      <AlertDescription>{ttsPlayer.error}</AlertDescription>
+                      <AlertAction>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Cerrar alerta de audio"
+                          onClick={ttsPlayer.clearError}
+                          className="rounded-none"
+                        >
+                          <XIcon className="size-3.5" />
+                        </Button>
+                      </AlertAction>
+                    </Alert>
                   )}
                 </div>
               )}
-              <PromptForm
-                formRef={promptFormRef}
-                models={models}
-                model={effectiveModel}
-                lockedModelIds={lockedModelIds}
-                onModelChange={(nextModel) => {
-                  updateSettings({ textModel: nextModel });
-                }}
-                isBusy={isBusy}
-                gameState={gameState}
-                activeActorId={activeActorId}
-                pausedMode={pausedMode}
-                onTogglePausedMode={() => setPausedMode((prev) => !prev)}
-                pausedCount={pausedQueue.length}
-                onFlushPaused={handleFlushPaused}
-                onClearPaused={() => setPausedQueue([])}
-                onSubmit={(text) => {
-                  setStreamingIntroId(null);
-                  void submitPrompt(text);
-                }}
-                onStop={() => {
-                  playSound("interaction.tap");
-                  stop();
-                }}
-              />
+              <div className="flex flex-col rounded-none">
+                {(showContextMeter ||
+                  (showTensionMeter && gameState) ||
+                  activeTurnStatus !== null) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x border-t border-border bg-card/70 px-2.5 py-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {showContextMeter && (
+                        <ContextMeter messages={messages} isBusy={isBusy} />
+                      )}
+                      {showTensionMeter && gameState && (
+                        <TensionMeter
+                          state={gameState}
+                          events={events}
+                          adventurePack={adventurePack}
+                          pendingPlayerRoll={Boolean(
+                            pendingDeclareCheck || pendingQuestion,
+                          )}
+                          isStreaming={isBusy}
+                        />
+                      )}
+                    </div>
+                    {activeTurnStatus && (
+                      <LiveTurnStatus status={activeTurnStatus} />
+                    )}
+                  </div>
+                )}
+                <PromptForm
+                  formRef={promptFormRef}
+                  models={models}
+                  model={effectiveModel}
+                  lockedModelIds={lockedModelIds}
+                  onModelChange={(nextModel) => {
+                    updateSettings({ textModel: nextModel });
+                  }}
+                  isBusy={isBusy}
+                  gameState={gameState}
+                  activeActorId={activeActorId}
+                  pausedMode={pausedMode}
+                  onTogglePausedMode={() => setPausedMode((prev) => !prev)}
+                  pausedCount={pausedQueue.length}
+                  onFlushPaused={handleFlushPaused}
+                  onClearPaused={() => setPausedQueue([])}
+                  onSubmit={(text) => {
+                    setStreamingIntroId(null);
+                    void submitPrompt(text);
+                  }}
+                  onStop={() => {
+                    playSound("interaction.tap");
+                    stop();
+                  }}
+                />
+              </div>
             </div>
-          </div>
+          )}
         </main>
 
         {/* HUD Lateral colapsable (acoplado en desktop lg+, drawer en móvil) */}
         <GameSidebar
-          open={sidebarOpen}
+          open={hasActiveConversation && sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           campaignId={campaignId}
           sessionNumber={sessionNumber}
@@ -2361,6 +2319,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           memoryFacts={memoryFacts}
           presets={presets}
           activeActorId={activeActorId}
+          showDevEventLog={settings.showDevEventLog}
           onSelectActor={(actorId) => setSelectedActorId(actorId)}
           onAddPartyMember={handleAddPartyMember}
           onRemovePartyMember={handleRemovePartyMember}

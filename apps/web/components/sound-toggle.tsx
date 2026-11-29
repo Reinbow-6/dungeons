@@ -74,7 +74,7 @@ export function SoundToggle() {
             {muted ? (
               <VolumeXIcon className="size-4 text-muted-foreground" />
             ) : (
-              <Volume2Icon className="size-4 text-amber-600 dark:text-amber-400" />
+              <Volume2Icon className="size-4 text-primary" />
             )}
           </Button>
         }

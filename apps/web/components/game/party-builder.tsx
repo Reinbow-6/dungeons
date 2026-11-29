@@ -136,7 +136,7 @@ export function PartyBuilder({
 
       <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5 text-[11px]">
         <span className="inline-flex items-center gap-1.5 font-medium text-foreground/90">
-          <UsersIcon className="size-3.5 text-amber-500" />
+          <UsersIcon className="size-3.5 text-primary" />
           Mesa local ({selectedParty.length}/{MAX_PARTY_MEMBERS} jugadores)
         </span>
         <span className="text-[10px] text-muted-foreground">
@@ -163,7 +163,7 @@ export function PartyBuilder({
               className={cn(
                 "flex flex-col gap-1.5 rounded-none border p-2 transition-colors",
                 isSelected
-                  ? "border-amber-500/45 border-l-2 border-l-amber-500 bg-amber-500/[0.08]"
+                  ? "border-primary/55 border-l-2 border-l-primary bg-primary/[0.08]"
                   : "border-border bg-background/60 hover:border-foreground/30",
               )}
             >
@@ -190,7 +190,7 @@ export function PartyBuilder({
                   className={cn(
                     "mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-none border px-1 font-mono text-[10px] font-semibold",
                     isSelected
-                      ? "border-amber-500 bg-amber-500 text-amber-950"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-background text-muted-foreground",
                   )}
                 >
@@ -206,7 +206,7 @@ export function PartyBuilder({
                   onChange={(e) => updatePlayerName(preset.id, e.target.value)}
                   placeholder={`Jugador ${seatIndex + 1} (nombre opcional)`}
                   aria-label={`Nombre del jugador para ${preset.name}`}
-                  className="h-7 w-full rounded-none border border-border bg-background/85 px-2 text-[11px] text-foreground placeholder:text-muted-foreground/60 focus:border-amber-500/60 focus:outline-none"
+                  className="h-7 w-full rounded-none border border-border bg-background/85 px-2 text-[11px] text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
                 />
               )}
             </div>

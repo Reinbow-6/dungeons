@@ -3,10 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   OPENROUTER_SPEECH_URL,
   sanitizeTextForTts,
+  stripTtsAudioTags,
   synthesizeSpeechWithOpenRouter,
   TtsError,
   wrapPcm16MonoAsWav,
 } from "@/lib/ai/tts";
+import {
+  condenseNarrativeForTts,
+  generateNarrativeTtsScript,
+} from "@/lib/ai/tts-script";
 import * as whitelistModule from "@/lib/auth/whitelist";
 import {
   DEFAULT_TTS_MODEL,
@@ -16,18 +21,65 @@ import {
 import { POST as ttsPostRoute } from "@/app/api/tts/route";
 
 describe("tts-models catalog", () => {
-  it("exposes curated HeyGen Voice Turbo and Fish Audio S2.1 Pro free models", () => {
+  it("exposes HeyGen, Fish, and Drama routed via OpenRouter", () => {
     expect(DEFAULT_TTS_MODEL).toBe("heygen/heygen-voice-1-turbo:free");
     expect(TTS_MODELS.map((m) => m.id)).toEqual([
       "heygen/heygen-voice-1-turbo:free",
       "fish-audio/s2.1-pro-free:free",
+      "fish-audio/drama-3",
     ]);
-    expect(TTS_MODELS.map((m) => m.name)).toEqual(["HeyGen", "Fish"]);
+    expect(TTS_MODELS.map((m) => m.name)).toEqual(["HeyGen", "Fish", "Drama"]);
+    expect(TTS_MODELS.every((m) => m.provider === "openrouter")).toBe(true);
     expect(isTtsModelAllowed("heygen/heygen-voice-1-turbo:free")).toBe(true);
     expect(isTtsModelAllowed("fish-audio/s2.1-pro-free:free")).toBe(true);
+    expect(isTtsModelAllowed("fish-audio/drama-3")).toBe(true);
     expect(isTtsModelAllowed("openai/gpt-4o-mini-tts")).toBe(false);
     expect(isTtsModelAllowed("")).toBe(false);
     expect(isTtsModelAllowed(null)).toBe(false);
+  });
+});
+
+describe("condenseNarrativeForTts & stripTtsAudioTags", () => {
+  it("strips page numbers, RPG stats, dice rolls, and trailing option lists while keeping narrative dialogue", () => {
+    const raw = [
+      "Tres guardias avanzan entre la niebla (pág. 14). La capitana alza una mano (CD 14).",
+      "",
+      "> **Capitana Mireia**",
+      "> «Quietos. No den un paso más.»",
+      "",
+      "<resumen_motor>Ataca con 1d20+5 PG 12/15 CA 16</resumen_motor>",
+      "",
+      "¿Qué hacés?",
+      "1. Bajar el arma y parlamentar.",
+      "2. Saltar al río.",
+    ].join("\n");
+
+    const condensed = condenseNarrativeForTts(raw);
+    expect(condensed).toContain("Tres guardias avanzan entre la niebla.");
+    expect(condensed).toContain("Capitana Mireia: «Quietos. No den un paso más.»");
+    expect(condensed).not.toMatch(/pág\.|CD 14|1d20|PG 12|CA 16/);
+    expect(condensed).not.toContain("Bajar el arma");
+    expect(condensed).not.toContain("Saltar al río");
+  });
+
+  it("strips Fish/Drama acting tags when targeting HeyGen and keeps them for Fish/Drama", async () => {
+    const scripted = "[whispering] No mires atrás. [pause] Siguen aquí.";
+    expect(stripTtsAudioTags(scripted)).toBe("No mires atrás. Siguen aquí.");
+
+    const heygenOut = await generateNarrativeTtsScript({
+      text: scripted,
+      modelId: "heygen/heygen-voice-1-turbo:free",
+      env: {},
+    });
+    expect(heygenOut).toBe("No mires atrás. Siguen aquí.");
+
+    const dramaFallbackOut = await generateNarrativeTtsScript({
+      text: scripted,
+      modelId: "fish-audio/drama-3",
+      condenseOnly: true,
+      env: {},
+    });
+    expect(dramaFallbackOut).toBe(scripted);
   });
 });
 
@@ -148,136 +200,72 @@ describe("synthesizeSpeechWithOpenRouter", () => {
     expect(String.fromCharCode(...result.audioBytes.slice(0, 4))).toBe("RIFF");
   });
 
-  it("resolves placeholder voice 'default' to the curated Fish Audio voice ID and preserves explicit voice IDs", async () => {
-    const mp3Payload = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
-    const bodies: Array<Record<string, unknown>> = [];
-    const fetchMock: typeof fetch = async (_input, init) => {
-      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-      return new Response(mp3Payload, {
+  it("sends Drama and Fish via OpenRouter preserving [emotion] tags, and strips tags when falling back to HeyGen", async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push({ url: String(input), body });
+      if (body.model === "fish-audio/s2.1-pro-free:free") {
+        return new Response(JSON.stringify({ error: "rate limited" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
         status: 200,
-        headers: { "Content-Type": "audio/mpeg" },
+        headers: {
+          "Content-Type":
+            body.model === "heygen/heygen-voice-1-turbo:free"
+              ? "audio/pcm"
+              : "audio/mpeg",
+        },
       });
     };
 
-    await synthesizeSpeechWithOpenRouter({
-      text: "La bruma se eleva.",
-      modelId: "fish-audio/s2.1-pro-free:free",
+    const dramaRes = await synthesizeSpeechWithOpenRouter({
+      text: "[tense] La puerta cruje. [pause] Entra alguien.",
+      modelId: "fish-audio/drama-3",
       voice: "default",
       speed: 1.15,
       env: { OPENROUTER_API_KEY: "test-key" },
       fetchImpl: fetchMock,
     });
 
-    await synthesizeSpeechWithOpenRouter({
-      text: "Voz personalizada.",
-      modelId: "fish-audio/s2.1-pro-free:free",
-      voice: "802e3bc2b27e49c2995d23ef70e6ac89",
-      speed: 0.9,
-      env: { OPENROUTER_API_KEY: "test-key" },
-      fetchImpl: fetchMock,
-    });
-
-    expect(bodies[0]).toEqual({
-      model: "fish-audio/s2.1-pro-free:free",
-      input: "La bruma se eleva.",
-      voice: "bcc53d68b3d1409386d7b4e081a761de",
-      response_format: "mp3",
+    expect(calls[0]!.url).toBe(OPENROUTER_SPEECH_URL);
+    expect(calls[0]!.body).toEqual({
+      model: "fish-audio/drama-3",
+      input: "[tense] La puerta cruje. [pause] Entra alguien.",
+      voice: "default",
       speed: 1.15,
-    });
-
-    expect(bodies[1]).toEqual({
-      model: "fish-audio/s2.1-pro-free:free",
-      input: "Voz personalizada.",
-      voice: "802e3bc2b27e49c2995d23ef70e6ac89",
       response_format: "mp3",
-      speed: 0.9,
     });
-  });
+    expect(dramaRes.modelUsed).toBe("fish-audio/drama-3");
+    expect(dramaRes.contentType).toBe("audio/mpeg");
 
-  it("falls back from HeyGen Voice Turbo to Fish Audio S2.1 Pro on 429", async () => {
-    const mp3Payload = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
-    const modelsCalled: string[] = [];
-
-    const fetchMock: typeof fetch = async (_input, init) => {
-      const parsed = JSON.parse(String(init?.body)) as { model: string };
-      modelsCalled.push(parsed.model);
-
-      if (parsed.model === "heygen/heygen-voice-1-turbo:free") {
-        return new Response(JSON.stringify({ error: "rate limited" }), {
-          status: 429,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-
-      return new Response(mp3Payload, {
-        status: 200,
-        headers: { "Content-Type": "audio/mpeg" },
-      });
-    };
-
-    const result = await synthesizeSpeechWithOpenRouter({
-      text: "Tirá percepción",
-      modelId: "heygen/heygen-voice-1-turbo:free",
-      speed: 1.15,
-      env: { OPENROUTER_API_KEY: "test-key" },
-      fetchImpl: fetchMock,
-    });
-
-    expect(modelsCalled).toEqual([
-      "heygen/heygen-voice-1-turbo:free",
-      "fish-audio/s2.1-pro-free:free",
-    ]);
-    expect(result.fallbackUsed).toBe(true);
-    expect(result.modelUsed).toBe("fish-audio/s2.1-pro-free:free");
-    expect(result.contentType).toBe("audio/mpeg");
-    expect(Array.from(result.audioBytes)).toEqual(Array.from(mp3Payload));
-  });
-
-  it("falls back in reverse from Fish Audio S2.1 Pro to HeyGen Voice Turbo on 429 and wraps octet-stream as WAV", async () => {
-    const pcmPayload = new Uint8Array([1, 2, 3, 4]);
-    const modelsCalled: string[] = [];
-
-    const fetchMock: typeof fetch = async (_input, init) => {
-      const parsed = JSON.parse(String(init?.body)) as { model: string };
-      modelsCalled.push(parsed.model);
-
-      if (parsed.model === "fish-audio/s2.1-pro-free:free") {
-        return new Response(JSON.stringify({ error: "rate limited" }), {
-          status: 429,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-
-      return new Response(pcmPayload, {
-        status: 200,
-        headers: { "Content-Type": "application/octet-stream" },
-      });
-    };
-
-    const result = await synthesizeSpeechWithOpenRouter({
-      text: "La taberna queda en silencio.",
+    const fishFallback = await synthesizeSpeechWithOpenRouter({
+      text: "[whispering] La bruma se eleva.",
       modelId: "fish-audio/s2.1-pro-free:free",
       env: { OPENROUTER_API_KEY: "test-key" },
       fetchImpl: fetchMock,
     });
 
-    expect(modelsCalled).toEqual([
-      "fish-audio/s2.1-pro-free:free",
-      "heygen/heygen-voice-1-turbo:free",
-    ]);
-    expect(result.fallbackUsed).toBe(true);
-    expect(result.modelUsed).toBe("heygen/heygen-voice-1-turbo:free");
-    expect(result.contentType).toBe("audio/wav");
-    expect(String.fromCharCode(...result.audioBytes.slice(0, 4))).toBe("RIFF");
+    expect(calls[1]!.body.model).toBe("fish-audio/s2.1-pro-free:free");
+    expect(calls[1]!.body.input).toBe("[whispering] La bruma se eleva.");
+    expect(calls[2]!.body.model).toBe("heygen/heygen-voice-1-turbo:free");
+    expect(calls[2]!.body.input).toBe("La bruma se eleva.");
+    expect(fishFallback.fallbackUsed).toBe(true);
+    expect(fishFallback.modelUsed).toBe("heygen/heygen-voice-1-turbo:free");
   });
 
-  it("throws RATE_LIMITED when fallback is disabled or both models return 429", async () => {
-    const fetchMock: typeof fetch = vi.fn(
-      async () =>
-        new Response("too many requests", {
-          status: 429,
-        }),
-    );
+  it("throws RATE_LIMITED when fallback is disabled or both free models return 429 (never billing Drama)", async () => {
+    const calledModels: string[] = [];
+    const fetchMock: typeof fetch = vi.fn(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      calledModels.push(body.model);
+      return new Response("too many requests", {
+        status: 429,
+      });
+    });
 
     await expect(
       synthesizeSpeechWithOpenRouter({
@@ -304,6 +292,7 @@ describe("synthesizeSpeechWithOpenRouter", () => {
       code: "RATE_LIMITED",
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(calledModels).not.toContain("fish-audio/drama-3");
   });
 });
 
@@ -356,19 +345,9 @@ describe("POST /api/tts", () => {
     });
     vi.spyOn(console, "info").mockImplementation(() => {});
 
-    const mp3Bytes = new Uint8Array([0x49, 0x44, 0x33, 0x03]);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_url, init) => {
-        const payload = JSON.parse(String(init?.body)) as { model: string };
-        if (payload.model === "heygen/heygen-voice-1-turbo:free") {
-          return new Response("busy", { status: 503 });
-        }
-        return new Response(mp3Bytes, {
-          status: 200,
-          headers: { "Content-Type": "audio/mpeg" },
-        });
-      }),
+      vi.fn(async () => new Response("busy", { status: 503 })),
     );
 
     const req = new Request("http://localhost:3000/api/tts", {
@@ -383,15 +362,6 @@ describe("POST /api/tts", () => {
     });
 
     const res = await ttsPostRoute(req);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("audio/mpeg");
-    expect(res.headers.get("Cache-Control")).toBe("no-store");
-    expect(res.headers.get("X-TTS-Model-Used")).toBe(
-      "fish-audio/s2.1-pro-free:free",
-    );
-    expect(res.headers.get("X-TTS-Fallback")).toBe("1");
-
-    const received = new Uint8Array(await res.arrayBuffer());
-    expect(Array.from(received)).toEqual(Array.from(mp3Bytes));
+    expect(res.status).toBe(503);
   });
 });

@@ -1,0 +1,830 @@
+"use client";
+
+import type { RulesetProfile } from "@dungeons/rules";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  BookOpenIcon,
+  CheckIcon,
+  CompassIcon,
+  DicesIcon,
+  LockIcon,
+  ScrollTextIcon,
+  SparklesIcon,
+  UploadIcon,
+  UsersIcon,
+} from "lucide-react";
+import * as React from "react";
+
+import {
+  ChangelogDialog,
+  HowToPlayDialog,
+} from "@/components/game/welcome-dialogs";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
+import type { AdventurePackSummary } from "@/lib/game/adventure-packs";
+import type {
+  CharacterPresetId,
+  CharacterPresetInfo,
+  PartyMemberSpec,
+} from "@/lib/game/presets";
+import type { CampaignSummary } from "@/lib/game/store";
+import { cn } from "@/lib/utils";
+
+type WelcomeStep = 1 | 2 | 3 | 4;
+
+const MAX_PARTY_MEMBERS = 4;
+
+const STEP_META: ReadonlyArray<{
+  step: WelcomeStep;
+  label: string;
+}> = [
+  { step: 1, label: "Inicio" },
+  { step: 2, label: "Campaña y mesa" },
+  { step: 3, label: "Personajes" },
+  { step: 4, label: "Resumen y confirmación final" },
+];
+
+export function WelcomeScreen({
+  campaigns = [],
+  presets = [],
+  adventurePacks = [],
+  selectedAdventureId,
+  onSelectAdventure,
+  onImportPack,
+  onResumeCampaign,
+  onOpenCampaignsDrawer,
+  onLaunchCampaign,
+  disabled = false,
+  errorMessage = null,
+}: {
+  campaigns?: readonly CampaignSummary[];
+  presets?: readonly CharacterPresetInfo[];
+  adventurePacks?: readonly AdventurePackSummary[];
+  selectedAdventureId?: string;
+  onSelectAdventure?: (adventureId: string) => void;
+  onImportPack?: (
+    rawPack: unknown,
+  ) => Promise<{ ok: boolean; errorEs?: string }>;
+  onResumeCampaign?: (campaignId: string) => Promise<void>;
+  onOpenCampaignsDrawer?: () => void;
+  onLaunchCampaign: (
+    party: PartyMemberSpec[],
+    mode: "digital" | "hybrid",
+    ruleset: RulesetProfile,
+    adventureId?: string,
+  ) => Promise<void>;
+  disabled?: boolean;
+  errorMessage?: string | null;
+}) {
+  const { playSound } = useSensoryUI();
+  const [step, setStep] = React.useState<WelcomeStep>(1);
+  const [mode, setMode] = React.useState<"digital" | "hybrid">("digital");
+  const [selectedParty, setSelectedParty] = React.useState<PartyMemberSpec[]>(
+    () => [{ presetId: presets[0]?.id ?? "pc_kael" }],
+  );
+  const [launching, setLaunching] = React.useState(false);
+  const [resuming, setResuming] = React.useState(false);
+  const [howToOpen, setHowToOpen] = React.useState(false);
+  const [changelogOpen, setChangelogOpen] = React.useState(false);
+  const [importingPack, setImportingPack] = React.useState(false);
+  const [importFeedback, setImportFeedback] = React.useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const effectiveAdventureId =
+    selectedAdventureId ?? adventurePacks[0]?.id ?? "aguas-quietas";
+  const selectedPack =
+    adventurePacks.find((p) => p.id === effectiveAdventureId) ??
+    adventurePacks[0];
+  const recommendedRuleset: RulesetProfile =
+    selectedPack?.recommendedRuleset ?? "5e-full";
+  const latestCampaign = campaigns[0];
+
+  const validParty = React.useMemo(() => {
+    if (presets.length === 0) return selectedParty;
+    const presetIds = new Set(presets.map((p) => p.id));
+    const filtered = selectedParty.filter((m) => presetIds.has(m.presetId));
+    return filtered.length > 0
+      ? filtered
+      : [{ presetId: presets[0]!.id }];
+  }, [presets, selectedParty]);
+
+  function goToStep(nextStep: WelcomeStep) {
+    playSound("navigation.tab");
+    setStep(nextStep);
+  }
+
+  function togglePreset(presetId: CharacterPresetId) {
+    setSelectedParty((prev) => {
+      const exists = prev.some((m) => m.presetId === presetId);
+      if (exists) {
+        if (prev.length <= 1) {
+          playSound("notification.warning");
+          return prev;
+        }
+        playSound("interaction.subtle");
+        return prev.filter((m) => m.presetId !== presetId);
+      }
+      if (prev.length >= MAX_PARTY_MEMBERS) {
+        playSound("notification.warning");
+        return prev;
+      }
+      playSound("interaction.tap");
+      return [...prev, { presetId }];
+    });
+  }
+
+  function updatePlayerName(presetId: CharacterPresetId, value: string) {
+    setSelectedParty((prev) =>
+      prev.map((m) =>
+        m.presetId === presetId
+          ? { ...m, playerName: value.slice(0, 40) }
+          : m,
+      ),
+    );
+  }
+
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !onImportPack || importingPack) return;
+
+    setImportingPack(true);
+    setImportFeedback(null);
+    try {
+      const text = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        playSound("notification.warning");
+        setImportFeedback({
+          ok: false,
+          text: "El archivo seleccionado no es un JSON válido.",
+        });
+        return;
+      }
+
+      const result = await onImportPack(parsed);
+      if (result.ok) {
+        playSound("notification.success");
+        setImportFeedback({
+          ok: true,
+          text: `Módulo "${file.name}" importado y seleccionado.`,
+        });
+      } else {
+        playSound("notification.warning");
+        setImportFeedback({
+          ok: false,
+          text: result.errorEs ?? "El módulo no superó la validación.",
+        });
+      }
+    } finally {
+      setImportingPack(false);
+    }
+  }
+
+  async function handleLaunch() {
+    if (disabled || launching) return;
+    playSound("interaction.confirm");
+    setLaunching(true);
+    try {
+      const cleaned = validParty.map((m) => {
+        const playerName = m.playerName?.trim();
+        return {
+          presetId: m.presetId,
+          ...(playerName ? { playerName } : {}),
+        };
+      });
+      await onLaunchCampaign(
+        cleaned,
+        mode,
+        recommendedRuleset,
+        effectiveAdventureId,
+      );
+    } finally {
+      setLaunching(false);
+    }
+  }
+
+  async function handleResumeLatest() {
+    if (!latestCampaign || !onResumeCampaign || resuming || disabled) return;
+    playSound("navigation.forward");
+    setResuming(true);
+    try {
+      await onResumeCampaign(latestCampaign.campaignId);
+    } finally {
+      setResuming(false);
+    }
+  }
+
+  const currentStepMeta = STEP_META.find((item) => item.step === step)!;
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+      <div className="m-auto flex w-full max-w-xl flex-col items-center gap-6">
+        {/* Indicador multipaso [1] - [2] - [3] - [4] */}
+        <nav
+          aria-label="Pasos para iniciar campaña"
+          className="flex flex-col items-center gap-2"
+        >
+          <ol className="flex items-center">
+            {STEP_META.map((item, idx) => {
+              const isCurrent = item.step === step;
+              const isCompleted = item.step < step;
+              return (
+                <React.Fragment key={item.step}>
+                  {idx > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "h-px w-4 sm:w-6",
+                        item.step <= step ? "bg-primary/50" : "bg-border",
+                      )}
+                    />
+                  )}
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => goToStep(item.step)}
+                      aria-current={isCurrent ? "step" : undefined}
+                      aria-label={`Paso ${item.step}: ${item.label}`}
+                      title={`${item.step}. ${item.label}`}
+                      className={cn(
+                        "inline-flex size-7 items-center justify-center rounded-none border font-mono text-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        isCurrent
+                          ? "border-primary bg-primary/15 font-semibold text-primary"
+                          : isCompleted
+                            ? "border-primary/45 bg-card text-foreground hover:border-primary"
+                            : "border-border bg-card/60 text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                      )}
+                    >
+                      {item.step}
+                    </button>
+                  </li>
+                </React.Fragment>
+              );
+            })}
+          </ol>
+          <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-muted-foreground">
+            {currentStepMeta.label}
+          </span>
+        </nav>
+
+        {errorMessage && (
+          <Alert variant="destructive" className="w-full max-w-lg rounded-none">
+            <AlertTitle>No se pudo iniciar la campaña</AlertTitle>
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        )}
+
+        {/* PASO 1: Inicio */}
+        {step === 1 && (
+          <div className="flex w-full max-w-lg flex-col items-center gap-6 text-center">
+            <div className="flex flex-col gap-2">
+              <h1 className="font-serif text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+                Dungeons
+              </h1>
+              <p className="mx-auto max-w-md text-[13.5px] leading-relaxed text-muted-foreground">
+                Viví campañas de rol guiadas por un Dungeon Master impulsado por
+                IA. Explorá mundos, resolvé combates tácticos y forjá tu propia
+                historia en solitario o en mesa local.
+              </p>
+            </div>
+
+            <div className="w-full rounded-none border border-border bg-card text-left">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => goToStep(2)}
+                className="group flex min-h-18 w-full items-center gap-4 rounded-none border-b border-border border-l-2 border-l-primary bg-primary/[0.04] px-4 py-4 text-left transition-colors hover:bg-primary/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60 sm:px-5"
+              >
+                <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-primary/40 bg-background/90 text-primary transition-colors group-hover:border-primary/70">
+                  <CompassIcon className="size-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-serif text-base font-semibold text-foreground">
+                    Comenzar campaña
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Un viaje al corazón de la oscuridad
+                  </span>
+                </span>
+                <ArrowRightIcon className="size-4 shrink-0 text-primary/80 transition-transform group-hover:translate-x-0.5" />
+              </button>
+
+              <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                <button
+                  type="button"
+                  onClick={() => setHowToOpen(true)}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <BookOpenIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>¿Cómo se juega?</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChangelogOpen(true)}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <ScrollTextIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Changelog</span>
+                </button>
+              </div>
+            </div>
+
+            {campaigns.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                {latestCampaign && onResumeCampaign && (
+                  <button
+                    type="button"
+                    disabled={resuming || disabled}
+                    onClick={() => void handleResumeLatest()}
+                    className="underline underline-offset-4 transition-colors hover:text-foreground disabled:opacity-50"
+                  >
+                    {resuming
+                      ? "Abriendo partida…"
+                      : `Retomar «${latestCampaign.title}»`}
+                  </button>
+                )}
+                {onOpenCampaignsDrawer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("overlay.open");
+                      onOpenCampaignsDrawer();
+                    }}
+                    className="underline underline-offset-4 transition-colors hover:text-foreground"
+                  >
+                    Ver todas las campañas ({campaigns.length})
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* PASO 2: Campaña y mesa */}
+        {step === 2 && (
+          <section
+            aria-label="Selección de módulo y modo de mesa"
+            className="flex w-full max-w-lg flex-col gap-4 rounded-none border border-border bg-card p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+              <div>
+                <h2 className="font-serif text-lg font-semibold text-foreground">
+                  Elegí tu aventura
+                </h2>
+                <p className="text-[11.5px] text-muted-foreground">
+                  Seleccioná un módulo disponible o importá tu propio archivo
+                  JSON.
+                </p>
+              </div>
+              {onImportPack && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => void handleFileChange(e)}
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={importingPack || disabled}
+                    onClick={() => {
+                      playSound("interaction.subtle");
+                      fileInputRef.current?.click();
+                    }}
+                    className="shrink-0 rounded-none"
+                  >
+                    <UploadIcon className="size-3" />
+                    <span>{importingPack ? "Importando…" : "Importar JSON"}</span>
+                  </Button>
+                </>
+              )}
+            </div>
+
+            {importFeedback && (
+              <p
+                className={cn(
+                  "rounded-none border px-2.5 py-1.5 text-[11px]",
+                  importFeedback.ok
+                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    : "border-destructive/35 bg-destructive/10 text-destructive",
+                )}
+              >
+                {importFeedback.text}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-1.5">
+              {adventurePacks.length === 0 ? (
+                <p className="rounded-none border border-border bg-background/60 px-3 py-2 text-xs text-muted-foreground">
+                  Cargando módulos de aventura…
+                </p>
+              ) : (
+                adventurePacks.map((pack) => {
+                  const selected = pack.id === effectiveAdventureId;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => {
+                        playSound("interaction.tap");
+                        onSelectAdventure?.(pack.id);
+                      }}
+                      className={cn(
+                        "flex w-full items-start justify-between gap-3 rounded-none border px-3 py-2.5 text-left transition-colors",
+                        selected
+                          ? "border-primary/55 border-l-2 border-l-primary bg-primary/[0.08]"
+                          : "border-border bg-background/60 hover:border-foreground/30",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-serif text-sm font-semibold text-foreground">
+                            {pack.titleEs}
+                          </span>
+                          {!pack.builtin && (
+                            <span className="rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
+                              Importado
+                            </span>
+                          )}
+                        </div>
+                        {pack.subtitleEs && (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                            {pack.subtitleEs}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-0.5 font-mono text-[10px] text-muted-foreground">
+                        {pack.recommendedLevels && (
+                          <span>
+                            Nv. {pack.recommendedLevels.min}–
+                            {pack.recommendedLevels.max}
+                          </span>
+                        )}
+                        <span>{pack.sceneCount} escenas</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 border-t border-border pt-3">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <DicesIcon className="size-3.5 text-primary" />
+                Modo de tiradas
+              </span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  aria-pressed={mode === "digital"}
+                  onClick={() => {
+                    playSound("interaction.toggle");
+                    setMode("digital");
+                  }}
+                  className={cn(
+                    "flex flex-col items-start gap-0.5 rounded-none border px-3 py-2 text-left transition-colors",
+                    mode === "digital"
+                      ? "border-primary/55 border-l-2 border-l-primary bg-primary/[0.08]"
+                      : "border-border bg-background/60 hover:border-foreground/30",
+                  )}
+                >
+                  <span className="text-xs font-semibold text-foreground">
+                    Digital
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    El motor tira los dados automáticamente.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === "hybrid"}
+                  onClick={() => {
+                    playSound("interaction.toggle");
+                    setMode("hybrid");
+                  }}
+                  className={cn(
+                    "flex flex-col items-start gap-0.5 rounded-none border px-3 py-2 text-left transition-colors",
+                    mode === "hybrid"
+                      ? "border-primary/55 border-l-2 border-l-primary bg-primary/[0.08]"
+                      : "border-border bg-background/60 hover:border-foreground/30",
+                  )}
+                >
+                  <span className="text-xs font-semibold text-foreground">
+                    Híbrido
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    Tirás dados físicos reales y cargás el resultado.
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-none"
+                onClick={() => goToStep(1)}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                Anterior
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-none"
+                onClick={() => goToStep(3)}
+              >
+                Elegir personajes
+                <ArrowRightIcon className="size-3.5" />
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {/* PASO 3: Personajes */}
+        {step === 3 && (
+          <section
+            aria-label="Selección de personajes"
+            className="flex w-full max-w-lg flex-col gap-4 rounded-none border border-border bg-card p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+              <div>
+                <h2 className="font-serif text-lg font-semibold text-foreground">
+                  Armá tu grupo
+                </h2>
+                <p className="text-[11.5px] text-muted-foreground">
+                  Elegí entre 1 y 4 héroes listos para jugar (en solitario o mesa
+                  local).
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-none border border-border bg-muted/60 px-2 py-0.5 font-mono text-[10.5px] tabular-nums text-foreground">
+                <UsersIcon className="size-3 text-primary" />
+                {validParty.length}/{MAX_PARTY_MEMBERS}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {presets.map((preset) => {
+                const seatIndex = validParty.findIndex(
+                  (m) => m.presetId === preset.id,
+                );
+                const isSelected = seatIndex >= 0;
+                const member = isSelected ? validParty[seatIndex] : undefined;
+
+                return (
+                  <div
+                    key={preset.id}
+                    className={cn(
+                      "flex flex-col gap-1.5 rounded-none border p-2.5 transition-colors",
+                      isSelected
+                        ? "border-primary/55 border-l-2 border-l-primary bg-primary/[0.08]"
+                        : "border-border bg-background/60 hover:border-foreground/30",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => togglePreset(preset.id)}
+                      className="flex items-start justify-between gap-2 rounded-none text-left"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {preset.name}
+                          </span>
+                          <span className="shrink-0 rounded-none border border-border bg-muted px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground">
+                            {preset.className}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-muted-foreground">
+                          {preset.summaryEs}
+                        </p>
+                      </div>
+                      <span
+                        className={cn(
+                          "mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-none border px-1 font-mono text-[10px] font-semibold",
+                          isSelected
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-background text-muted-foreground",
+                        )}
+                      >
+                        {isSelected ? (
+                          `J${seatIndex + 1}`
+                        ) : (
+                          <CheckIcon className="size-2.5 opacity-35" />
+                        )}
+                      </span>
+                    </button>
+
+                    {isSelected && (
+                      <input
+                        type="text"
+                        value={member?.playerName ?? ""}
+                        maxLength={40}
+                        onChange={(e) =>
+                          updatePlayerName(preset.id, e.target.value)
+                        }
+                        placeholder={`Jugador ${seatIndex + 1} (nombre opcional)`}
+                        aria-label={`Nombre del jugador para ${preset.name}`}
+                        className="h-7 w-full rounded-none border border-border bg-background/85 px-2 text-[11px] text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Slot anticipando creación custom de personajes */}
+              <div
+                aria-disabled="true"
+                className="flex flex-col justify-between gap-1.5 rounded-none border border-dashed border-border bg-muted/20 p-2.5 text-left opacity-75 sm:col-span-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground/85">
+                    <SparklesIcon className="size-3.5 text-primary/70" />
+                    Crear personaje propio
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-none border border-border bg-background px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-muted-foreground">
+                    <LockIcon className="size-2.5" />
+                    Próximamente
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Personalizá especie, clase, trasfondo y estadísticas desde cero.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-none"
+                onClick={() => goToStep(2)}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                Anterior
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-none"
+                onClick={() => goToStep(4)}
+              >
+                Revisar resumen
+                <ArrowRightIcon className="size-3.5" />
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {/* PASO 4: Resumen y confirmación final */}
+        {step === 4 && (
+          <section
+            aria-label="Resumen y confirmación final"
+            className="flex w-full max-w-lg flex-col gap-4 rounded-none border border-border bg-card p-4 sm:p-5"
+          >
+            <div className="border-b border-border pb-3">
+              <h2 className="font-serif text-lg font-semibold text-foreground">
+                Resumen y confirmación final
+              </h2>
+              <p className="text-[11.5px] text-muted-foreground">
+                Revisá tu configuración antes de abrir la primera escena.
+              </p>
+            </div>
+
+            <div className="flex flex-col divide-y divide-border rounded-none border border-border bg-background/60">
+              <div className="flex items-start justify-between gap-3 px-3 py-2.5">
+                <div className="min-w-0">
+                  <span className="block font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                    Módulo de aventura
+                  </span>
+                  <span className="mt-0.5 block font-serif text-sm font-semibold text-foreground">
+                    {selectedPack?.titleEs ?? "Aventura seleccionada"}
+                  </span>
+                  {selectedPack?.subtitleEs && (
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      {selectedPack.subtitleEs}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => goToStep(2)}
+                  className="shrink-0 text-[11px] font-medium text-primary underline underline-offset-2 hover:opacity-80"
+                >
+                  Cambiar
+                </button>
+              </div>
+
+              <div className="flex items-start justify-between gap-3 px-3 py-2.5">
+                <div>
+                  <span className="block font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                    Modo de dados
+                  </span>
+                  <span className="mt-0.5 block text-xs font-medium text-foreground">
+                    {mode === "hybrid"
+                      ? "Híbrido (dados físicos en mesa)"
+                      : "Digital (tiradas automáticas en el motor)"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => goToStep(2)}
+                  className="shrink-0 text-[11px] font-medium text-primary underline underline-offset-2 hover:opacity-80"
+                >
+                  Cambiar
+                </button>
+              </div>
+
+              <div className="flex items-start justify-between gap-3 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <span className="block font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                    Grupo ({validParty.length}{" "}
+                    {validParty.length === 1 ? "héroe" : "héroes"})
+                  </span>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {validParty.map((member, idx) => {
+                      const preset = presets.find(
+                        (p) => p.id === member.presetId,
+                      );
+                      return (
+                        <li
+                          key={member.presetId}
+                          className="flex items-center gap-1.5 text-xs text-foreground"
+                        >
+                          <span className="rounded-none border border-primary/40 bg-primary/10 px-1 font-mono text-[10px] font-semibold text-primary">
+                            J{idx + 1}
+                          </span>
+                          <span className="font-medium">
+                            {preset?.name ?? member.presetId}
+                          </span>
+                          {preset?.className && (
+                            <span className="text-[11px] text-muted-foreground">
+                              · {preset.className}
+                            </span>
+                          )}
+                          {member.playerName?.trim() && (
+                            <span className="text-[11px] text-muted-foreground">
+                              ({member.playerName.trim()})
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => goToStep(3)}
+                  className="shrink-0 text-[11px] font-medium text-primary underline underline-offset-2 hover:opacity-80"
+                >
+                  Cambiar
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-none"
+                disabled={launching || disabled}
+                onClick={() => goToStep(3)}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                Anterior
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-none"
+                disabled={launching || disabled || validParty.length === 0}
+                onClick={() => void handleLaunch()}
+              >
+                <CompassIcon className="size-3.5" />
+                {launching ? "Abriendo crónica…" : "Comenzar campaña"}
+              </Button>
+            </div>
+          </section>
+        )}
+      </div>
+
+      <HowToPlayDialog open={howToOpen} onOpenChange={setHowToOpen} />
+      <ChangelogDialog open={changelogOpen} onOpenChange={setChangelogOpen} />
+    </div>
+  );
+}

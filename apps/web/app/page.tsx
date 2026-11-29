@@ -4,9 +4,9 @@ import { Chat } from "@/components/chat";
 import { MODELS } from "@/lib/models";
 
 export const metadata: Metadata = {
-  title: "Aguas Quietas — Dungeons IA DM",
+  title: "Dungeons — Crónicas de Rol con IA",
   description:
-    "Plataforma de rol D&D 5e (SRD 5.2.1) guiada por IA Dungeon Master con motor determinista y modo híbrido.",
+    "Crónicas interactivas de rol guiadas por IA Dungeon Master. Jugá en solitario o en mesa local con dados digitales o físicos.",
 };
 
 export default function Page() {

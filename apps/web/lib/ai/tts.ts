@@ -189,7 +189,25 @@ function isPcmOrOctetContentType(
 }
 
 function getFallbackTtsModel(primary: TtsModelId): TtsModelId | null {
-  return TTS_MODELS.find((model) => model.id !== primary)?.id ?? null;
+  return (
+    TTS_MODELS.find(
+      (model) => model.id !== primary && model.id.endsWith(":free"),
+    )?.id ?? null
+  );
+}
+
+/**
+ * Strips Fish Audio / Drama inline bracket cues (`[whispering]`, `[pause]`)
+ * and special token markers (`<|speaker:0|>`, `<|phoneme_start|>`) for models
+ * like HeyGen that do not interpret stage directions.
+ */
+export function stripTtsAudioTags(text: string): string {
+  return text
+    .replace(/<\|[^|>]{1,40}\|>/g, " ")
+    .replace(/\[[A-Za-z][A-Za-z0-9 ,.'-]{1,64}\]/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function buildOpenRouterSpeechBody(params: {
@@ -329,6 +347,16 @@ export async function synthesizeSpeechWithOpenRouter(
     const modelId = candidates[i]!;
     const isFallbackAttempt = i > 0;
     const option = findTtsModelOption(modelId);
+    const candidateText = option?.supportsAudioTags
+      ? sanitizedText
+      : stripTtsAudioTags(sanitizedText);
+    if (candidateText.length === 0) {
+      throw new TtsError(
+        "INVALID_TEXT",
+        "No hay texto legible para convertir en voz.",
+        400,
+      );
+    }
     const fishKey = env.FISH_API_KEY?.trim();
     const useDirectFish =
       option?.provider === "fish" && Boolean(fishKey);
@@ -337,7 +365,7 @@ export async function synthesizeSpeechWithOpenRouter(
     const requestAuth = useDirectFish ? fishKey! : apiKey;
     const body = useDirectFish
       ? {
-          text: sanitizedText,
+          text: candidateText,
           reference_id:
             params.voice?.trim() &&
             params.voice.trim().toLowerCase() !== "default"
@@ -350,7 +378,7 @@ export async function synthesizeSpeechWithOpenRouter(
         }
       : buildOpenRouterSpeechBody({
           modelId,
-          input: sanitizedText,
+          input: candidateText,
           voice: params.voice,
           speed: params.speed,
         });
@@ -429,7 +457,7 @@ export async function synthesizeSpeechWithOpenRouter(
       contentType,
       modelUsed: modelId,
       fallbackUsed: isFallbackAttempt,
-      sanitizedText,
+      sanitizedText: candidateText,
     };
   }
 

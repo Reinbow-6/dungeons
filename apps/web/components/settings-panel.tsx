@@ -115,7 +115,7 @@ function SettingSwitchRow({
         className={cn(
           "relative inline-flex h-5 w-9 shrink-0 items-center rounded-none border p-0.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
           checked
-            ? "border-amber-500/50 bg-amber-600 dark:bg-amber-500"
+            ? "border-primary/60 bg-primary"
             : "border-border bg-muted",
         )}
       >
@@ -141,7 +141,8 @@ export function SettingsPanel() {
     !settings.showDevContextMeter &&
     !settings.showDevTensionMeter &&
     !settings.showDevLatencyTimer &&
-    !settings.showDevReasoningView;
+    !settings.showDevReasoningView &&
+    !settings.showDevEventLog;
 
   const effectiveTextModelId = React.useMemo(() => {
     const selected = MODELS.find((m) => m.id === settings.textModel);
@@ -289,7 +290,7 @@ export function SettingsPanel() {
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <BotIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
+                  <BotIcon className="size-3.5 text-primary" />
                   <h3
                     id="settings-text-model-title"
                     className="font-serif text-sm font-semibold text-foreground"
@@ -330,7 +331,7 @@ export function SettingsPanel() {
                         locked
                           ? "cursor-not-allowed border-border/60 bg-muted/35 opacity-65"
                           : selected
-                            ? "border-amber-500/45 bg-amber-500/10 text-foreground"
+                            ? "border-primary/50 bg-primary/10 text-foreground"
                             : "border-border/70 bg-background/60 text-foreground/90 hover:border-border hover:bg-muted/50",
                       )}
                     >
@@ -340,11 +341,11 @@ export function SettingsPanel() {
                       <div className="flex shrink-0 items-center gap-1">
                         {locked ? (
                           <LockIcon
-                            className="size-3 text-amber-700 dark:text-amber-300"
+                            className="size-3 text-muted-foreground"
                             aria-label="Solo Whitelist"
                           />
                         ) : selected ? (
-                          <span className="inline-flex size-4 items-center justify-center rounded-none bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                          <span className="inline-flex size-4 items-center justify-center rounded-none bg-primary/20 text-primary">
                             <CheckIcon className="size-2.5" />
                           </span>
                         ) : null}
@@ -380,7 +381,7 @@ export function SettingsPanel() {
                         className={cn(
                           "min-h-7 rounded-none px-1.5 py-1 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           active
-                            ? "bg-card text-foreground shadow-xs ring-1 ring-amber-500/35"
+                            ? "bg-card text-foreground shadow-xs ring-1 ring-primary/40"
                             : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -392,7 +393,7 @@ export function SettingsPanel() {
               </div>
 
               {isGuest && (
-                <div className="flex items-center justify-between gap-2 rounded-none border border-amber-500/25 bg-amber-500/[0.06] px-2.5 py-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2 rounded-none border border-border bg-muted/40 px-2.5 py-2 text-[11px]">
                   <span className="text-muted-foreground">
                     {authenticated
                       ? "Tu cuenta aún no está en la whitelist."
@@ -401,7 +402,7 @@ export function SettingsPanel() {
                   <button
                     type="button"
                     onClick={handleOpenAuth}
-                    className="shrink-0 font-medium text-amber-700 underline underline-offset-2 hover:text-amber-600 dark:text-amber-300 dark:hover:text-amber-200"
+                    className="shrink-0 font-medium text-primary underline underline-offset-2 hover:opacity-80"
                   >
                     {authenticated ? "Ver cuenta" : "Iniciar sesión"}
                   </button>
@@ -446,7 +447,7 @@ export function SettingsPanel() {
                       className={cn(
                         "min-h-8 rounded-none px-2 py-1 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         active
-                          ? "bg-card text-foreground shadow-xs ring-1 ring-amber-500/35"
+                          ? "bg-card text-foreground shadow-xs ring-1 ring-primary/40"
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -489,7 +490,7 @@ export function SettingsPanel() {
                   </h3>
                 </div>
                 {isGuest && (
-                  <span className="inline-flex items-center gap-1 rounded-none border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-1 rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
                     <LockIcon className="size-2.5" />
                     Solo Whitelist
                   </span>
@@ -508,7 +509,7 @@ export function SettingsPanel() {
                     size="sm"
                     variant="outline"
                     onClick={handleOpenAuth}
-                    className="w-full border-amber-500/35 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                    className="w-full border-primary/45 text-primary hover:bg-primary/10"
                   >
                     <LockIcon className="size-3.5" />
                     {authenticated
@@ -541,7 +542,7 @@ export function SettingsPanel() {
                       <div
                         role="radiogroup"
                         aria-label="Selector de modelo de voz TTS"
-                        className="grid grid-cols-2 gap-1.5"
+                        className="grid grid-cols-3 gap-1.5"
                       >
                         {TTS_MODELS.map((ttsModel) => {
                           const active = settings.ttsModel === ttsModel.id;
@@ -559,7 +560,7 @@ export function SettingsPanel() {
                                 });
                               }}
                               className={cn(
-                                "flex min-h-10 items-center justify-between gap-2 rounded-none border px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                "flex min-h-10 items-center justify-between gap-2 rounded-none border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                 active
                                   ? "border-emerald-500/45 bg-emerald-500/10 text-foreground"
                                   : "border-border/70 bg-background/60 text-foreground/90 hover:border-border hover:bg-muted/50",
@@ -577,6 +578,15 @@ export function SettingsPanel() {
                           );
                         })}
                       </div>
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        {
+                          (
+                            TTS_MODELS.find(
+                              (m) => m.id === settings.ttsModel,
+                            ) ?? TTS_MODELS[0]
+                          )?.description
+                        }
+                      </p>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 rounded-none border border-border/60 bg-background/55 px-3 py-2">
@@ -658,6 +668,7 @@ export function SettingsPanel() {
                     showDevTensionMeter: show,
                     showDevLatencyTimer: show,
                     showDevReasoningView: show,
+                    showDevEventLog: show,
                   });
                 }}
               />
@@ -697,6 +708,15 @@ export function SettingsPanel() {
                   onCheckedChange={(checked) => {
                     handleToggleSound();
                     updateSettings({ showDevReasoningView: checked });
+                  }}
+                />
+                <SettingSwitchRow
+                  label="Historial técnico de eventos (Log y seq)"
+                  description="Muestra la pestaña Log, los números de secuencia y el ruleset en el HUD."
+                  checked={settings.showDevEventLog}
+                  onCheckedChange={(checked) => {
+                    handleToggleSound();
+                    updateSettings({ showDevEventLog: checked });
                   }}
                 />
               </div>
@@ -754,7 +774,7 @@ export function SettingsPanel() {
           {/* Pie */}
           <div className="flex items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
             <span className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">
-              <SparklesIcon className="size-3 text-amber-500/80" />
+              <SparklesIcon className="size-3 text-primary/80" />
               Preferencias guardadas localmente
             </span>
             <Button

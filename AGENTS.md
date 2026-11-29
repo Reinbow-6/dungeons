@@ -31,7 +31,7 @@ Este documento define las invariantes técnicas y convenciones de trabajo para e
 ## 2. Convenciones de UI/UX y Frontend
 
 - **Geometría arquitectónica recta:** `--radius: 0rem` en `apps/web/app/globals.css` y `rounded-none` en componentes, botones, tarjetas, modales, inputs y toasts, con bordes finos de `1px`. Única excepción permitida: micro-indicadores de estado circulares mínimos (`size-1.5` en pulso en vivo/grabación o el toggle de burbuja de avatares).
-- **Shell unificado:** Un único `<header>` (`44px`) en `apps/web/components/chat.tsx` sin cabeceras ni footers duplicados; sidebars acoplados en flujo `flex` en `lg+` (`CampaignSidebar` a la izquierda, `GameSidebar` a la derecha) y overlay drawer solo bajo `1024px`.
+- **Shell unificado:** Un único `<header>` (`44px`) en `apps/web/components/chat.tsx` sin cabeceras ni footers duplicados; `CampaignSidebar` como drawer hamburguesa modal (`@base-ui/react/dialog`) en todos los tamaños de pantalla, `WelcomeScreen` multipaso sin chatbox cuando `messages.length === 0`, y `GameSidebar` como HUD derecho colapsable (`Ficha | Diario`, más `Log` opcional en modo desarrollador) acoplado en `lg+` y overlay drawer bajo `1024px`.
 - **Reglas estrictas de React / ESLint:**
   - `eslint --max-warnings 0` está exigido en `@dungeons/web`: **cero** imports, props o variables sin usar.
   - Nunca llames a `setState` de forma síncrona dentro de `useEffect` (`react-hooks/set-state-in-effect`). Para `localStorage` o snapshots externos usá `useSyncExternalStore` con `getServerSnapshot` estable/cacheado, o callbacks asíncronos.
@@ -49,7 +49,7 @@ Este documento define las invariantes técnicas y convenciones de trabajo para e
 | `apps/web/app/api/` | Endpoints `chat`, `game/campaigns` (`GET`/`POST`/`DELETE`), `game/campaigns/intro`, `game/packs` (`GET`/`POST`/`DELETE`), `game/declare-check`, `game/mode`, `game/party`, `game/rollback`, `game/sessions`, `auth/status`, `stt`, `tts`, `usage`. |
 | `apps/web/lib/` | Store Postgres/InMemory (`game/store.ts`), packs (`game/adventure-packs.ts`), presets e intros (`game/presets.ts`, `game/intro.ts`), Drizzle (`db/schema.ts`), auth/whitelist (`auth/`), guardrails/provider (`ai/`, `guardrails/`). |
 | `scripts/` | Compilador CLI `compile-adventure-pdf.mjs` (`PDF → AdventurePack JSON`). |
-| `apps/web/components/` | `chat.tsx`, `chat-message.tsx`, `prompt-form.tsx`, `settings-panel.tsx`, `auth-dialog.tsx`, `game/*` (`campaign-sidebar`, `game-sidebar`, `dice-roll-card`, `hybrid-check-card`, `suggested-actions`, `epilogue-card`, `combat-tracker`, `party-builder`) y primitivos `ui/*`. |
+| `apps/web/components/` | `chat.tsx`, `chat-message.tsx`, `prompt-form.tsx`, `settings-panel.tsx`, `auth-dialog.tsx`, `game/*` (`welcome-screen`, `welcome-dialogs`, `campaign-sidebar`, `game-sidebar`, `dice-roll-card`, `hybrid-check-card`, `suggested-actions`, `epilogue-card`, `combat-tracker`, `party-builder`) y primitivos `ui/*`. |
 
 ---
 

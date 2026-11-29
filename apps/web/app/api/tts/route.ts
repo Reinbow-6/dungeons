@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { synthesizeSpeechWithOpenRouter, TtsError } from "@/lib/ai/tts";
+import { generateNarrativeTtsScript } from "@/lib/ai/tts-script";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
 import {
@@ -202,8 +203,14 @@ export async function POST(req: Request) {
   }
 
   try {
-    const result = await synthesizeSpeechWithOpenRouter({
+    const scriptText = await generateNarrativeTtsScript({
       text: parsed.data.text,
+      modelId: requestedModelRaw,
+      signal: req.signal,
+    });
+
+    const result = await synthesizeSpeechWithOpenRouter({
+      text: scriptText || parsed.data.text,
       modelId: requestedModelRaw,
       voice: parsed.data.voice,
       speed: parsed.data.speed,

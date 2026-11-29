@@ -31,6 +31,7 @@ export interface AppSettings {
   showDevTensionMeter: boolean;
   showDevLatencyTimer: boolean;
   showDevReasoningView: boolean;
+  showDevEventLog: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
@@ -46,6 +47,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
   showDevTensionMeter: false,
   showDevLatencyTimer: false,
   showDevReasoningView: false,
+  showDevEventLog: false,
 });
 
 const VALID_REASONING_EFFORTS = new Set<ReasoningEffort>([
@@ -148,6 +150,10 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
       typeof obj.showDevReasoningView === "boolean"
         ? obj.showDevReasoningView
         : DEFAULT_APP_SETTINGS.showDevReasoningView,
+    showDevEventLog:
+      typeof obj.showDevEventLog === "boolean"
+        ? obj.showDevEventLog
+        : DEFAULT_APP_SETTINGS.showDevEventLog,
   };
 }
 

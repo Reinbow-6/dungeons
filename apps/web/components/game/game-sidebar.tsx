@@ -16,8 +16,8 @@ import {
 } from "@dungeons/rules";
 import {
   BookOpenIcon,
-  BrainIcon,
   CheckCircle2Icon,
+  ChevronRightIcon,
   CompassIcon,
   HistoryIcon,
   LockIcon,
@@ -42,7 +42,7 @@ import type {
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 
-type SidebarTab = "ficha" | "escena" | "memoria" | "log";
+type SidebarTab = "ficha" | "diario" | "log";
 
 const DISPLAY_SKILLS: Array<{ key: Skill; label: string }> = [
   { key: "perception", label: "Percepción" },
@@ -78,6 +78,7 @@ export function GameSidebar({
   memoryFacts = [],
   presets,
   activeActorId,
+  showDevEventLog = false,
   onSelectActor,
   onAddPartyMember,
   onRemovePartyMember,
@@ -97,6 +98,7 @@ export function GameSidebar({
   memoryFacts?: StoredMemoryFact[];
   presets: CharacterPresetInfo[];
   activeActorId?: string | null;
+  showDevEventLog?: boolean;
   onSelectActor?: (actorId: string) => void;
   onAddPartyMember?: (
     presetId: CharacterPresetId,
@@ -116,6 +118,8 @@ export function GameSidebar({
   const [partyBusy, setPartyBusy] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<SidebarTab>("ficha");
   const [sessionBusy, setSessionBusy] = React.useState(false);
+  const effectiveTab: SidebarTab =
+    activeTab === "log" && !showDevEventLog ? "ficha" : activeTab;
 
   const partyChars = React.useMemo(
     () => (state ? Object.values(state.characters) : []),
@@ -224,23 +228,23 @@ export function GameSidebar({
       >
         <div className="flex h-full min-h-0 w-full flex-col divide-y divide-border overflow-y-auto lg:w-[360px] lg:shrink-0">
           {/* Cabecera de campaña + cierre del drawer */}
-          <section className="flex flex-col gap-2.5 rounded-none bg-card/70 p-3">
+          <section className="flex flex-col gap-2 rounded-none bg-card/70 p-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
                 <h2 className="truncate font-serif text-base font-semibold tracking-tight">
-                  {adventurePack?.titleEs ?? "Aguas Quietas"}
+                  {adventurePack?.titleEs ?? "Campaña"}
                 </h2>
                 <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
                   #{sessionNumber}
                 </span>
-                {state && (
-                  <span className="rounded-none border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                {state && showDevEventLog && (
+                  <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
                     {state.ruleset}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-1">
-                {state && (
+                {state && showDevEventLog && (
                   <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-muted-foreground">
                     seq {state.lastSeq}
                   </span>
@@ -258,23 +262,6 @@ export function GameSidebar({
                 </Button>
               </div>
             </div>
-
-            {campaignId && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 flex-1 rounded-none text-[11px]"
-                  onClick={handleRotateSession}
-                  disabled={sessionBusy}
-                  title="Cierra la sesión actual guardando un resumen y abre la siguiente"
-                >
-                  {sessionBusy
-                    ? "Cerrando…"
-                    : `Cerrar sesión → #${sessionNumber + 1}`}
-                </Button>
-              </div>
-            )}
           </section>
 
           {/* Combate activo anclado arriba cuando corresponde */}
@@ -291,7 +278,7 @@ export function GameSidebar({
               <div className="flex flex-col gap-1.5 border-b border-border pb-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-                    <UsersIcon className="size-3 text-amber-500" />
+                    <UsersIcon className="size-3 text-primary" />
                     Mesa local ({partyChars.length}/4)
                   </span>
                   {onAddPartyMember &&
@@ -305,7 +292,7 @@ export function GameSidebar({
                           setAddPresetId(unusedPresets[0]!.id);
                           setShowAddMember((prev) => !prev);
                         }}
-                        className="inline-flex items-center gap-1 rounded-none border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                        className="inline-flex items-center gap-1 rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/20"
                       >
                         <UserPlusIcon className="size-2.5" />
                         Sumar PJ
@@ -324,7 +311,7 @@ export function GameSidebar({
                           className={cn(
                             "inline-flex items-center rounded-none border text-[11px] transition-colors",
                             selected
-                              ? "border-amber-500/60 border-l-2 border-l-primary bg-amber-500/15 font-semibold text-foreground"
+                              ? "border-primary/55 border-l-2 border-l-primary bg-primary/10 font-semibold text-foreground"
                               : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
                           )}
                         >
@@ -417,7 +404,7 @@ export function GameSidebar({
                     Ficha del personaje
                     {activeChar.playerName ? ` · ${activeChar.playerName}` : ""}
                   </p>
-                  <h3 className="truncate font-serif text-base font-semibold tracking-tight text-amber-700 dark:text-amber-300">
+                  <h3 className="truncate font-serif text-base font-semibold tracking-tight text-primary">
                     {activeChar.name}
                   </h3>
                   <p className="text-[11px] text-muted-foreground">
@@ -471,7 +458,7 @@ export function GameSidebar({
                     className={cn(
                       "min-h-7 rounded-none px-2 py-0.5 font-medium transition-colors",
                       activeChar.rollAuthority === "player-declared"
-                        ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                        ? "bg-primary/15 text-primary"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -745,30 +732,36 @@ export function GameSidebar({
             </section>
           )}
 
-          {/* Barra de 4 pestañas compactas */}
+          {/* Barra de pestañas unificada: Ficha | Diario (+ Log solo Dev) */}
           {state && (
             <div className="flex flex-col">
               <div
                 role="tablist"
                 aria-label="Secciones de campaña"
-                className="grid grid-cols-4 border-b border-border bg-muted/35"
+                className={cn(
+                  "grid border-b border-border bg-muted/35",
+                  showDevEventLog ? "grid-cols-3" : "grid-cols-2",
+                )}
               >
                 {(
                   [
                     { id: "ficha", label: "Ficha", icon: UserIcon },
-                    { id: "escena", label: "Escena", icon: BookOpenIcon },
                     {
-                      id: "memoria",
-                      label: "Mem.",
-                      count: memoryFacts.length,
-                      icon: BrainIcon,
+                      id: "diario",
+                      label: "Diario",
+                      count: unlockedIds.length + memoryFacts.length,
+                      icon: BookOpenIcon,
                     },
-                    {
-                      id: "log",
-                      label: "Log",
-                      count: activeEvents.length,
-                      icon: HistoryIcon,
-                    },
+                    ...(showDevEventLog
+                      ? [
+                          {
+                            id: "log" as const,
+                            label: "Log",
+                            count: activeEvents.length,
+                            icon: HistoryIcon,
+                          },
+                        ]
+                      : []),
                   ] as Array<{
                     id: SidebarTab;
                     label: string;
@@ -777,7 +770,7 @@ export function GameSidebar({
                   }>
                 ).map((tab) => {
                   const Icon = tab.icon;
-                  const selected = activeTab === tab.id;
+                  const selected = effectiveTab === tab.id;
                   return (
                     <button
                       key={tab.id}
@@ -785,19 +778,19 @@ export function GameSidebar({
                       type="button"
                       aria-selected={selected}
                       onClick={() => {
-                        if (activeTab !== tab.id) {
+                        if (effectiveTab !== tab.id) {
                           playSound("navigation.tab");
                           setActiveTab(tab.id);
                         }
                       }}
                       className={cn(
-                        "flex min-h-9 items-center justify-center gap-1 rounded-none border-b-2 px-1.5 py-1.5 text-[11px] font-medium transition-colors",
+                        "flex min-h-9 items-center justify-center gap-1.5 rounded-none border-b-2 px-2 py-1.5 text-[11px] font-medium transition-colors",
                         selected
                           ? "border-primary bg-card/80 text-foreground"
                           : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground",
                       )}
                     >
-                      <Icon className="size-3 shrink-0" />
+                      <Icon className="size-3.5 shrink-0" />
                       <span>{tab.label}</span>
                       {typeof tab.count === "number" && tab.count > 0 && (
                         <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
@@ -811,7 +804,7 @@ export function GameSidebar({
 
               <div className="p-3">
                 {/* Contenido de la pestaña Ficha */}
-                {activeTab === "ficha" && activeChar && campaignId && (
+                {effectiveTab === "ficha" && activeChar && campaignId && (
                   <section className="flex flex-col gap-3 rounded-none border border-border bg-card/85 p-3">
                     {/* Grimorio y Espacios de Conjuro (si es lanzador) */}
                     {spellStats && (
@@ -988,224 +981,299 @@ export function GameSidebar({
                   </section>
                 )}
 
-                {/* Contenido de la pestaña Escena / Misión & Pistas */}
-                {activeTab === "escena" &&
-                  currentScene &&
+                {/* Contenido de la pestaña Diario (Escena + Misión + Memoria unificados) */}
+                {effectiveTab === "diario" &&
                   (() => {
-                    const progress = getAdventureProgress(
-                      state,
-                      adventurePack ?? AGUAS_QUIETAS_PACK,
-                    );
-                    const altEndings = progress.endings.filter(
-                      (e) => !e.isStandard,
-                    );
+                    const progress = currentScene
+                      ? getAdventureProgress(
+                          state,
+                          adventurePack ?? AGUAS_QUIETAS_PACK,
+                        )
+                      : null;
+                    const altEndings =
+                      progress?.endings.filter((e) => !e.isStandard) ?? [];
+
                     return (
-                      <div className="flex flex-col gap-2.5">
-                        {/* Misión Principal */}
-                        <section className="flex flex-col gap-2 rounded-none border border-amber-500/35 border-l-2 border-l-amber-500 bg-amber-500/[0.06] p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 font-serif text-sm font-semibold text-amber-800 dark:text-amber-300">
-                              <CompassIcon className="size-3.5" />
-                              {progress.quest.titleEs}
-                            </span>
-                            <span className="rounded-none border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-800 dark:text-amber-300">
-                              Etapa {progress.currentStage.order}/
-                              {progress.quest.stages.length}
-                            </span>
-                          </div>
-                          <p className="text-[11px] leading-relaxed text-foreground/90">
-                            {progress.quest.objectiveEs}
-                          </p>
-                          <div className="flex flex-col gap-1 border-t border-amber-500/20 pt-2">
-                            {progress.quest.stages
-                              .filter(
-                                (_st, idx) =>
-                                  idx <= progress.currentStageIndex ||
-                                  progress.completed,
-                              )
-                              .map((st, idx) => {
-                                const isDone =
-                                  idx < progress.currentStageIndex ||
-                                  progress.completed;
-                                const isCurrent =
-                                  idx === progress.currentStageIndex &&
-                                  !progress.completed;
-                                return (
-                                  <div
-                                    key={st.id}
-                                    className={cn(
-                                      "flex items-start gap-1.5 text-[10.5px]",
-                                      isCurrent
-                                        ? "font-medium text-foreground"
-                                        : "text-emerald-700 line-through opacity-80 dark:text-emerald-400",
-                                    )}
-                                  >
-                                    <span className="mt-0.5 font-mono text-[9.5px]">
-                                      {isDone ? "✓" : "▸"}
-                                    </span>
-                                    <span>
-                                      {st.titleEs}
-                                      {isCurrent ? ` — ${st.goalEs}` : ""}
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                          </div>
-                        </section>
-
-                        {/* Escena actual + Pistas */}
-                        <section className="flex flex-col gap-2 rounded-none border border-border bg-card/85 p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-serif text-sm font-semibold">
-                              {currentScene.titleEs}
-                            </span>
-                            <span className="rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                              {progress.sceneDiscoveredCount}/
-                              {progress.sceneTotalClues} pistas
-                            </span>
-                          </div>
-                          <p className="leading-relaxed text-muted-foreground">
-                            {currentScene.summaryEs}
-                          </p>
-
-                          {unlockedIds.length > 0 ? (
-                            <div className="mt-1 flex flex-col gap-1.5 border-t border-border pt-2">
-                              <span className="text-[11px] font-medium text-foreground">
-                                Pistas descubiertas ({unlockedIds.length}/
-                                {progress.sceneTotalClues})
-                              </span>
-                              {currentScene.clues
-                                .filter((c) => unlockedIds.includes(c.id))
-                                .map((clue) => (
-                                  <div
-                                    key={clue.id}
-                                    className="rounded-none border border-emerald-500/30 border-l-2 border-l-emerald-500 bg-emerald-500/10 px-2.5 py-1.5"
-                                  >
-                                    <div className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                      [CD {clue.dc}] {clue.titleEs}
-                                    </div>
-                                    <p className="mt-0.5 text-[11px] text-foreground/90">
-                                      {clue.descriptionEs}
-                                    </p>
-                                    <p className="mt-0.5 text-[10px] italic text-emerald-800/85 dark:text-emerald-200/80">
-                                      {clue.tacticalEffectEs}
-                                    </p>
-                                  </div>
-                                ))}
-                            </div>
-                          ) : (
-                            <p className="border-t border-border pt-2 text-[11px] text-muted-foreground">
-                              {progress.sceneTotalClues > 0
-                                ? `Hay ${progress.sceneTotalClues} pista(s) oculta(s) en esta escena.`
-                                : "No hay pistas ocultas en esta escena."}
-                            </p>
-                          )}
-                        </section>
-
-                        {/* Finales alternativos desbloqueables por pistas */}
-                        <section className="flex flex-col gap-1.5 rounded-none border border-border bg-card/85 p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold text-foreground">
-                              Finales alternativos
-                            </span>
-                            <span className="font-mono text-[10px] text-muted-foreground">
-                              {progress.discoveredCount}/{progress.totalClues}{" "}
-                              pistas
-                            </span>
-                          </div>
-                          {altEndings.map((ending) => (
-                            <div
-                              key={ending.id}
-                              className={cn(
-                                "rounded-none border px-2.5 py-1.5 text-[10.5px]",
-                                ending.unlocked
-                                  ? "border-emerald-500/35 border-l-2 border-l-emerald-500 bg-emerald-500/10 text-foreground"
-                                  : "border-border bg-background/50 text-muted-foreground",
-                              )}
-                            >
-                              <div className="flex items-center justify-between gap-2 font-medium">
-                                <span className="inline-flex items-center gap-1.5">
-                                  {ending.unlocked ? (
-                                    <CheckCircle2Icon className="size-3 text-emerald-600 dark:text-emerald-400" />
-                                  ) : (
-                                    <LockIcon className="size-3 opacity-70" />
-                                  )}
-                                  {ending.titleEs}
+                      <div
+                        aria-label="Diario de campaña"
+                        className="flex flex-col gap-2"
+                      >
+                        {/* 1. Escena actual y pistas */}
+                        {currentScene && progress && (
+                          <details
+                            open
+                            className="hud-accordion group rounded-none border border-border bg-card/85"
+                          >
+                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <ChevronRightIcon
+                                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate font-serif text-[13px] font-semibold">
+                                  Escena actual
                                 </span>
-                                {ending.unlocked && (
-                                  <span className="font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300">
-                                    DESBLOQUEADO
-                                  </span>
-                                )}
+                              </span>
+                              <span className="shrink-0 rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                                {progress.sceneDiscoveredCount}/
+                                {progress.sceneTotalClues} pistas
+                              </span>
+                            </summary>
+                            <div className="flex flex-col gap-2 border-t border-border p-3">
+                              <div className="font-serif text-sm font-semibold text-foreground">
+                                {currentScene.titleEs}
                               </div>
-                              {ending.unlocked && (
-                                <p className="mt-1 text-[10px] leading-snug opacity-90">
-                                  {ending.summaryEs}
+                              <p className="leading-relaxed text-muted-foreground">
+                                {currentScene.summaryEs}
+                              </p>
+
+                              {unlockedIds.length > 0 ? (
+                                <div className="mt-1 flex flex-col gap-1.5 border-t border-border pt-2">
+                                  <span className="text-[11px] font-medium text-foreground">
+                                    Pistas descubiertas ({unlockedIds.length}/
+                                    {progress.sceneTotalClues})
+                                  </span>
+                                  {currentScene.clues
+                                    .filter((c) => unlockedIds.includes(c.id))
+                                    .map((clue) => (
+                                      <div
+                                        key={clue.id}
+                                        className="rounded-none border border-emerald-500/30 border-l-2 border-l-emerald-500 bg-emerald-500/10 px-2.5 py-1.5"
+                                      >
+                                        <div className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                          [CD {clue.dc}] {clue.titleEs}
+                                        </div>
+                                        <p className="mt-0.5 text-[11px] text-foreground/90">
+                                          {clue.descriptionEs}
+                                        </p>
+                                        <p className="mt-0.5 text-[10px] italic text-emerald-800/85 dark:text-emerald-200/80">
+                                          {clue.tacticalEffectEs}
+                                        </p>
+                                      </div>
+                                    ))}
+                                </div>
+                              ) : (
+                                <p className="border-t border-border pt-2 text-[11px] text-muted-foreground">
+                                  {progress.sceneTotalClues > 0
+                                    ? `Hay ${progress.sceneTotalClues} pista(s) oculta(s) en esta escena.`
+                                    : "No hay pistas ocultas en esta escena."}
                                 </p>
                               )}
                             </div>
-                          ))}
-                        </section>
+                          </details>
+                        )}
+
+                        {/* 2. Misión principal */}
+                        {progress && (
+                          <details
+                            open
+                            className="hud-accordion group rounded-none border border-border border-l-2 border-l-primary bg-card/85"
+                          >
+                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <ChevronRightIcon
+                                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                                  aria-hidden="true"
+                                />
+                                <CompassIcon
+                                  className="size-3.5 shrink-0 text-primary"
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate font-serif text-[13px] font-semibold">
+                                  Misión principal
+                                </span>
+                              </span>
+                              <span className="shrink-0 rounded-none border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-primary">
+                                Etapa {progress.currentStage.order}/
+                                {progress.quest.stages.length}
+                              </span>
+                            </summary>
+                            <div className="flex flex-col gap-2 border-t border-border p-3">
+                              <div className="font-serif text-sm font-semibold text-foreground">
+                                {progress.quest.titleEs}
+                              </div>
+                              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                                {progress.quest.objectiveEs}
+                              </p>
+                              <div className="flex flex-col gap-1 border-t border-border pt-2">
+                                {progress.quest.stages
+                                  .filter(
+                                    (_st, idx) =>
+                                      idx <= progress.currentStageIndex ||
+                                      progress.completed,
+                                  )
+                                  .map((st, idx) => {
+                                    const isDone =
+                                      idx < progress.currentStageIndex ||
+                                      progress.completed;
+                                    const isCurrent =
+                                      idx === progress.currentStageIndex &&
+                                      !progress.completed;
+                                    return (
+                                      <div
+                                        key={st.id}
+                                        className={cn(
+                                          "flex items-start gap-1.5 text-[10.5px]",
+                                          isCurrent
+                                            ? "font-medium text-foreground"
+                                            : "text-emerald-700 line-through opacity-80 dark:text-emerald-400",
+                                        )}
+                                      >
+                                        <span className="mt-0.5 font-mono text-[9.5px]">
+                                          {isDone ? "✓" : "▸"}
+                                        </span>
+                                        <span>
+                                          {st.titleEs}
+                                          {isCurrent ? ` — ${st.goalEs}` : ""}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                              </div>
+                            </div>
+                          </details>
+                        )}
+
+                        {/* 3. Crónica y memoria */}
+                        <details
+                          open
+                          className="hud-accordion group rounded-none border border-border bg-card/85"
+                        >
+                          <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <ChevronRightIcon
+                                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate font-serif text-[13px] font-semibold">
+                                Crónica y memoria
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                              {memoryFacts.length} hecho(s)
+                            </span>
+                          </summary>
+                          <div className="flex flex-col gap-2.5 border-t border-border p-3">
+                            {memoryFacts.length === 0 ? (
+                              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                                Los hitos, pistas y promesas clave se guardarán
+                                aquí automáticamente a medida que avance la
+                                partida.
+                              </p>
+                            ) : (
+                              <ul className="flex flex-col gap-1.5">
+                                {memoryFacts.slice(0, 12).map((fact) => (
+                                  <li
+                                    key={fact.id}
+                                    className="rounded-none border border-border bg-background/60 px-2.5 py-1.5 text-[11px] leading-relaxed text-foreground/90"
+                                  >
+                                    {showDevEventLog && (
+                                      <span className="mr-1.5 font-mono text-[10px] tabular-nums text-primary">
+                                        [seq {fact.eventSeq}]
+                                      </span>
+                                    )}
+                                    {fact.content}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {closedRecaps.length > 0 && (
+                              <div className="flex flex-col gap-1.5 border-t border-border pt-2">
+                                <span className="text-[11px] font-medium text-muted-foreground">
+                                  Sesiones cerradas
+                                </span>
+                                {closedRecaps.slice(-4).map((recap) => (
+                                  <p
+                                    key={recap.id}
+                                    className="rounded-none border border-border bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+                                  >
+                                    <strong className="font-mono text-foreground">
+                                      Sesión #{recap.sessionNumber}:
+                                    </strong>{" "}
+                                    {recap.summary}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
+
+                            {campaignId && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 w-full rounded-none text-[11px]"
+                                onClick={handleRotateSession}
+                                disabled={sessionBusy}
+                                title="Cierra la sesión actual guardando un resumen y abre la siguiente"
+                              >
+                                {sessionBusy
+                                  ? "Cerrando…"
+                                  : `Cerrar sesión → #${sessionNumber + 1}`}
+                              </Button>
+                            )}
+                          </div>
+                        </details>
+
+                        {/* 4. Finales alternativos (colapsado por defecto) */}
+                        {progress && altEndings.length > 0 && (
+                          <details className="hud-accordion group rounded-none border border-border bg-card/85">
+                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <ChevronRightIcon
+                                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate font-serif text-[13px] font-semibold">
+                                  Finales alternativos
+                                </span>
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                                {progress.discoveredCount}/{progress.totalClues}{" "}
+                                pistas
+                              </span>
+                            </summary>
+                            <div className="flex flex-col gap-1.5 border-t border-border p-3">
+                              {altEndings.map((ending) => (
+                                <div
+                                  key={ending.id}
+                                  className={cn(
+                                    "rounded-none border px-2.5 py-1.5 text-[10.5px]",
+                                    ending.unlocked
+                                      ? "border-emerald-500/35 border-l-2 border-l-emerald-500 bg-emerald-500/10 text-foreground"
+                                      : "border-border bg-background/50 text-muted-foreground",
+                                  )}
+                                >
+                                  <div className="flex items-center justify-between gap-2 font-medium">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      {ending.unlocked ? (
+                                        <CheckCircle2Icon className="size-3 text-emerald-600 dark:text-emerald-400" />
+                                      ) : (
+                                        <LockIcon className="size-3 opacity-70" />
+                                      )}
+                                      {ending.titleEs}
+                                    </span>
+                                    {ending.unlocked && (
+                                      <span className="font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300">
+                                        DESBLOQUEADO
+                                      </span>
+                                    )}
+                                  </div>
+                                  {ending.unlocked && (
+                                    <p className="mt-1 text-[10px] leading-snug opacity-90">
+                                      {ending.summaryEs}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        )}
                       </div>
                     );
                   })()}
 
-                {/* Contenido de la pestaña Memoria */}
-                {activeTab === "memoria" && (
-                  <section className="flex flex-col gap-2 rounded-none border border-border bg-card/85 p-3">
-                    <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
-                      <h3 className="text-sm font-semibold">
-                        Memoria de campaña
-                      </h3>
-                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                        {memoryFacts.length} hecho(s)
-                      </span>
-                    </div>
-
-                    {memoryFacts.length === 0 ? (
-                      <p className="text-[11px] text-muted-foreground">
-                        Los hitos, pistas y promesas clave se registrarán acá
-                        automáticamente y se sincronizan con el rollback.
-                      </p>
-                    ) : (
-                      <ul className="flex flex-col gap-1.5">
-                        {memoryFacts.slice(0, 10).map((fact) => (
-                          <li
-                            key={fact.id}
-                            className="rounded-none border border-border bg-background/60 px-2.5 py-1.5 text-[11px]"
-                          >
-                            <span className="font-mono text-[10px] tabular-nums text-amber-700 dark:text-amber-400">
-                              [seq {fact.eventSeq}]
-                            </span>{" "}
-                            {fact.content}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-
-                    {closedRecaps.length > 0 && (
-                      <div className="flex flex-col gap-1.5 border-t border-border pt-2">
-                        <span className="text-[11px] font-medium text-muted-foreground">
-                          Sesiones cerradas
-                        </span>
-                        {closedRecaps.slice(-4).map((recap) => (
-                          <p
-                            key={recap.id}
-                            className="rounded-none border border-border bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground"
-                          >
-                            <strong className="font-mono text-foreground">
-                              Sesión #{recap.sessionNumber}:
-                            </strong>{" "}
-                            {recap.summary}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
-
-                {/* Contenido de la pestaña Log & Rollback */}
-                {activeTab === "log" && (
+                {/* Contenido de la pestaña Log & Rollback (solo modo Dev) */}
+                {effectiveTab === "log" && showDevEventLog && (
                   <section className="flex flex-col gap-2 rounded-none border border-border bg-card/85 p-3">
                     <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
                       <h3 className="text-sm font-semibold">

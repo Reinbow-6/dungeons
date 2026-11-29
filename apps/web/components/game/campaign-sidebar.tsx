@@ -1,13 +1,14 @@
 "use client";
 
+import { Dialog } from "@base-ui/react/dialog";
 import type { RulesetProfile } from "@dungeons/rules";
 import {
-  ChevronLeftIcon,
   PlusCircleIcon,
   ScrollTextIcon,
   SwordIcon,
   Trash2Icon,
   UploadIcon,
+  XIcon,
 } from "lucide-react";
 import * as React from "react";
 
@@ -19,17 +20,14 @@ import type { CharacterPresetInfo, PartyMemberSpec } from "@/lib/game/presets";
 import type { CampaignSummary } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 
-const SCENE_SHORT_LABELS: Record<string, string> = {
-  escena_01_orilla: "Orilla del Río",
-  escena_02_batalla_orilla: "Escaramuza",
-  escena_03_parlamento: "Parlamento",
-  escena_04_campamento: "Campamento",
-  escena_04b_reparar_porton: "Portón",
-  escena_05_asalto_campamento: "Asalto",
-  escena_06_comandante: "Mireia",
-  escena_07_travesia_barcaza: "Barcaza",
-  escena_08_otra_orilla: "Otra Orilla",
-};
+function formatFallbackSceneId(sceneId: string): string {
+  const cleaned = sceneId
+    .replace(/^escena_\d+[a-z]?_?/i, "")
+    .replace(/[_-]+/g, " ")
+    .trim();
+  if (!cleaned) return "Escena inicial";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
 
 function formatRelativeDate(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
@@ -52,6 +50,7 @@ export function CampaignSidebar({
   presets,
   adventurePacks = [],
   selectedAdventureId,
+  showDevMeta = false,
   onSelectAdventure,
   onImportPack,
   onDeletePack,
@@ -68,6 +67,7 @@ export function CampaignSidebar({
   presets: readonly CharacterPresetInfo[];
   adventurePacks?: readonly AdventurePackSummary[];
   selectedAdventureId?: string;
+  showDevMeta?: boolean;
   onSelectAdventure?: (adventureId: string) => void;
   onImportPack?: (
     rawPack: unknown,
@@ -114,9 +114,17 @@ export function CampaignSidebar({
   ) {
     setCreating(true);
     try {
-      await onNewCampaign(party, mode, ruleset, adventureId);
+      const createdId = await onNewCampaign(
+        party,
+        mode,
+        ruleset,
+        adventureId,
+      );
       playSound("notification.success");
       setShowNewForm(false);
+      if (createdId) {
+        onClose();
+      }
     } finally {
       setCreating(false);
     }
@@ -179,9 +187,7 @@ export function CampaignSidebar({
 
   async function handleSelect(id: string) {
     if (id === activeCampaignId || loadingId || deletingId || deletingAll) {
-      if (typeof window !== "undefined" && window.innerWidth < 1024) {
-        onClose();
-      }
+      onClose();
       return;
     }
     playSound("interaction.tap");
@@ -190,6 +196,7 @@ export function CampaignSidebar({
     setLoadingId(id);
     try {
       await onSelectCampaign(id);
+      onClose();
     } finally {
       setLoadingId(null);
     }
@@ -221,53 +228,46 @@ export function CampaignSidebar({
   }
 
   return (
-    <>
-      {open && (
-        <div
-          aria-hidden
-          onClick={() => {
-            playSound("overlay.close");
-            onClose();
-          }}
-          className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] transition-opacity lg:hidden"
-        />
-      )}
-
-      <aside
-        id="campaign-list-sidebar"
-        aria-label="Campañas y navegación"
-        aria-hidden={!open}
-        inert={!open || undefined}
-        className={cn(
-          "fixed inset-y-0 left-0 z-40 flex w-72 max-w-[88vw] flex-col rounded-none bg-sidebar text-xs text-sidebar-foreground shadow-2xl transition-[transform,width] duration-200 ease-out lg:static lg:inset-auto lg:z-auto lg:h-full lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none",
-          open
-            ? "translate-x-0 border-r border-sidebar-border lg:w-64"
-            : "pointer-events-none -translate-x-full border-r-0 lg:w-0 lg:overflow-hidden lg:border-r-0",
-        )}
-      >
-        <div className="flex h-full min-h-0 w-full flex-col lg:w-64 lg:shrink-0">
-          <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-2.5">
-            <div className="flex items-center gap-2">
-              <SwordIcon className="size-4 text-primary" />
-              <span className="font-serif text-sm font-semibold tracking-tight">
-                Campañas
-              </span>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          playSound("overlay.close");
+          onClose();
+        }
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px] transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <Dialog.Popup
+          id="campaign-list-sidebar"
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-y-0 left-0 z-50 flex h-svh w-80 max-w-[88vw] flex-col rounded-none border-r border-sidebar-border bg-sidebar text-xs text-sidebar-foreground shadow-2xl transition-transform duration-200 ease-out outline-none data-ending-style:-translate-x-full data-starting-style:-translate-x-full"
+        >
+          <div className="flex h-full min-h-0 w-full flex-col">
+            <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-2.5">
+              <div className="flex items-center gap-2">
+                <SwordIcon className="size-4 text-primary" />
+                <Dialog.Title className="font-serif text-sm font-semibold tracking-tight">
+                  Campañas
+                </Dialog.Title>
+              </div>
+              <Dialog.Close
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 rounded-none text-sidebar-foreground hover:bg-sidebar-accent"
+                    title="Cerrar menú de campañas (Esc / Alt+C)"
+                    aria-label="Cerrar menú de campañas"
+                  >
+                    <XIcon className="size-4" />
+                  </Button>
+                }
+              />
             </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 rounded-none text-sidebar-foreground hover:bg-sidebar-accent"
-              onClick={() => {
-                playSound("overlay.close");
-                onClose();
-              }}
-              title="Ocultar campañas (Alt+C)"
-              aria-label="Ocultar barra de campañas"
-            >
-              <ChevronLeftIcon className="size-4" />
-            </Button>
-          </div>
 
           <div className="border-b border-sidebar-border p-2.5">
             <Button
@@ -493,9 +493,7 @@ export function CampaignSidebar({
                 campaigns.map((camp) => {
                   const isActive = camp.campaignId === activeCampaignId;
                   const sceneShort =
-                    camp.sceneTitleEs ??
-                    SCENE_SHORT_LABELS[camp.sceneId] ??
-                    camp.sceneId;
+                    camp.sceneTitleEs ?? formatFallbackSceneId(camp.sceneId);
                   const isConfirming = confirmDeleteId === camp.campaignId;
                   const isDeleting = deletingId === camp.campaignId;
                   const isOwner = camp.role === "owner";
@@ -572,9 +570,11 @@ export function CampaignSidebar({
                           <span className="min-w-0 flex-1 truncate font-medium">
                             {camp.title}
                           </span>
-                          <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
-                            #{camp.lastSeq}
-                          </span>
+                          {showDevMeta && (
+                            <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
+                              #{camp.lastSeq}
+                            </span>
+                          )}
                         </div>
                         <div className="flex w-full items-center justify-between pl-5 text-[10.5px] text-muted-foreground">
                           <span className="truncate">{sceneShort}</span>
@@ -604,8 +604,9 @@ export function CampaignSidebar({
               )}
             </div>
           </div>
-        </div>
-      </aside>
-    </>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
