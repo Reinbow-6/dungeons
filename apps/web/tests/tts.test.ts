@@ -235,7 +235,6 @@ describe("synthesizeSpeechWithOpenRouter", () => {
     expect(calls[0]!.body).toEqual({
       model: "fish-audio/drama-3",
       input: "[tense] La puerta cruje. [pause] Entra alguien.",
-      voice: "default",
       speed: 1.15,
       response_format: "mp3",
     });

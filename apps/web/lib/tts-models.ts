@@ -31,7 +31,7 @@ export const TTS_MODELS: TtsModelOption[] = [
       "Voz expresiva S2.1 con [etiquetas] emocionales para pruebas (gratis temporal en OpenRouter).",
     supportsSpeed: true,
     supportsAudioTags: true,
-    defaultVoice: "default",
+    defaultVoice: "",
   },
   {
     id: "fish-audio/drama-3",
@@ -41,7 +41,7 @@ export const TTS_MODELS: TtsModelOption[] = [
       "Actuación dramática avanzada con dirección escénica en [etiquetas] (OpenRouter).",
     supportsSpeed: true,
     supportsAudioTags: true,
-    defaultVoice: "default",
+    defaultVoice: "",
   },
 ];
 

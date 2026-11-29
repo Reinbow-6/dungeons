@@ -233,7 +233,7 @@ function buildOpenRouterSpeechBody(params: {
       ? (option?.defaultVoice?.trim() || (isHeygen ? "vincent" : ""))
       : rawVoice;
 
-  if (resolvedVoice) {
+  if (resolvedVoice && resolvedVoice.toLowerCase() !== "default") {
     body.voice = resolvedVoice;
   }
 
