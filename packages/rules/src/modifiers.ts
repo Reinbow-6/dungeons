@@ -174,7 +174,7 @@ export function getCheckModifier(
   character: Character,
   target: CheckTarget,
   ruleset: RulesetProfile,
-  options?: { rng?: Rng; tags?: ReadonlySet<string> },
+  options?: { rng?: Rng; tags?: ReadonlySet<string>; declaredBonusDieRoll?: number },
 ): CheckModifierBreakdown {
   const ability: Ability = isSkill(target) ? SKILL_TO_ABILITY[target] : target;
   const abilityMod = getAbilityModifier(character.abilities[ability]);
@@ -237,6 +237,7 @@ export function getCheckModifier(
     target: 'check',
     tags,
     rng: options?.rng,
+    declaredBonusDieRoll: options?.declaredBonusDieRoll,
   });
 
   return {
@@ -271,7 +272,7 @@ export function getSavingThrowModifier(
   character: Character,
   ability: Ability,
   ruleset: RulesetProfile,
-  options?: { rng?: Rng; tags?: ReadonlySet<string> },
+  options?: { rng?: Rng; tags?: ReadonlySet<string>; declaredBonusDieRoll?: number },
 ): SaveModifierBreakdown {
   const abilityMod = getAbilityModifier(character.abilities[ability]);
   const isProficient = character.savingThrowProficiencies.includes(ability);
@@ -321,6 +322,7 @@ export function getSavingThrowModifier(
     target: 'save',
     tags,
     rng: options?.rng,
+    declaredBonusDieRoll: options?.declaredBonusDieRoll,
   });
 
   return {

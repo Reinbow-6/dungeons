@@ -1,6 +1,6 @@
 "use client"
 
-import type { GameEvent, GameState } from "@dungeons/rules"
+import type { Character, GameEvent, GameState } from "@dungeons/rules"
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -22,11 +22,17 @@ export interface HybridCheckCardProps {
   campaignId: string
   sceneId: string
   actorId: string
+  actor?: Character | null
   actorName?: string
   playerName?: string
   queuePosition?: { current: number; total: number }
-  purpose?: "check" | "investigate"
-  skill: string
+  purpose?: "check" | "investigate" | "save" | "attack"
+  skill?: string
+  targetId?: string
+  attackId?: string
+  targetName?: string
+  targetAc?: number
+  damageDice?: string
   dc?: number
   dcRef?: string
   mode?: "normal" | "advantage" | "disadvantage"
@@ -74,15 +80,45 @@ const SKILL_LABELS: Record<string, string> = {
   cha: "Carisma",
 }
 
+function findActiveBonusDie(
+  actor: Character | null | undefined,
+  purpose: "check" | "investigate" | "save" | "attack" | undefined,
+): { label: string; dice: string; maxSides: number } | null {
+  if (!actor?.activeEffects?.length) return null
+  const targetKind =
+    purpose === "save" ? "save" : purpose === "attack" ? "attack" : "check"
+  for (const eff of actor.activeEffects) {
+    for (const mod of eff.modifiers) {
+      if (!mod.dice) continue
+      const matches = mod.target === "d20" || mod.target === targetKind
+      if (!matches) continue
+      const m = /^\s*[+-]?\s*\d*d(\d+)\s*$/i.exec(mod.dice)
+      const sides = m ? Number(m[1]) : 4
+      return {
+        label: eff.labelEs || mod.labelEs,
+        dice: mod.dice,
+        maxSides: Number.isFinite(sides) && sides >= 2 ? sides : 4,
+      }
+    }
+  }
+  return null
+}
+
 export function HybridCheckCard({
   campaignId,
   sceneId,
   actorId,
+  actor,
   actorName,
   playerName,
   queuePosition,
   purpose,
   skill,
+  targetId,
+  attackId,
+  targetName,
+  targetAc,
+  damageDice,
   dc,
   dcRef,
   mode = "normal",
@@ -95,6 +131,8 @@ export function HybridCheckCard({
   const needsTwoDice = mode !== "normal"
   const [die1, setDie1] = React.useState("")
   const [die2, setDie2] = React.useState("")
+  const [bonusDieInput, setBonusDieInput] = React.useState("")
+  const [damageInput, setDamageInput] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
   const [expectedRange, setExpectedRange] = React.useState<{
@@ -104,6 +142,10 @@ export function HybridCheckCard({
   const [verifiedCheck, setVerifiedCheck] =
     React.useState<VerifiedCheck | null>(null)
   const [continuing, setContinuing] = React.useState(false)
+  const activeBonusDie = React.useMemo(
+    () => findActiveBonusDie(actor, purpose),
+    [actor, purpose],
+  )
 
   function rollD20(): number {
     if (typeof crypto !== "undefined" && crypto.getRandomValues) {
@@ -117,6 +159,36 @@ export function HybridCheckCard({
   async function submitDieResults(dieResults: number[]) {
     if (submitting || verifiedCheck) return
 
+    let bonusDieRoll: number | undefined
+    if (bonusDieInput.trim() !== "") {
+      const parsedBonus = Number(bonusDieInput.trim())
+      const maxBonus = activeBonusDie?.maxSides ?? 12
+      if (!Number.isInteger(parsedBonus) || parsedBonus < 1 || parsedBonus > maxBonus) {
+        playSound("notification.warning")
+        setErrorMsg(`El dado extra debe ser un entero entre 1 y ${maxBonus}.`)
+        return
+      }
+      bonusDieRoll = parsedBonus
+    }
+
+    let damageDieResults: number[] | undefined
+    if (purpose === "attack" && damageInput.trim() !== "") {
+      const tokens = damageInput
+        .trim()
+        .split(/[\s,;+]+/)
+        .filter(Boolean)
+      const parsedNums = tokens.map((t) => Number(t))
+      if (
+        parsedNums.length === 0 ||
+        parsedNums.some((n) => !Number.isInteger(n) || n < 1 || n > 100)
+      ) {
+        playSound("notification.warning")
+        setErrorMsg("Ingresá los dados de daño como enteros separados por coma (ej. 6 o 4, 3).")
+        return
+      }
+      damageDieResults = parsedNums
+    }
+
     setErrorMsg(null)
     setExpectedRange(null)
     setSubmitting(true)
@@ -128,10 +200,14 @@ export function HybridCheckCard({
           campaignId,
           sceneId,
           actorId,
-          skill,
+          ...(skill ? { skill } : {}),
           ...(purpose ? { purpose } : {}),
+          ...(targetId ? { targetId } : {}),
+          ...(attackId ? { attackId } : {}),
           ...(dc !== undefined ? { dc } : {}),
           ...(dcRef ? { dcRef } : {}),
+          ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+          ...(damageDieResults ? { damageDieResults } : {}),
           mode,
           dieResults,
           ...(checkId ? { checkId } : {}),
@@ -248,7 +324,11 @@ export function HybridCheckCard({
                   : ""}
               </p>
               <h2 className="mt-0.5 truncate font-serif text-lg leading-tight font-semibold sm:text-xl">
-                {SKILL_LABELS[skill] ?? skill}
+                {purpose === "attack"
+                  ? `Ataque${targetName ? ` contra ${targetName}` : ""}`
+                  : purpose === "save"
+                    ? `Salvación de ${SKILL_LABELS[skill ?? ""] ?? skill ?? "Característica"}`
+                    : (SKILL_LABELS[skill ?? ""] ?? skill ?? "Prueba")}
               </h2>
             </div>
           </div>
@@ -260,14 +340,20 @@ export function HybridCheckCard({
             )}
             <span className="rounded-none border border-border bg-background/80 px-2.5 py-1 font-mono text-xs font-semibold text-foreground tabular-nums">
               {verifiedCheck
-                ? `CD ${verifiedCheck.result.dc}`
-                : purpose === "investigate"
-                  ? "Investigación · pistas"
-                  : dc !== undefined
-                    ? `CD ${dc}`
-                    : dcRef
-                      ? `CD · ${dcRef}`
-                      : "CD de escena"}
+                ? purpose === "attack"
+                  ? `CA ${verifiedCheck.result.dc}`
+                  : `CD ${verifiedCheck.result.dc}`
+                : purpose === "attack"
+                  ? targetAc !== undefined
+                    ? `CA ${targetAc}`
+                    : "Combate"
+                  : purpose === "investigate"
+                    ? "Investigación · pistas"
+                    : dc !== undefined
+                      ? `CD ${dc}`
+                      : dcRef
+                        ? `CD · ${dcRef}`
+                        : "CD de escena"}
             </span>
           </div>
         </div>
@@ -352,9 +438,13 @@ export function HybridCheckCard({
               </div>
             </div>
             <p className="mt-2 text-sm text-muted-foreground">
-              {verifiedCheck.result.margin >= 0
-                ? `Superaste la CD por ${verifiedCheck.result.margin}.`
-                : `Te faltó ${Math.abs(verifiedCheck.result.margin)} para alcanzar la CD.`}
+              {verifiedCheck.result.purpose === "attack"
+                ? verifiedCheck.result.hit
+                  ? `Impacto${verifiedCheck.result.isCritical ? " CRÍTICO" : ""} contra ${verifiedCheck.result.targetName ?? "objetivo"}: ${verifiedCheck.result.damageApplied ?? 0} de daño (${verifiedCheck.result.damageType ?? ""}).${verifiedCheck.result.targetDefeated ? " ¡Derrotado!" : ` (${verifiedCheck.result.targetHpAfter ?? "?"} PG restantes)`}${verifiedCheck.result.nextActiveCombatantName ? ` · Siguiente turno: ${verifiedCheck.result.nextActiveCombatantName}.` : ""}`
+                  : `El ataque no superó la CA ${verifiedCheck.result.dc}.${verifiedCheck.result.nextActiveCombatantName ? ` Siguiente turno: ${verifiedCheck.result.nextActiveCombatantName}.` : ""}`
+                : verifiedCheck.result.margin >= 0
+                  ? `Superaste la CD por ${verifiedCheck.result.margin}.`
+                  : `Te faltó ${Math.abs(verifiedCheck.result.margin)} para alcanzar la CD.`}
             </p>
             {verifiedCheck.result.unlockedClues &&
               verifiedCheck.result.unlockedClues.length > 0 && (
@@ -396,7 +486,9 @@ export function HybridCheckCard({
               </div>
               <div className="p-3">
                 <p className="text-[10px] text-muted-foreground">
-                  Clase de dificultad
+                  {verifiedCheck.result.purpose === "attack"
+                    ? "CA objetivo"
+                    : "Clase de dificultad"}
                 </p>
                 <p className="mt-1 font-mono text-xl font-bold tabular-nums">
                   {verifiedCheck.result.dc}
@@ -581,6 +673,57 @@ export function HybridCheckCard({
               )
             })}
           </div>
+
+          {(activeBonusDie || purpose === "attack") && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {activeBonusDie && (
+                <label className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-3">
+                  <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                    <span>Dado extra ({activeBonusDie.label})</span>
+                    <span className="font-mono text-[10px]">
+                      {activeBonusDie.dice} (opcional)
+                    </span>
+                  </span>
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={activeBonusDie.maxSides}
+                    step={1}
+                    placeholder="Vacío = motor tira"
+                    value={bonusDieInput}
+                    onChange={(e) => {
+                      setBonusDieInput(e.target.value)
+                      setErrorMsg(null)
+                    }}
+                    disabled={submitting}
+                    className="h-9 rounded-none font-mono text-sm tabular-nums"
+                  />
+                </label>
+              )}
+              {purpose === "attack" && (
+                <label className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-3">
+                  <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                    <span>Dados de daño físicos</span>
+                    <span className="font-mono text-[10px]">
+                      {damageDice ? `${damageDice} (opcional)` : "opcional"}
+                    </span>
+                  </span>
+                  <Input
+                    type="text"
+                    placeholder="Ej: 6 o 4, 3 (vacío = motor tira)"
+                    value={damageInput}
+                    onChange={(e) => {
+                      setDamageInput(e.target.value)
+                      setErrorMsg(null)
+                    }}
+                    disabled={submitting}
+                    className="h-9 rounded-none font-mono text-sm tabular-nums"
+                  />
+                </label>
+              )}
+            </div>
+          )}
 
           {errorMsg && (
             <Alert

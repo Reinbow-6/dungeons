@@ -25,6 +25,7 @@ import { AskUserPart } from "@/components/parts/ask-user-part";
 import { NarrativeText } from "@/components/parts/narrative-text";
 import { ReasoningPart } from "@/components/parts/reasoning-part";
 import { SourcesPart } from "@/components/parts/sources-part";
+import { Button } from "@/components/ui/button";
 import { Message, MessageContent } from "@/components/ui/message";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import { Trace } from "@/components/ui/trace";
@@ -57,6 +58,7 @@ type StepPart = Extract<
       | "tool-combat_attack"
       | "tool-combat_next_turn"
       | "tool-combat_end"
+      | "tool-combat_disposition"
       | "tool-apply_condition"
       | "tool-remember_fact"
       | "tool-cast_spell"
@@ -80,6 +82,7 @@ function isDmToolPart(part: StepPart): part is DmToolPart {
     part.type === "tool-combat_attack" ||
     part.type === "tool-combat_next_turn" ||
     part.type === "tool-combat_end" ||
+    part.type === "tool-combat_disposition" ||
     part.type === "tool-apply_condition" ||
     part.type === "tool-remember_fact" ||
     part.type === "tool-cast_spell" ||
@@ -234,6 +237,7 @@ export const ChatMessage = React.memo(function ChatMessage({
   npcNames = [],
   onSelectSuggestion,
   onRetry,
+  onEditText,
 }: {
   message: ChatUIMessage;
   isStreaming?: boolean;
@@ -260,7 +264,13 @@ export const ChatMessage = React.memo(function ChatMessage({
   npcNames?: readonly string[];
   onSelectSuggestion?: (prompt: string) => void;
   onRetry?: () => void;
+  onEditText?: (newText: string) => Promise<void>;
 }) {
+  const [isEditing, setIsEditing] = React.useState(false);
+  const [draftText, setDraftText] = React.useState("");
+  const [isSavingEdit, setIsSavingEdit] = React.useState(false);
+  const [editError, setEditError] = React.useState<string | null>(null);
+
   if (message.role === "user") {
     const userText = message.parts
       .filter((part) => part.type === "text")
@@ -423,48 +433,139 @@ export const ChatMessage = React.memo(function ChatMessage({
           </div>
         )}
 
-        {blocks.map((block, index) => {
-          if (Array.isArray(block)) {
-            const diceParts = block.filter(
-              (part): part is ResolvedDiceRollToolPart =>
-                isDiceRollToolPart(part) && part.output?.ok !== false,
-            );
-            const traceParts = block.filter(
-              (part) =>
-                !(isDiceRollToolPart(part) && part.output?.ok !== false),
-            );
-            return (
-              <React.Fragment key={index}>
-                {diceParts.map((dp) => (
-                  <DiceRollCard key={dp.toolCallId} part={dp} />
-                ))}
-                {traceParts.length > 0 && (
-                  <CollapsibleEngineTrace
-                    block={traceParts}
-                    isStreaming={isStreaming}
-                    reasoningParts={reasoningParts}
-                    message={message}
-                    showReasoning={showReasoning}
-                  />
-                )}
-              </React.Fragment>
-            );
-          }
+        {(() => {
+          const firstTextBlockIndex = blocks.findIndex((b) => !Array.isArray(b));
+          const handleSaveEdit = async () => {
+            const trimmed = draftText.trim();
+            if (!trimmed) {
+              setEditError("La narración no puede quedar vacía.");
+              return;
+            }
+            if (!onEditText || isSavingEdit) return;
+            setIsSavingEdit(true);
+            setEditError(null);
+            try {
+              await onEditText(trimmed);
+              setIsEditing(false);
+            } catch (err) {
+              setEditError(
+                err instanceof Error
+                  ? err.message
+                  : "No se pudo guardar la edición.",
+              );
+            } finally {
+              setIsSavingEdit(false);
+            }
+          };
 
-          return (
-            <NarrativeText
-              key={index}
-              text={block.text}
-              isStreaming={isStreaming}
-              streamSpeed={streamSpeed}
-              pcNames={pcNames}
-              npcNames={npcNames}
-            />
-          );
-        })}
+          return blocks.map((block, index) => {
+            if (Array.isArray(block)) {
+              const diceParts = block.filter(
+                (part): part is ResolvedDiceRollToolPart =>
+                  isDiceRollToolPart(part) && part.output?.ok !== false,
+              );
+              const traceParts = block.filter(
+                (part) =>
+                  !(isDiceRollToolPart(part) && part.output?.ok !== false),
+              );
+              return (
+                <React.Fragment key={index}>
+                  {diceParts.map((dp) => (
+                    <DiceRollCard key={dp.toolCallId} part={dp} />
+                  ))}
+                  {traceParts.length > 0 && (
+                    <CollapsibleEngineTrace
+                      block={traceParts}
+                      isStreaming={isStreaming}
+                      reasoningParts={reasoningParts}
+                      message={message}
+                      showReasoning={showReasoning}
+                    />
+                  )}
+                </React.Fragment>
+              );
+            }
+
+            if (isEditing) {
+              if (index !== firstTextBlockIndex) return null;
+              return (
+                <div
+                  key={index}
+                  className="flex flex-col gap-2 rounded-none border border-border bg-background/80 p-3"
+                >
+                  <textarea
+                    value={draftText}
+                    onChange={(e) => {
+                      setDraftText(e.target.value);
+                      if (editError) setEditError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void handleSaveEdit();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setIsEditing(false);
+                        setEditError(null);
+                      }
+                    }}
+                    rows={6}
+                    disabled={isSavingEdit}
+                    aria-label="Editar narración del DM"
+                    className="w-full resize-y rounded-none border border-border bg-background px-2.5 py-2 text-sm leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  />
+                  {editError && (
+                    <p className="text-xs text-destructive">{editError}</p>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-muted-foreground">
+                      Ctrl+Enter para guardar · Esc para cancelar
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={isSavingEdit}
+                        onClick={() => {
+                          setIsEditing(false);
+                          setEditError(null);
+                        }}
+                        className="rounded-none"
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isSavingEdit}
+                        onClick={() => void handleSaveEdit()}
+                        className="rounded-none"
+                      >
+                        {isSavingEdit ? "Guardando…" : "Guardar"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <NarrativeText
+                key={index}
+                text={block.text}
+                isStreaming={isStreaming}
+                streamSpeed={streamSpeed}
+                pcNames={pcNames}
+                npcNames={npcNames}
+              />
+            );
+          });
+        })()}
 
         {isLastAssistant &&
           !isStreaming &&
+          !isEditing &&
           !hideSuggestions &&
           suggestedActions.length > 0 &&
           onSelectSuggestion && (
@@ -477,12 +578,22 @@ export const ChatMessage = React.memo(function ChatMessage({
             />
           )}
 
-        {!isStreaming && <SourcesPart parts={message.parts} />}
+        {!isStreaming && !isEditing && <SourcesPart parts={message.parts} />}
         {!isStreaming &&
+          !isEditing &&
           (Boolean(text) || (checkpointSeq != null && Boolean(onRollback))) && (
             <MessageActions
               text={text}
               onRetry={onRetry}
+              onEdit={
+                onEditText && Boolean(text)
+                  ? () => {
+                      setDraftText(text);
+                      setEditError(null);
+                      setIsEditing(true);
+                    }
+                  : undefined
+              }
               ttsAvailable={ttsAvailable && Boolean(text)}
               isSpeaking={isSpeaking}
               isLoadingAudio={isLoadingAudio}
@@ -549,6 +660,7 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
     part.type === "tool-combat_attack" ||
     part.type === "tool-combat_next_turn" ||
     part.type === "tool-combat_end" ||
+    part.type === "tool-combat_disposition" ||
     part.type === "tool-apply_condition" ||
     part.type === "tool-remember_fact" ||
     part.type === "tool-cast_spell" ||

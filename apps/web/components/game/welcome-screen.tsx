@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
 
 type WelcomeStep = 1 | 2 | 3 | 4;
 
-const MAX_PARTY_MEMBERS = 4;
+const MAX_PARTY_MEMBERS = 5;
 
 const STEP_META: ReadonlyArray<{
   step: WelcomeStep;

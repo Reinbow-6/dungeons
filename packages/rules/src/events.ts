@@ -33,6 +33,7 @@ export const EventTypeSchema = z.enum([
   'COMBAT_STARTED',
   'COMBAT_ATTACK',
   'COMBAT_TURN_ADVANCED',
+  'COMBAT_DISPOSITION_CHANGED',
   'COMBAT_ENDED',
   'SPELL_CAST',
   'REST_TAKEN',

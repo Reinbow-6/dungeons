@@ -755,4 +755,46 @@ describe("API DELETE /api/game/campaigns", () => {
       });
     });
   });
+
+  it("updateMessageText actualiza solo la narración del asistente y preserva tool parts y event_log", async () => {
+    const store = new InMemoryGameStore();
+    const loaded = await store.createCampaign({ guestId: GUEST });
+
+    await store.saveMessages(
+      loaded.campaignId,
+      loaded.sessionId,
+      [
+        {
+          role: "assistant",
+          parts: [
+            { type: "tool-resolve_check", toolCallId: "tc_1", state: "output-available", input: {}, output: { ok: true } },
+            { type: "text", text: "Texto original del DM." },
+          ],
+        },
+      ],
+      0,
+    );
+
+    const beforeLoad = await store.loadCampaign(loaded.campaignId, GUEST);
+    expect(beforeLoad?.messages).toHaveLength(1);
+    const msgId = beforeLoad!.messages[0]!.id;
+
+    // Actualización por fallbackPreviousText (simula ID aún no sincronizado en cliente)
+    const updated = await store.updateMessageText(
+      loaded.campaignId,
+      GUEST,
+      "client-temp-id",
+      "Texto corregido por el jugador.",
+      "Texto original del DM.",
+    );
+    expect(updated).not.toBeNull();
+    expect(updated?.id).toBe(msgId);
+    expect(updated?.parts).toEqual([
+      { type: "tool-resolve_check", toolCallId: "tc_1", state: "output-available", input: {}, output: { ok: true } },
+      { type: "text", text: "Texto corregido por el jugador." },
+    ]);
+
+    const afterLoad = await store.loadCampaign(loaded.campaignId, GUEST);
+    expect(afterLoad?.events).toHaveLength(0);
+  });
 });

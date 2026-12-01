@@ -44,6 +44,7 @@ export type DmToolPart = Extract<
       | "tool-combat_attack"
       | "tool-combat_next_turn"
       | "tool-combat_end"
+      | "tool-combat_disposition"
       | "tool-apply_condition"
       | "tool-remember_fact"
       | "tool-cast_spell"

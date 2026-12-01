@@ -134,12 +134,18 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
       const out = part.output;
       if (out.ok === false) return null;
       const isInvestigate = out.purpose === "investigate";
+      const isSave = out.purpose === "save";
+      const isAttack = out.purpose === "attack";
       const clueCount = out.unlockedClues?.length ?? 0;
       return {
-        title: isInvestigate
-          ? `Investigar · ${labelSkill(out.skill)}`
-          : `Tirada · ${labelSkill(out.skill)}`,
-        dcText: `CD ${out.dc}`,
+        title: isAttack
+          ? `Ataque · ${out.attackNameEs ?? out.skill}`
+          : isSave
+            ? `Salvación (${out.skill.toUpperCase()})`
+            : isInvestigate
+              ? `Investigar · ${labelSkill(out.skill)}`
+              : `Tirada · ${labelSkill(out.skill)}`,
+        dcText: isAttack ? `CA ${out.dc}` : `CD ${out.dc}`,
         isHybrid: true,
         rolls: out.dieResults,
         naturalRoll: out.naturalRoll,
@@ -147,19 +153,29 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
         breakdown: out.breakdown,
         total: out.declaredTotal,
         success: out.success,
-        statusLabel: isInvestigate
-          ? clueCount > 0
-            ? `${clueCount} pista(s)`
-            : out.success
-              ? "Éxito"
-              : "Sin pistas"
-          : out.naturalRoll === 20
-            ? "¡Crítico!"
-            : out.naturalRoll === 1
-              ? "Pifia"
+        statusLabel: isAttack
+          ? out.isCritical
+            ? `CRÍTICO · ${out.damageApplied ?? 0} daño`
+            : out.hit
+              ? `Impacto · ${out.damageApplied ?? 0} daño`
+              : "Fallo"
+          : isInvestigate
+            ? clueCount > 0
+              ? `${clueCount} pista(s)`
               : out.success
                 ? "Éxito"
-                : "Fallo",
+                : "Sin pistas"
+            : out.naturalRoll === 20
+              ? "¡Crítico!"
+              : out.naturalRoll === 1
+                ? "Pifia"
+                : out.success
+                  ? isSave
+                    ? "Superada"
+                    : "Éxito"
+                  : isSave
+                    ? "Fallida"
+                    : "Fallo",
         clues: out.unlockedClues?.map((c) => ({ id: c.id, titleEs: c.titleEs })),
       };
     }

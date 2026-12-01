@@ -9,7 +9,7 @@ import type { DmToolRuntime } from "./runtime";
 export function createHealTool(rt: DmToolRuntime) {
   return tool({
     description:
-      "Aplica curación determinista o estabilización a un PJ: poción de curación del inventario (`potion`), prueba de Medicina CD 10 para estabilizar a 0 PG (`medicine_stabilize`) o rasgo de clase como Tomar aliento (`feature`).",
+      "Aplica curación determinista o estabilización a un PJ en un único paso atómico: poción de curación del inventario (`potion`, YA descuenta automáticamente la poción — no llames a `inventory` antes), prueba de Medicina CD 10 para estabilizar a 0 PG (`medicine_stabilize`) o rasgo de clase como Tomar aliento (`feature`).",
     inputSchema: z
       .object({
         sceneId: z.string().min(1),

@@ -194,7 +194,7 @@ function normalizePartyInput(input: CreateCampaignInput): PartyMemberSpec[] {
         ...(cleanName ? { playerName: cleanName } : {}),
       });
     }
-    if (out.length >= 4) break;
+    if (out.length >= 5) break;
   }
   if (out.length === 0) {
     const fallbackPreset: CharacterPresetId =
@@ -258,6 +258,13 @@ export interface GameStore {
     entries: Array<{ role: "user" | "assistant" | "system"; parts: unknown[] }>,
     currentSeq?: number,
   ): Promise<void>;
+  updateMessageText(
+    campaignId: string,
+    guestId: string,
+    messageId: string,
+    text: string,
+    fallbackPreviousText?: string,
+  ): Promise<StoredMessage | null>;
   saveMemoryFacts(
     campaignId: string,
     sessionId: string,
@@ -270,6 +277,43 @@ export interface GameStore {
   listAdventurePacks(guestId: string): Promise<AdventurePackSummary[]>;
   getAdventurePack(id: string, guestId: string): Promise<AdventurePack | null>;
   deleteAdventurePack(slug: string, guestId: string): Promise<boolean>;
+}
+
+function extractMessageConcatenatedText(parts: unknown[]): string {
+  return parts
+    .filter(
+      (p): p is { type: "text"; text: string } =>
+        Boolean(p) &&
+        typeof p === "object" &&
+        (p as { type?: unknown }).type === "text" &&
+        typeof (p as { text?: unknown }).text === "string",
+    )
+    .map((p) => p.text)
+    .join("")
+    .trim();
+}
+
+function replaceMessagePartsText(parts: unknown[], text: string): unknown[] {
+  const nextParts: unknown[] = [];
+  let inserted = false;
+  for (const part of parts) {
+    const isText =
+      Boolean(part) &&
+      typeof part === "object" &&
+      (part as { type?: unknown }).type === "text";
+    if (isText) {
+      if (!inserted) {
+        nextParts.push({ type: "text", text });
+        inserted = true;
+      }
+    } else {
+      nextParts.push(part);
+    }
+  }
+  if (!inserted) {
+    nextParts.push({ type: "text", text });
+  }
+  return nextParts;
 }
 
 function mapEventRow(row: typeof eventLog.$inferSelect): GameEvent {
@@ -1177,6 +1221,54 @@ export class SupabaseGameStore implements GameStore {
     );
   }
 
+  async updateMessageText(
+    campaignId: string,
+    guestId: string,
+    messageId: string,
+    text: string,
+    fallbackPreviousText?: string,
+  ): Promise<StoredMessage | null> {
+    const loaded = await this.loadCampaign(campaignId, guestId);
+    if (!loaded) return null;
+
+    let target = UUID_REGEX.test(messageId)
+      ? loaded.messages.find(
+          (m) => m.id === messageId && m.role === "assistant",
+        )
+      : undefined;
+
+    if (!target && fallbackPreviousText) {
+      const needle = fallbackPreviousText.trim();
+      for (let i = loaded.messages.length - 1; i >= 0; i -= 1) {
+        const candidate = loaded.messages[i];
+        if (
+          candidate &&
+          candidate.role === "assistant" &&
+          extractMessageConcatenatedText(candidate.parts) === needle
+        ) {
+          target = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!target) return null;
+
+    const updatedParts = replaceMessagePartsText(target.parts, text);
+    const db = getDb();
+    await db
+      .update(messages)
+      .set({ parts: updatedParts })
+      .where(
+        and(eq(messages.id, target.id), eq(messages.campaignId, campaignId)),
+      );
+
+    return {
+      ...target,
+      parts: updatedParts,
+    };
+  }
+
   async saveMemoryFacts(
     campaignId: string,
     sessionId: string,
@@ -1681,6 +1773,45 @@ export class InMemoryGameStore implements GameStore {
         revertedBySeq: null,
       })),
     ];
+  }
+
+  async updateMessageText(
+    campaignId: string,
+    guestId: string,
+    messageId: string,
+    text: string,
+    fallbackPreviousText?: string,
+  ): Promise<StoredMessage | null> {
+    const found = this.campaigns.get(campaignId);
+    if (!found || !this.hasAccess(found, guestId)) return null;
+
+    let target = found.messages.find(
+      (m) =>
+        m.id === messageId &&
+        m.role === "assistant" &&
+        m.revertedBySeq == null,
+    );
+
+    if (!target && fallbackPreviousText) {
+      const needle = fallbackPreviousText.trim();
+      for (let i = found.messages.length - 1; i >= 0; i -= 1) {
+        const candidate = found.messages[i];
+        if (
+          candidate &&
+          candidate.role === "assistant" &&
+          candidate.revertedBySeq == null &&
+          extractMessageConcatenatedText(candidate.parts) === needle
+        ) {
+          target = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!target) return null;
+    target.parts = replaceMessagePartsText(target.parts, text);
+    found.updatedAt = new Date().toISOString();
+    return { ...target, parts: [...target.parts] };
   }
 
   async saveMemoryFacts(

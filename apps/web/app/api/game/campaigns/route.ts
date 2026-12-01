@@ -168,6 +168,7 @@ const PresetIdSchema = z.enum([
   "pc_lira",
   "pc_seraphina",
   "pc_theron",
+  "pc_orfeo",
 ]);
 
 const CreateCampaignBodySchema = z.object({
@@ -181,7 +182,7 @@ const CreateCampaignBodySchema = z.object({
       }),
     )
     .min(1)
-    .max(4)
+    .max(5)
     .optional(),
   mode: z.enum(["digital", "hybrid"]).default("digital"),
   ruleset: z.enum(["5e-lite", "5e-full"]).optional(),

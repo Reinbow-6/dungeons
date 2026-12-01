@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { declareCheck, resolveInvestigate } from "@dungeons/rules";
+import {
+  advanceCombatTurn,
+  declareCheck,
+  resolveCombatAttack,
+  resolveInvestigate,
+  resolveSave,
+} from "@dungeons/rules";
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
@@ -11,16 +17,22 @@ import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 
+const VALID_ABILITIES = new Set(["str", "dex", "con", "int", "wis", "cha"]);
+
 const DeclareCheckHttpSchema = z.object({
   campaignId: z.string().min(1),
   sceneId: z.string().min(1),
   actorId: z.string().min(1),
-  skill: z.string().min(1),
-  purpose: z.enum(["check", "investigate"]).optional(),
+  skill: z.string().min(1).optional(),
+  purpose: z.enum(["check", "investigate", "save", "attack"]).optional(),
+  targetId: z.string().min(1).optional(),
+  attackId: z.string().min(1).optional(),
   dc: z.number().int().min(1).max(40).optional(),
   dcRef: z.string().min(1).optional(),
   declaredTotal: z.number().int().optional(),
   dieResults: z.array(z.number()),
+  bonusDieRoll: z.number().int().min(1).max(12).optional(),
+  damageDieResults: z.array(z.number().int().min(1).max(100)).optional(),
   mode: z.enum(["normal", "advantage", "disadvantage"]).optional(),
   checkId: z.string().min(1).optional(),
 });
@@ -95,23 +107,30 @@ export async function POST(req: Request) {
     const {
       sceneId,
       actorId,
-      skill,
+      skill: rawSkill,
       purpose,
+      targetId,
+      attackId,
       dc,
       dcRef,
       declaredTotal,
       dieResults,
+      bonusDieRoll,
+      damageDieResults,
       mode,
       checkId,
     } = parsed.data;
-    const sceneClues = loaded.state.scenes[sceneId]?.clues ?? [];
-    const alreadyUnlocked = new Set(loaded.state.unlockedClues[sceneId] ?? []);
-    const hasPendingClues = sceneClues.some((c) => !alreadyUnlocked.has(c.id));
-    const isInvestigateSkill =
-      skill === "investigation" || skill === "perception";
-    const shouldInvestigate =
-      isInvestigateSkill &&
-      (purpose === "investigate" || (hasPendingClues && dc === undefined && !dcRef));
+    const skill = rawSkill ?? (purpose === "attack" ? "attack" : "");
+    if (!skill) {
+      return Response.json(
+        {
+          ok: false,
+          code: "INVALID_INPUT",
+          messageEs: "Falta indicar `skill` para validar la tirada.",
+        },
+        { status: 400 },
+      );
+    }
 
     const resolverCtx = {
       rng: {
@@ -121,6 +140,276 @@ export async function POST(req: Request) {
       createId: () => randomUUID(),
       now: () => new Date().toISOString(),
     };
+
+    if (purpose === "attack") {
+      if (!targetId) {
+        return Response.json(
+          {
+            ok: false,
+            code: "INVALID_INPUT",
+            messageEs: "Falta indicar el objetivo (`targetId`) para el ataque.",
+          },
+          { status: 400 },
+        );
+      }
+
+      const attackerCombatant = loaded.state.combat?.combatants.find(
+        (c) => c.id === actorId || c.actorId === actorId,
+      );
+      const attackerId = attackerCombatant?.id ?? actorId;
+      const activeBefore = loaded.state.combat?.active
+        ? loaded.state.combat.combatants[loaded.state.combat.turnIndex]
+        : undefined;
+
+      const atkRes = resolveCombatAttack(
+        loaded.state,
+        {
+          sceneId,
+          attackerId,
+          targetId,
+          ...(attackId ? { attackId } : {}),
+          ...(mode ? { mode } : {}),
+          declared: {
+            attackDieResults: dieResults,
+            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+            ...(damageDieResults && damageDieResults.length > 0
+              ? { damageDieResults }
+              : {}),
+          },
+        },
+        resolverCtx,
+      );
+
+      if (!atkRes.ok) {
+        return Response.json(
+          {
+            ok: false,
+            code: atkRes.code,
+            messageEs: atkRes.messageEs,
+          },
+          { status: 422 },
+        );
+      }
+
+      let authoritativeState = atkRes.nextState;
+      let expectedSeqAfterAttack = loaded.logHeadSeq + 1;
+      try {
+        const outcome = await commitEventWithRetry({
+          store,
+          campaignId: loaded.campaignId,
+          sessionId: loaded.sessionId,
+          guestId: guest.guestId,
+          event: atkRes.event,
+          nextState: atkRes.nextState,
+          expectedSeq: loaded.logHeadSeq,
+        });
+        if (outcome.reloaded) {
+          authoritativeState = outcome.state;
+        }
+      } catch (err) {
+        if (isStaleSeqError(err)) {
+          return Response.json(
+            {
+              ok: false,
+              code: "STALE_SEQ",
+              messageEs:
+                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+
+      let nextActiveCombatantName: string | undefined;
+      if (
+        atkRes.combat.active &&
+        !atkRes.allEnemiesDefeated &&
+        !atkRes.allPcsDefeated &&
+        activeBefore?.id === atkRes.attackerId
+      ) {
+        const turnRes = advanceCombatTurn(
+          authoritativeState,
+          { sceneId },
+          resolverCtx,
+        );
+        if (turnRes.ok) {
+          try {
+            const turnOutcome = await commitEventWithRetry({
+              store,
+              campaignId: loaded.campaignId,
+              sessionId: loaded.sessionId,
+              guestId: guest.guestId,
+              event: turnRes.event,
+              nextState: turnRes.nextState,
+              expectedSeq: expectedSeqAfterAttack,
+            });
+            authoritativeState = turnOutcome.reloaded
+              ? turnOutcome.state
+              : turnRes.nextState;
+            expectedSeqAfterAttack += 1;
+            nextActiveCombatantName = turnRes.activeCombatant.name;
+          } catch {
+            // Turn advance is non-fatal if another action already advanced
+          }
+        }
+      }
+
+      const headers = new Headers();
+      if (guest.setCookieHeader) {
+        headers.set("Set-Cookie", guest.setCookieHeader);
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          result: {
+            ok: true,
+            code: "OK",
+            purpose: "attack" as const,
+            checkId: checkId ?? atkRes.event.id,
+            skill: atkRes.attackNameEs,
+            dc: atkRes.targetAc,
+            declaredTotal: atkRes.attackTotal,
+            dieResults,
+            naturalRoll: atkRes.naturalRoll,
+            expectedModifier: atkRes.attackBonus,
+            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+            ...(atkRes.attackBreakdown ? { breakdown: atkRes.attackBreakdown } : {}),
+            success: atkRes.hit,
+            margin: atkRes.attackTotal - atkRes.targetAc,
+            targetId: atkRes.targetId,
+            targetName: atkRes.targetName,
+            attackNameEs: atkRes.attackNameEs,
+            hit: atkRes.hit,
+            isCritical: atkRes.isCritical,
+            damageApplied: atkRes.damageApplied,
+            damageType: atkRes.damageType,
+            damageRolls: atkRes.damageRolls,
+            targetHpAfter: atkRes.targetHpAfter,
+            targetDefeated: atkRes.targetDefeated,
+            ...(nextActiveCombatantName ? { nextActiveCombatantName } : {}),
+          },
+          state: authoritativeState,
+          event: atkRes.event,
+        },
+        { status: 200, headers },
+      );
+    }
+
+    if (purpose === "save") {
+      const normalizedAbility = skill.toLowerCase();
+      if (!VALID_ABILITIES.has(normalizedAbility)) {
+        return Response.json(
+          {
+            ok: false,
+            code: "INVALID_INPUT",
+            messageEs: `Característica inválida para salvación: "${skill}". Usá str, dex, con, int, wis o cha.`,
+          },
+          { status: 400 },
+        );
+      }
+
+      const saveRes = resolveSave(
+        loaded.state,
+        {
+          sceneId,
+          actorId,
+          ability: normalizedAbility,
+          ...(dc !== undefined ? { dc } : {}),
+          ...(dcRef ? { dcRef } : {}),
+          ...(mode ? { mode } : {}),
+          declared: {
+            dieResults,
+            ...(declaredTotal !== undefined ? { declaredTotal } : {}),
+            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+          },
+          ...(checkId ? { checkId } : {}),
+        },
+        resolverCtx,
+      );
+
+      if (!saveRes.ok) {
+        return Response.json(
+          {
+            ok: false,
+            code: saveRes.code,
+            messageEs: saveRes.messageEs,
+            expectedRange: saveRes.expectedRange,
+          },
+          { status: 422 },
+        );
+      }
+
+      let authoritativeState = saveRes.nextState;
+      try {
+        const outcome = await commitEventWithRetry({
+          store,
+          campaignId: loaded.campaignId,
+          sessionId: loaded.sessionId,
+          guestId: guest.guestId,
+          event: saveRes.event,
+          nextState: saveRes.nextState,
+          expectedSeq: loaded.logHeadSeq,
+        });
+        if (outcome.reloaded) {
+          authoritativeState = outcome.state;
+        }
+      } catch (err) {
+        if (isStaleSeqError(err)) {
+          return Response.json(
+            {
+              ok: false,
+              code: "STALE_SEQ",
+              messageEs:
+                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+
+      const headers = new Headers();
+      if (guest.setCookieHeader) {
+        headers.set("Set-Cookie", guest.setCookieHeader);
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          result: {
+            ok: true,
+            code: "OK",
+            purpose: "save" as const,
+            checkId: saveRes.checkId,
+            skill: normalizedAbility,
+            dc: saveRes.dc,
+            ...(dcRef ? { dcRef } : {}),
+            declaredTotal: saveRes.total,
+            dieResults,
+            naturalRoll: saveRes.naturalRoll,
+            expectedModifier: saveRes.modifier,
+            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+            ...(saveRes.breakdown ? { breakdown: saveRes.breakdown } : {}),
+            success: saveRes.success,
+            margin: saveRes.margin,
+          },
+          state: authoritativeState,
+          event: saveRes.event,
+        },
+        { status: 200, headers },
+      );
+    }
+
+    const sceneClues = loaded.state.scenes[sceneId]?.clues ?? [];
+    const alreadyUnlocked = new Set(loaded.state.unlockedClues[sceneId] ?? []);
+    const hasPendingClues = sceneClues.some((c) => !alreadyUnlocked.has(c.id));
+    const isInvestigateSkill =
+      skill === "investigation" || skill === "perception";
+    const shouldInvestigate =
+      isInvestigateSkill &&
+      (purpose === "investigate" || (hasPendingClues && dc === undefined && !dcRef));
 
     if (shouldInvestigate) {
       const invRes = resolveInvestigate(
@@ -133,6 +422,7 @@ export async function POST(req: Request) {
           declared: {
             dieResults,
             ...(declaredTotal !== undefined ? { declaredTotal } : {}),
+            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
           },
           ...(checkId ? { checkId } : {}),
         },
@@ -225,6 +515,7 @@ export async function POST(req: Request) {
             dieResults,
             naturalRoll: invRes.naturalRoll,
             expectedModifier: invRes.modifier,
+            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
             ...(invRes.breakdown ? { breakdown: invRes.breakdown } : {}),
             success,
             margin,
@@ -256,6 +547,7 @@ export async function POST(req: Request) {
       dcRef: effectiveDcRef,
       declaredTotal,
       dieResults,
+      ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
       mode,
       checkId,
     };
@@ -338,6 +630,7 @@ export async function POST(req: Request) {
           dieResults: checkInput.dieResults,
           naturalRoll: result.naturalRoll,
           expectedModifier: result.expectedModifier,
+          ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
           ...(result.breakdown ? { breakdown: result.breakdown } : {}),
           success: result.success,
           margin: result.margin,

@@ -209,6 +209,19 @@ export function formatGameEventToast(event: GameEvent): ToastInput {
         meta,
       };
 
+    case "COMBAT_DISPOSITION_CHANGED": {
+      const name = readString(payload, "combatantName") ?? "Combatiente";
+      const disp = readString(payload, "disposition");
+      const label =
+        disp === "ally" ? "Aliado" : disp === "neutral" ? "Neutral" : "Enemigo";
+      return {
+        title: `Disposición: ${label}`,
+        description: name,
+        tone: disp === "ally" ? "emerald" : disp === "neutral" ? "amber" : "rose",
+        meta,
+      };
+    }
+
     case "COMBAT_ENDED":
       return {
         title: "Combate finalizado",

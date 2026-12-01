@@ -24,6 +24,7 @@ const AddMemberBodySchema = z.object({
     "pc_lira",
     "pc_seraphina",
     "pc_theron",
+    "pc_orfeo",
   ]),
   playerName: z.string().trim().max(40).optional(),
 });

@@ -283,7 +283,7 @@ export const CharacterSchema = z.object({
 });
 export type Character = z.infer<typeof CharacterSchema>;
 
-export const CombatantKindSchema = z.enum(['pc', 'enemy', 'ally']);
+export const CombatantKindSchema = z.enum(['pc', 'enemy', 'ally', 'neutral']);
 export type CombatantKind = z.infer<typeof CombatantKindSchema>;
 
 export const CombatantAttackSchema = z.object({

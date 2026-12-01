@@ -48,6 +48,7 @@ const LABELS: Record<DmToolPart["type"], string> = {
   "tool-combat_attack": "Ataque en combate",
   "tool-combat_next_turn": "Siguiente turno",
   "tool-combat_end": "Fin de combate",
+  "tool-combat_disposition": "Cambio de bando",
   "tool-apply_condition": "Condiciones / Concentración",
   "tool-remember_fact": "Memoria de campaña",
   "tool-cast_spell": "Conjuro 5e",
@@ -82,6 +83,8 @@ function ToolCategoryIcon({ type }: { type: DmToolPart["type"] }) {
       return <ArrowRightIcon className={cls} />;
     case "tool-combat_end":
       return <FlagIcon className={cls} />;
+    case "tool-combat_disposition":
+      return <SparklesIcon className={cls} />;
     case "tool-apply_condition":
       return <SparklesIcon className={cls} />;
     case "tool-remember_fact":
@@ -332,6 +335,31 @@ function summarizeTool(part: DmToolPart): {
         description: out.messageEs,
         badge: out.ok
           ? { label: outcomeLabel || "Cerrado", tone: "indigo" }
+          : { label: "Error", tone: "rose" },
+        isError: !out.ok,
+        details: out,
+      };
+    }
+    case "tool-combat_disposition": {
+      const out = part.output;
+      return {
+        title: out.ok && out.combatantName ? `${label}: ${out.combatantName}` : label,
+        description: out.messageEs,
+        badge: out.ok
+          ? {
+              label:
+                out.disposition === "ally"
+                  ? "Aliado"
+                  : out.disposition === "neutral"
+                    ? "Neutral"
+                    : "Enemigo",
+              tone:
+                out.disposition === "ally"
+                  ? "emerald"
+                  : out.disposition === "neutral"
+                    ? "amber"
+                    : "rose",
+            }
           : { label: "Error", tone: "rose" },
         isError: !out.ok,
         details: out,

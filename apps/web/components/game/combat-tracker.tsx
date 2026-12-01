@@ -29,6 +29,13 @@ function getKindBadge(kind: Combatant["kind"]): {
         "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
     };
   }
+  if (kind === "neutral") {
+    return {
+      label: "Neutral",
+      className:
+        "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+    };
+  }
   return {
     label: "Enemigo",
     className:
@@ -38,8 +45,10 @@ function getKindBadge(kind: Combatant["kind"]): {
 
 export function CombatTracker({
   combat,
+  onNextTurn,
 }: {
   combat: CombatState | null | undefined;
+  onNextTurn?: () => void;
 }) {
   if (!combat || !combat.active) {
     return null;
@@ -57,9 +66,21 @@ export function CombatTracker({
           <Swords className="size-3.5 text-rose-600 dark:text-rose-400" />
           <h3 className="text-sm font-semibold">Combate activo</h3>
         </div>
-        <span className="rounded-none border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-          Ronda {combat.round}
-        </span>
+        <div className="flex items-center gap-1.5">
+          {onNextTurn && (
+            <button
+              type="button"
+              onClick={onNextTurn}
+              title="Avanzar al siguiente turno"
+              className="rounded-none border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-muted"
+            >
+              Pasar turno
+            </button>
+          )}
+          <span className="rounded-none border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+            Ronda {combat.round}
+          </span>
+        </div>
       </div>
 
       {activeCombatant && !activeCombatant.defeated && (

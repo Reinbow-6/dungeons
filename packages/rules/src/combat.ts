@@ -599,6 +599,14 @@ export const ResolveCombatAttackInputSchema = z
     attackId: z.string().min(1).optional(),
     weaponId: StandardWeaponIdSchema.optional(),
     mode: RollModeSchema.optional(),
+    declared: z
+      .object({
+        attackDieResults: z.array(z.number()),
+        bonusDieRoll: z.number().int().min(1).max(12).optional(),
+        damageDieResults: z.array(z.number()).optional(),
+      })
+      .strict()
+      .optional(),
     visibility: VisibilitySchema.optional(),
   })
   .strict();
@@ -654,7 +662,8 @@ export type ResolveCombatAttackResult =
         | 'COMBATANT_DEFEATED'
         | 'ATTACKER_INCAPACITATED'
         | 'UNKNOWN_ATTACK'
-        | 'INVALID_DICE_EXPRESSION';
+        | 'INVALID_DICE_EXPRESSION'
+        | 'IMPOSSIBLE_DIE';
       messageEs: string;
     };
 
@@ -869,6 +878,9 @@ export function resolveCombatAttack(
     target: 'attack',
     tags: attackTags,
     rng: ctx.rng,
+    ...(input.declared?.bonusDieRoll !== undefined
+      ? { declaredBonusDieRoll: input.declared.bonusDieRoll }
+      : {}),
   });
   const acRes = getEffectiveAc(
     { ac: target.ac, activeEffects: targetActiveEffects },
@@ -898,7 +910,44 @@ export function resolveCombatAttack(
     hasDisadvantage,
   });
   const effectiveAttackBonus = attackResolved.totalMod;
-  const attackRoll = rollD20(ctx.rng, effectiveMode);
+
+  let attackRoll: { rolls: number[]; chosen: number; isNatural20: boolean; isNatural1: boolean };
+  if (input.declared) {
+    const expectedDice = effectiveMode === 'normal' ? 1 : 2;
+    if (input.declared.attackDieResults.length !== expectedDice) {
+      return {
+        ok: false,
+        code: 'IMPOSSIBLE_DIE',
+        messageEs: `Se esperaban ${expectedDice} dado(s) d20 para el ataque (${effectiveMode}), pero se recibieron ${input.declared.attackDieResults.length}.`,
+      };
+    }
+    for (const d of input.declared.attackDieResults) {
+      if (!Number.isInteger(d) || d < 1 || d > 20) {
+        return {
+          ok: false,
+          code: 'IMPOSSIBLE_DIE',
+          messageEs: `Valor de d20 imposible (${d}) en el ataque. Debe estar entre 1 y 20.`,
+        };
+      }
+    }
+    const first = input.declared.attackDieResults[0]!;
+    const second = input.declared.attackDieResults[1] ?? first;
+    const chosen =
+      effectiveMode === 'normal'
+        ? first
+        : effectiveMode === 'advantage'
+          ? Math.max(first, second)
+          : Math.min(first, second);
+    attackRoll = {
+      rolls: [...input.declared.attackDieResults],
+      chosen,
+      isNatural20: chosen === 20,
+      isNatural1: chosen === 1,
+    };
+  } else {
+    attackRoll = rollD20(ctx.rng, effectiveMode);
+  }
+
   const isCriticalMiss = attackRoll.isNatural1;
   const attackTotal = attackRoll.chosen + effectiveAttackBonus;
   const hit =
@@ -918,9 +967,35 @@ export function resolveCombatAttack(
       damageExpressionUsed = isCritical
         ? doubleDiceExpression(attack.damageDice)
         : attack.damageDice;
-      const dmgResult = rollDice(damageExpressionUsed, ctx.rng);
-      damageRolls = dmgResult.rolls;
-      rawDamage = Math.max(0, dmgResult.total);
+      if (
+        input.declared?.damageDieResults &&
+        input.declared.damageDieResults.length > 0
+      ) {
+        const parsedDmg = parseDiceExpression(damageExpressionUsed);
+        if (input.declared.damageDieResults.length !== parsedDmg.count) {
+          return {
+            ok: false,
+            code: 'IMPOSSIBLE_DIE',
+            messageEs: `Se esperaban ${parsedDmg.count} dado(s) d${parsedDmg.sides} para el daño (${damageExpressionUsed}), pero se recibieron ${input.declared.damageDieResults.length}.`,
+          };
+        }
+        for (const d of input.declared.damageDieResults) {
+          if (!Number.isInteger(d) || d < 1 || d > parsedDmg.sides) {
+            return {
+              ok: false,
+              code: 'IMPOSSIBLE_DIE',
+              messageEs: `Valor de daño imposible (${d}): cada dado debe estar entre 1 y ${parsedDmg.sides}.`,
+            };
+          }
+        }
+        damageRolls = [...input.declared.damageDieResults];
+        const sum = damageRolls.reduce((acc, v) => acc + v, 0);
+        rawDamage = Math.max(0, sum + parsedDmg.modifier);
+      } else {
+        const dmgResult = rollDice(damageExpressionUsed, ctx.rng);
+        damageRolls = dmgResult.rolls;
+        rawDamage = Math.max(0, dmgResult.total);
+      }
     } catch (err) {
       if (err instanceof RulesError) {
         return {
@@ -1129,11 +1204,11 @@ export function resolveCombatAttack(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'COMBAT_ATTACK',
-    source: 'engine',
+    source: input.declared ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: attacker.id,
     checkId: null,
-    declaredTotal: null,
+    declaredTotal: input.declared ? attackTotal : null,
     dieResults: attackRoll.rolls,
     payload: {
       sceneId: input.sceneId,
@@ -1295,7 +1370,7 @@ export function advanceCombatTurn(
   for (let step = 1; step <= count; step += 1) {
     const candidateIdx = (currentIdx + step) % count;
     const candidate = state.combat.combatants[candidateIdx];
-    if (candidate && !candidate.defeated) {
+    if (candidate && !candidate.defeated && candidate.kind !== 'neutral') {
       nextIdx = candidateIdx;
       break;
     }
@@ -1385,6 +1460,168 @@ export function advanceCombatTurn(
     round: nextRound,
     roundAdvanced,
     expiredEffects: tick.expiredEffects,
+    event,
+    nextState,
+  };
+}
+
+// ---------- resolveCombatDisposition ----------
+
+export const ResolveCombatDispositionInputSchema = z
+  .object({
+    sceneId: z.string().min(1),
+    combatantId: z.string().min(1),
+    disposition: z.enum(['ally', 'neutral', 'enemy']),
+    reasonEs: z.string().min(1).max(300).optional(),
+    visibility: VisibilitySchema.optional(),
+  })
+  .strict();
+export type ResolveCombatDispositionInput = z.infer<
+  typeof ResolveCombatDispositionInputSchema
+>;
+
+export type ResolveCombatDispositionResult =
+  | {
+      ok: true;
+      combatantId: string;
+      combatantName: string;
+      previousKind: CombatantKind;
+      disposition: 'ally' | 'neutral' | 'enemy';
+      allEnemiesDefeated: boolean;
+      combat: CombatState;
+      event: GameEvent;
+      nextState: GameState;
+    }
+  | {
+      ok: false;
+      code:
+        | 'INVALID_INPUT'
+        | 'INVALID_SCENE'
+        | 'NO_ACTIVE_COMBAT'
+        | 'UNKNOWN_COMBATANT'
+        | 'INVALID_TARGET'
+        | 'COMBATANT_DEFEATED';
+      messageEs: string;
+    };
+
+export function resolveCombatDisposition(
+  state: GameState,
+  rawInput: unknown,
+  ctx: ResolverContext,
+): ResolveCombatDispositionResult {
+  const parsed = ResolveCombatDispositionInputSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `Parámetros inválidos en combat_disposition: ${parsed.error.issues[0]?.message ?? 'formato incorrecto'}.`,
+    };
+  }
+
+  const input = parsed.data;
+  if (input.sceneId !== state.sceneId || !state.scenes[input.sceneId]) {
+    return {
+      ok: false,
+      code: 'INVALID_SCENE',
+      messageEs: `La escena "${input.sceneId}" no coincide con la escena activa ("${state.sceneId}").`,
+    };
+  }
+
+  if (!state.combat || !state.combat.active) {
+    return {
+      ok: false,
+      code: 'NO_ACTIVE_COMBAT',
+      messageEs: 'No hay ningún combate activo.',
+    };
+  }
+
+  const idx = findCombatantIndex(state.combat.combatants, input.combatantId);
+  if (idx < 0) {
+    return {
+      ok: false,
+      code: 'UNKNOWN_COMBATANT',
+      messageEs: `El combatiente "${input.combatantId}" no participa en el combate actual.`,
+    };
+  }
+
+  const target = state.combat.combatants[idx]!;
+  if (target.kind === 'pc') {
+    return {
+      ok: false,
+      code: 'INVALID_TARGET',
+      messageEs: `No se puede cambiar el bando de un personaje jugador ("${target.name}").`,
+    };
+  }
+
+  if (target.defeated) {
+    return {
+      ok: false,
+      code: 'COMBATANT_DEFEATED',
+      messageEs: `"${target.name}" ya está derrotado.`,
+    };
+  }
+
+  const previousKind = target.kind;
+  const nextCombat = cloneCombatStateLocal(state.combat);
+  nextCombat.combatants[idx]!.kind = input.disposition;
+
+  // Si el combatiente activo pasa a neutral, saltamos al siguiente combatiente activo.
+  if (input.disposition === 'neutral' && nextCombat.turnIndex === idx) {
+    const count = nextCombat.combatants.length;
+    for (let step = 1; step <= count; step += 1) {
+      const candidateIdx = (idx + step) % count;
+      const candidate = nextCombat.combatants[candidateIdx];
+      if (candidate && !candidate.defeated && candidate.kind !== 'neutral') {
+        nextCombat.turnIndex = candidateIdx;
+        break;
+      }
+    }
+  }
+
+  const allEnemiesDefeated = !nextCombat.combatants.some(
+    (c) => c.kind === 'enemy' && !c.defeated,
+  );
+  const nextSeq = state.lastSeq + 1;
+  const stateDelta: GameStateDelta = {
+    combat: nextCombat,
+  };
+
+  const event: GameEvent = {
+    id: ctx.createId(),
+    campaignId: state.campaignId,
+    sessionId: state.sessionId,
+    seq: nextSeq,
+    type: 'COMBAT_DISPOSITION_CHANGED',
+    source: 'engine',
+    visibility: input.visibility ?? 'public',
+    actor: target.id,
+    checkId: null,
+    declaredTotal: null,
+    dieResults: null,
+    payload: {
+      sceneId: input.sceneId,
+      combatantId: target.id,
+      combatantName: target.name,
+      previousKind,
+      disposition: input.disposition,
+      reasonEs: input.reasonEs ?? null,
+      allEnemiesDefeated,
+    },
+    stateDelta,
+    revertedByEventId: null,
+    createdAt: ctx.now(),
+  };
+
+  const nextState = applyDelta(state, stateDelta, nextSeq);
+
+  return {
+    ok: true,
+    combatantId: target.id,
+    combatantName: target.name,
+    previousKind,
+    disposition: input.disposition,
+    allEnemiesDefeated,
+    combat: nextState.combat!,
     event,
     nextState,
   };

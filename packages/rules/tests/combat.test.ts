@@ -9,6 +9,7 @@ import {
   endCombat,
   reduceEvents,
   resolveCombatAttack,
+  resolveCombatDisposition,
   rollbackToSeq,
   startCombat,
   type Character,
@@ -640,5 +641,100 @@ describe('5e-lite combat engine', () => {
     );
     expect(selfAtk.ok).toBe(false);
     if (!selfAtk.ok) expect(selfAtk.code).toBe('INVALID_TARGET');
+  });
+
+  it('changes combatant disposition to ally/neutral, skips neutral turns, and supports declared attack/damage dice', () => {
+    const initial = createAguasQuietasInitialState();
+    const scout1: CombatEnemyDefinition = { ...EXPLORADOR_ENEMY, id: 'scout_1', name: 'Lobo 1', dexMod: 3 };
+    const scout2: CombatEnemyDefinition = { ...EXPLORADOR_ENEMY, id: 'scout_2', name: 'Lobo 2', dexMod: -1 };
+
+    const started = startCombat(
+      initial,
+      { sceneId: 'escena_01_orilla', enemies: [scout1, scout2] },
+      makeFixedContext([10, 18, 5]), // pc_kael=13, scout_1=21, scout_2=4
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    // Reject changing PC disposition
+    const pcDisp = resolveCombatDisposition(
+      started.nextState,
+      { sceneId: 'escena_01_orilla', combatantId: 'pc_kael', disposition: 'ally' },
+      makeContext(1),
+    );
+    expect(pcDisp.ok).toBe(false);
+    if (!pcDisp.ok) expect(pcDisp.code).toBe('INVALID_TARGET');
+
+    // Pacify active combatant scout_1 -> neutral (turn skips to pc_kael)
+    const neutralRes = resolveCombatDisposition(
+      started.nextState,
+      { sceneId: 'escena_01_orilla', combatantId: 'scout_1', disposition: 'neutral', reasonEs: 'Persuadido' },
+      makeContext(2),
+    );
+    expect(neutralRes.ok).toBe(true);
+    if (!neutralRes.ok) return;
+    expect(neutralRes.disposition).toBe('neutral');
+    expect(neutralRes.allEnemiesDefeated).toBe(false);
+    expect(neutralRes.combat.combatants[neutralRes.combat.turnIndex]?.id).toBe('pc_kael');
+
+    // Turn advance from scout_2 skips neutral scout_1 and lands on pc_kael
+    const toScout2 = advanceCombatTurn(neutralRes.nextState, { sceneId: 'escena_01_orilla' }, makeContext(3));
+    expect(toScout2.ok).toBe(true);
+    if (!toScout2.ok) return;
+    expect(toScout2.activeCombatant.id).toBe('scout_2');
+
+    const skipNeutral = advanceCombatTurn(toScout2.nextState, { sceneId: 'escena_01_orilla' }, makeContext(4));
+    expect(skipNeutral.ok).toBe(true);
+    if (!skipNeutral.ok) return;
+    expect(skipNeutral.activeCombatant.id).toBe('pc_kael');
+
+    // Convert remaining enemy scout_2 to ally -> allEnemiesDefeated = true
+    const allyRes = resolveCombatDisposition(
+      skipNeutral.nextState,
+      { sceneId: 'escena_01_orilla', combatantId: 'scout_2', disposition: 'ally' },
+      makeContext(5),
+    );
+    expect(allyRes.ok).toBe(true);
+    if (!allyRes.ok) return;
+    expect(allyRes.allEnemiesDefeated).toBe(true);
+
+    // Hybrid declared attack + damage dice
+    const declAtk = resolveCombatAttack(
+      started.nextState,
+      {
+        sceneId: 'escena_01_orilla',
+        attackerId: 'pc_kael',
+        targetId: 'scout_1',
+        declared: {
+          attackDieResults: [15],
+          damageDieResults: [6],
+        },
+      },
+      makeFixedContext([]),
+    );
+    expect(declAtk.ok).toBe(true);
+    if (!declAtk.ok) return;
+    expect(declAtk.hit).toBe(true);
+    expect(declAtk.naturalRoll).toBe(15);
+    expect(declAtk.damageRolls).toEqual([6]);
+    expect(declAtk.damageApplied).toBe(9);
+    expect(declAtk.event.source).toBe('player-declared');
+
+    // Invalid damage die count returns IMPOSSIBLE_DIE
+    const badDmg = resolveCombatAttack(
+      started.nextState,
+      {
+        sceneId: 'escena_01_orilla',
+        attackerId: 'pc_kael',
+        targetId: 'scout_1',
+        declared: {
+          attackDieResults: [15],
+          damageDieResults: [4, 4],
+        },
+      },
+      makeFixedContext([]),
+    );
+    expect(badDmg.ok).toBe(false);
+    if (!badDmg.ok) expect(badDmg.code).toBe('IMPOSSIBLE_DIE');
   });
 });

@@ -631,7 +631,24 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     addToolOutput,
   } = useChat<ChatUIMessage>({
     transport: transportBundle.transport,
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
+    sendAutomaticallyWhen: ({ messages: currentMessages }) => {
+      const last = currentMessages.at(-1);
+      if (last?.role === "assistant") {
+        const hasPendingInteractiveTool = last.parts.some(
+          (part) =>
+            (part.type === "tool-declare_check" ||
+              part.type === "tool-ask_user") &&
+            (part.state === "input-streaming" ||
+              part.state === "input-available"),
+        );
+        if (hasPendingInteractiveTool) {
+          return false;
+        }
+      }
+      return lastAssistantMessageIsCompleteWithToolCalls({
+        messages: currentMessages,
+      });
+    },
   });
 
   const lastToastedSeqRef = React.useRef<number | null>(null);
@@ -685,7 +702,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         !event.ctrlKey &&
         !event.metaKey &&
         event.key >= "1" &&
-        event.key <= "4"
+        event.key <= "5"
       ) {
         const idx = Number(event.key) - 1;
         const targetId = partyIdsRef.current[idx];
@@ -1368,14 +1385,14 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     }
   }
 
-  async function handleRollback(targetSeq: number) {
-    if (!campaignId) return;
+  async function handleRollback(targetSeq: number): Promise<boolean> {
+    if (!campaignId) return false;
     const res = await fetch("/api/game/rollback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ campaignId, targetSeq }),
     });
-    if (!res.ok) return;
+    if (!res.ok) return false;
     const data = (await res.json()) as {
       ok: boolean;
       state: GameState;
@@ -1407,7 +1424,129 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         tone: "amber",
         meta: `#${targetSeq}`,
       });
+      return true;
     }
+    return false;
+  }
+
+  async function handleRetryAssistantMessage(
+    message: ChatUIMessage,
+    idx: number,
+  ) {
+    if (isBusy || rollingBackSeq !== null) return;
+    const body = {
+      model: effectiveModel,
+      campaignId,
+      reasoningEffort: settings.reasoningEffort,
+      activeActorId,
+    };
+
+    const hasPrecedingUser = messages
+      .slice(0, idx)
+      .some((m) => m.role === "user");
+    const msgSeq =
+      messageSeqMap[message.id] ?? extractMaxSeqFromParts(message.parts);
+
+    let prevSeq = 0;
+    for (let j = idx - 1; j >= 0; j -= 1) {
+      const earlier = messages[j];
+      if (!earlier || earlier.role !== "assistant") continue;
+      const seq =
+        messageSeqMap[earlier.id] ?? extractMaxSeqFromParts(earlier.parts);
+      if (typeof seq === "number") {
+        prevSeq = seq;
+        break;
+      }
+    }
+
+    if (hasPrecedingUser && campaignId && msgSeq !== null && msgSeq > prevSeq) {
+      const rolledBack = await handleRollback(prevSeq);
+      if (!rolledBack) {
+        pushToast({
+          title: "No se pudo deshacer el turno antes de rehacer",
+          description: "Usá «Volver aquí» desde un punto anterior.",
+          tone: "rose",
+        });
+        return;
+      }
+      void regenerate({ body });
+      return;
+    }
+
+    void regenerate({ messageId: message.id, body });
+  }
+
+  async function handleEditAssistantMessage(
+    message: ChatUIMessage,
+    newText: string,
+  ) {
+    if (!campaignId) {
+      throw new Error("No hay una campaña activa.");
+    }
+    const previousText = message.parts
+      .filter((part): part is Extract<typeof part, { type: "text" }> => part.type === "text")
+      .map((part) => part.text)
+      .join("")
+      .trim();
+
+    const res = await fetch("/api/game/messages", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignId,
+        messageId: message.id,
+        text: newText,
+        previousText,
+      }),
+    });
+
+    const data = (await res.json()) as {
+      ok?: boolean;
+      messageEs?: string;
+      message?: { id: string };
+    };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.messageEs ?? "No se pudo guardar la edición.");
+    }
+
+    const canonicalId = data.message?.id ?? message.id;
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== message.id) return m;
+        const nextParts: ChatUIMessage["parts"] = [];
+        let inserted = false;
+        for (const p of m.parts) {
+          if (p.type === "text") {
+            if (!inserted) {
+              nextParts.push({ type: "text", text: newText });
+              inserted = true;
+            }
+          } else {
+            nextParts.push(p);
+          }
+        }
+        if (!inserted) {
+          nextParts.push({ type: "text", text: newText });
+        }
+        return {
+          ...m,
+          id: canonicalId,
+          parts: nextParts,
+        };
+      }),
+    );
+
+    if (canonicalId !== message.id) {
+      setMessageSeqMap((prev) => {
+        const existingSeq = prev[message.id];
+        if (existingSeq === undefined) return prev;
+        const next = { ...prev };
+        delete next[message.id];
+        next[canonicalId] = existingSeq;
+        return next;
+      });
+    }
+    playSound("notification.success");
   }
 
   const isBusy = status === "submitted" || status === "streaming";
@@ -1461,11 +1600,34 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const pendingDeclareCheck = allDeclareChecks.find(
     (p) => p.state === "input-streaming" || p.state === "input-available",
   );
-  const pendingDeclareActor =
-    pendingDeclareCheck &&
-    "input" in pendingDeclareCheck &&
-    pendingDeclareCheck.input?.actorId
-      ? gameState?.characters[pendingDeclareCheck.input.actorId]
+  const pendingDeclareInput =
+    pendingDeclareCheck && "input" in pendingDeclareCheck
+      ? pendingDeclareCheck.input
+      : undefined;
+  const pendingDeclareActor = pendingDeclareInput?.actorId
+    ? gameState?.characters[pendingDeclareInput.actorId]
+    : undefined;
+  const pendingDeclareTarget = pendingDeclareInput?.targetId
+    ? gameState?.combat?.combatants.find(
+        (c) =>
+          c.id === pendingDeclareInput.targetId ||
+          c.actorId === pendingDeclareInput.targetId,
+      )
+    : undefined;
+  const pendingDeclareAttacker = pendingDeclareInput?.actorId
+    ? gameState?.combat?.combatants.find(
+        (c) =>
+          c.id === pendingDeclareInput.actorId ||
+          c.actorId === pendingDeclareInput.actorId,
+      )
+    : undefined;
+  const pendingDeclareAttack =
+    pendingDeclareInput?.purpose === "attack" && pendingDeclareAttacker
+      ? pendingDeclareInput.attackId
+        ? pendingDeclareAttacker.attacks.find(
+            (a) => a.id === pendingDeclareInput.attackId,
+          )
+        : pendingDeclareAttacker.attacks[0]
       : undefined;
 
   const firstAssistantIndex = messages.findIndex((m) => m.role === "assistant");
@@ -2064,16 +2226,20 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             }}
                             onRetry={
                               !isBusy && message.id === lastMessage?.id
-                                ? () =>
-                                    regenerate({
-                                      messageId: message.id,
-                                      body: {
-                                        model: effectiveModel,
-                                        campaignId,
-                                        reasoningEffort: settings.reasoningEffort,
-                                        activeActorId,
-                                      },
-                                    })
+                                ? () => {
+                                    void handleRetryAssistantMessage(
+                                      message,
+                                      idx,
+                                    );
+                                  }
+                                : undefined
+                            }
+                            onEditText={
+                              !isBusy &&
+                              message.role === "assistant" &&
+                              campaignId
+                                ? (newText) =>
+                                    handleEditAssistantMessage(message, newText)
                                 : undefined
                             }
                           />
@@ -2165,6 +2331,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             campaignId={campaignId}
                             sceneId={pendingDeclareCheck.input.sceneId}
                             actorId={pendingDeclareCheck.input.actorId}
+                            actor={pendingDeclareActor}
                             actorName={pendingDeclareActor?.name}
                             playerName={pendingDeclareActor?.playerName}
                             queuePosition={
@@ -2177,6 +2344,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             }
                             skill={pendingDeclareCheck.input.skill}
                             purpose={pendingDeclareCheck.input.purpose}
+                            targetId={pendingDeclareCheck.input.targetId}
+                            attackId={pendingDeclareCheck.input.attackId}
+                            targetName={pendingDeclareTarget?.name}
+                            targetAc={pendingDeclareTarget?.ac}
+                            damageDice={pendingDeclareAttack?.damageDice}
                             dc={pendingDeclareCheck.input.dc}
                             dcRef={pendingDeclareCheck.input.dcRef}
                             mode={pendingDeclareCheck.input.mode ?? "normal"}
@@ -2325,7 +2497,9 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           onRemovePartyMember={handleRemovePartyMember}
           onStartNewSession={handleStartNewSession}
           onToggleMode={handleToggleMode}
-          onRollback={handleRollback}
+          onRollback={async (seq) => {
+            await handleRollback(seq);
+          }}
           onQuickAction={(commandDraft) => {
             playSound("interaction.tap");
             if (typeof window !== "undefined" && window.innerWidth < 1024) {

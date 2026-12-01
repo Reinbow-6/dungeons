@@ -79,8 +79,10 @@ export interface ResolveSaveToolOutput {
 export interface DeclareCheckToolInput {
   sceneId: string;
   actorId: string;
-  skill: string;
-  purpose?: "check" | "investigate";
+  skill?: string;
+  purpose?: "check" | "investigate" | "save" | "attack";
+  targetId?: string;
+  attackId?: string;
   dc?: number;
   dcRef?: string;
   mode?: "normal" | "advantage" | "disadvantage";
@@ -90,7 +92,7 @@ export interface DeclareCheckToolInput {
 export interface DeclareCheckToolOutput {
   ok?: boolean;
   code?: string;
-  purpose?: "check" | "investigate";
+  purpose?: "check" | "investigate" | "save" | "attack";
   checkId: string;
   skill: string;
   dc: number;
@@ -99,9 +101,21 @@ export interface DeclareCheckToolOutput {
   dieResults: number[];
   naturalRoll: number;
   expectedModifier: number;
+  bonusDieRoll?: number;
   breakdown?: ModifierBreakdownItem[];
   success: boolean;
   margin: number;
+  targetId?: string;
+  targetName?: string;
+  attackNameEs?: string;
+  hit?: boolean;
+  isCritical?: boolean;
+  damageApplied?: number;
+  damageType?: string;
+  damageRolls?: number[];
+  targetHpAfter?: number;
+  targetDefeated?: boolean;
+  nextActiveCombatantName?: string;
   unlockedClues?: Array<{
     id: string;
     dc: number;
@@ -226,13 +240,13 @@ export interface CombatStartToolOutput {
   activeCombatant?: {
     id: string;
     name: string;
-    kind: "pc" | "enemy" | "ally";
+    kind: "pc" | "enemy" | "ally" | "neutral";
     initiative: number;
   };
   initiativeOrder?: Array<{
     id: string;
     name: string;
-    kind: "pc" | "enemy" | "ally";
+    kind: "pc" | "enemy" | "ally" | "neutral";
     initiative: number;
     hp: { current: number; max: number };
     ac: number;
@@ -253,6 +267,7 @@ export interface CombatAttackToolInput {
   targetId: string;
   attackId?: string;
   mode?: "normal" | "advantage" | "disadvantage";
+  keepTurn?: boolean;
 }
 
 export interface CombatAttackToolOutput {
@@ -286,6 +301,8 @@ export interface CombatAttackToolOutput {
   targetDefeated?: boolean;
   allEnemiesDefeated?: boolean;
   allPcsDefeated?: boolean;
+  nextActiveCombatantName?: string;
+  turnAutoAdvanced?: boolean;
   concentrationCheck?: {
     spell: string;
     dc: number;
@@ -294,6 +311,24 @@ export interface CombatAttackToolOutput {
     total: number | null;
     maintained: boolean;
   };
+  seq?: number;
+}
+
+export interface CombatDispositionToolInput {
+  sceneId: string;
+  combatantId: string;
+  disposition: "ally" | "neutral" | "enemy";
+  reasonEs?: string;
+}
+
+export interface CombatDispositionToolOutput {
+  ok: boolean;
+  messageEs: string;
+  combatantId?: string;
+  combatantName?: string;
+  previousKind?: "pc" | "enemy" | "ally" | "neutral";
+  disposition?: "ally" | "neutral" | "enemy";
+  allEnemiesDefeated?: boolean;
   seq?: number;
 }
 
@@ -353,7 +388,7 @@ export interface CombatNextTurnToolOutput {
   activeCombatant?: {
     id: string;
     name: string;
-    kind: "pc" | "enemy" | "ally";
+    kind: "pc" | "enemy" | "ally" | "neutral";
     hp: { current: number; max: number };
     ac: number;
   };
@@ -571,6 +606,10 @@ export type DmToolSetTypes = {
   combat_end: {
     input: CombatEndToolInput;
     output: CombatEndToolOutput;
+  };
+  combat_disposition: {
+    input: CombatDispositionToolInput;
+    output: CombatDispositionToolOutput;
   };
   apply_condition: {
     input: ApplyConditionToolInput;

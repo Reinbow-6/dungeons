@@ -267,7 +267,12 @@ export function GameSidebar({
           {/* Combate activo anclado arriba cuando corresponde */}
           {state?.combat?.active && (
             <div className="p-3">
-              <CombatTracker combat={state.combat} />
+              <CombatTracker
+            combat={state.combat}
+            onNextTurn={
+              onQuickAction ? () => onQuickAction("/siguiente") : undefined
+            }
+          />
             </div>
           )}
 
@@ -279,10 +284,10 @@ export function GameSidebar({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
                     <UsersIcon className="size-3 text-primary" />
-                    Mesa local ({partyChars.length}/4)
+                    Mesa local ({partyChars.length}/5)
                   </span>
                   {onAddPartyMember &&
-                    partyChars.length < 4 &&
+                    partyChars.length < 5 &&
                     !combatActive &&
                     unusedPresets.length > 0 && (
                       <button
@@ -570,90 +575,125 @@ export function GameSidebar({
               </div>
 
               {/* Salvaciones de muerte cuando el PJ está en 0 PG */}
-              {activeChar.hp.current === 0 && (
-                <div className="flex flex-col gap-1.5 rounded-none border border-rose-500/45 border-l-2 border-l-rose-500 bg-rose-500/10 p-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-300">
-                      <SkullIcon className="size-3.5" />
-                      Salvaciones de muerte
-                    </span>
-                    <span className="rounded-none border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-200">
-                      {activeChar.deathSaves?.failures === 3
-                        ? "MUERTO"
-                        : activeChar.deathSaves?.stable
-                          ? "ESTABLE"
-                          : "MORIBUNDO"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                    <span
-                      className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400"
-                      aria-label={`Éxitos: ${activeChar.deathSaves?.successes ?? 0} de 3`}
+              {activeChar.hp.current === 0 &&
+                (() => {
+                  const isDead = (activeChar.deathSaves?.failures ?? 0) >= 3;
+                  const isStable = Boolean(activeChar.deathSaves?.stable) && !isDead;
+                  return (
+                    <div
+                      className={cn(
+                        "flex flex-col gap-1.5 rounded-none border border-l-2 p-2.5",
+                        isStable
+                          ? "border-amber-500/40 border-l-amber-500 bg-amber-500/10"
+                          : "border-rose-500/45 border-l-rose-500 bg-rose-500/10",
+                      )}
                     >
-                      <span>Éxitos</span>
-                      <span className="inline-flex items-center gap-1">
-                        {[0, 1, 2].map((idx) => {
-                          const filled =
-                            idx < (activeChar.deathSaves?.successes ?? 0);
-                          return (
-                            <span
-                              key={idx}
-                              aria-hidden
-                              className={cn(
-                                "inline-block size-2 rounded-none border",
-                                filled
-                                  ? "border-emerald-500 bg-emerald-500"
-                                  : "border-emerald-500/40 bg-transparent",
-                              )}
-                            />
-                          );
-                        })}
-                      </span>
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400"
-                      aria-label={`Fallos: ${activeChar.deathSaves?.failures ?? 0} de 3`}
-                    >
-                      <span>Fallos</span>
-                      <span className="inline-flex items-center gap-1">
-                        {[0, 1, 2].map((idx) => {
-                          const filled =
-                            idx < (activeChar.deathSaves?.failures ?? 0);
-                          return (
-                            <span
-                              key={idx}
-                              aria-hidden
-                              className={cn(
-                                "inline-block size-2 rounded-none border",
-                                filled
-                                  ? "border-rose-500 bg-rose-500"
-                                  : "border-rose-500/40 bg-transparent",
-                              )}
-                            />
-                          );
-                        })}
-                      </span>
-                    </span>
-                  </div>
-                  {onQuickAction &&
-                    !activeChar.deathSaves?.stable &&
-                    (activeChar.deathSaves?.failures ?? 0) < 3 && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        className="mt-0.5 h-7 w-full rounded-none text-[11px]"
-                        onClick={() =>
-                          onQuickAction(
-                            `Tiro mi salvación contra la muerte para ${activeChar.name}.`,
-                          )
-                        }
-                      >
-                        Tirar salvación contra la muerte
-                      </Button>
-                    )}
-                </div>
-              )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={cn(
+                            "flex items-center gap-1.5 font-semibold",
+                            isStable
+                              ? "text-amber-700 dark:text-amber-300"
+                              : "text-rose-700 dark:text-rose-300",
+                          )}
+                        >
+                          <SkullIcon className="size-3.5" />
+                          {isDead
+                            ? "Estado vital"
+                            : isStable
+                              ? "Estable (0 PG)"
+                              : "Salvaciones de muerte"}
+                        </span>
+                        <span
+                          className={cn(
+                            "rounded-none border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                            isStable
+                              ? "border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                              : "border-rose-500/35 bg-rose-500/15 text-rose-700 dark:text-rose-200",
+                          )}
+                        >
+                          {isDead
+                            ? "MUERTO"
+                            : isStable
+                              ? "ESTABLE · INCONSCIENTE"
+                              : "MORIBUNDO"}
+                        </span>
+                      </div>
+                      {isStable ? (
+                        <p className="text-[10.5px] leading-snug text-muted-foreground">
+                          Ya no tira salvaciones contra la muerte; sigue
+                          inconsciente hasta recuperar 1+ PG.
+                        </p>
+                      ) : (
+                        <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                          <span
+                            className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400"
+                            aria-label={`Éxitos: ${activeChar.deathSaves?.successes ?? 0} de 3`}
+                          >
+                            <span>Éxitos</span>
+                            <span className="inline-flex items-center gap-1">
+                              {[0, 1, 2].map((idx) => {
+                                const filled =
+                                  idx < (activeChar.deathSaves?.successes ?? 0);
+                                return (
+                                  <span
+                                    key={idx}
+                                    aria-hidden
+                                    className={cn(
+                                      "inline-block size-2 rounded-none border",
+                                      filled
+                                        ? "border-emerald-500 bg-emerald-500"
+                                        : "border-emerald-500/40 bg-transparent",
+                                    )}
+                                  />
+                                );
+                              })}
+                            </span>
+                          </span>
+                          <span
+                            className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400"
+                            aria-label={`Fallos: ${activeChar.deathSaves?.failures ?? 0} de 3`}
+                          >
+                            <span>Fallos</span>
+                            <span className="inline-flex items-center gap-1">
+                              {[0, 1, 2].map((idx) => {
+                                const filled =
+                                  idx < (activeChar.deathSaves?.failures ?? 0);
+                                return (
+                                  <span
+                                    key={idx}
+                                    aria-hidden
+                                    className={cn(
+                                      "inline-block size-2 rounded-none border",
+                                      filled
+                                        ? "border-rose-500 bg-rose-500"
+                                        : "border-rose-500/40 bg-transparent",
+                                    )}
+                                  />
+                                );
+                              })}
+                            </span>
+                          </span>
+                        </div>
+                      )}
+                      {onQuickAction && !isStable && !isDead && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          className="mt-0.5 h-7 w-full rounded-none text-[11px]"
+                          onClick={() =>
+                            onQuickAction(
+                              `Tiro mi salvación contra la muerte para ${activeChar.name}.`,
+                            )
+                          }
+                        >
+                          Tirar salvación contra la muerte
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })()}
 
               {/* Condiciones, agotamiento, concentración o efectos activos */}
               {(activeChar.conditions.length > 0 ||

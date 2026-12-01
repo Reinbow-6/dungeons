@@ -366,4 +366,27 @@ describe('5e-full 0 HP, death saves (resolveDeathSave) and deterministic healing
     expect(longRest.nextState.characters.pc_kael?.hp.current).toBe(0);
     expect(longRest.nextState.characters.pc_kael?.deathSaves?.failures).toBe(3);
   });
+
+  it('matches healing potions by localized item name when itemId is passed loosely', () => {
+    const base = makeFullState({ hp: { current: 2, max: 11, temp: 0 } });
+    const res = resolveHeal(
+      base,
+      {
+        sceneId: base.sceneId,
+        actorId: 'pc_kael',
+        targetId: 'pc_kael',
+        source: 'potion',
+        itemId: 'Poción de curación',
+        reason: 'Bebe una poción',
+      },
+      makeFixedCtx([2, 3]),
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.hpHealed).toBe(7);
+    expect(res.itemConsumed).toBe('Poción de curación');
+    expect(
+      res.nextState.characters.pc_kael?.inventory.find((i) => i.itemId === 'potion-of-healing'),
+    ).toBeUndefined();
+  });
 });

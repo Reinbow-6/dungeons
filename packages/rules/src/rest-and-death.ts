@@ -940,22 +940,43 @@ export function resolveHeal(
   const stateDelta: GameStateDelta = {};
 
   if (input.source === 'potion') {
-    const itemId = input.itemId ?? 'potion-of-healing';
-    const invItem = actor.inventory.find(
-      (i) => i.itemId === itemId && i.quantity > 0,
-    );
+    const requested = input.itemId?.trim();
+    const normalizeItem = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const invItem =
+      (requested
+        ? actor.inventory.find(
+            (i) =>
+              i.quantity > 0 &&
+              (i.itemId === requested ||
+                normalizeItem(i.itemId) === normalizeItem(requested) ||
+                normalizeItem(i.name) === normalizeItem(requested)),
+          )
+        : undefined) ??
+      (requested && !/potion|pocion|curac|heal/i.test(normalizeItem(requested))
+        ? undefined
+        : actor.inventory.find(
+            (i) =>
+              i.quantity > 0 &&
+              (i.itemId === 'potion-of-healing' ||
+                i.itemId === 'potion-of-greater-healing' ||
+                /pocion.*curac|healing.*potion/i.test(normalizeItem(i.name))),
+          ));
     if (!invItem) {
       return {
         ok: false,
         code: 'ITEM_NOT_FOUND',
-        messageEs: `${actor.name} no tiene "${itemId}" en su inventario.`,
+        messageEs: `${actor.name} no tiene "${requested ?? 'potion-of-healing'}" en su inventario.`,
       };
     }
 
-    const expr =
-      itemId === 'potion-of-greater-healing'
-        ? '4d4+4'
-        : '2d4+2';
+    const isGreater =
+      invItem.itemId === 'potion-of-greater-healing' ||
+      /greater|mayor/i.test(normalizeItem(`${invItem.itemId} ${invItem.name}`));
+    const expr = isGreater ? '4d4+4' : '2d4+2';
     const roll = rollDice(expr, ctx.rng);
     rolls = roll.rolls;
     const healed = Math.max(1, roll.total);

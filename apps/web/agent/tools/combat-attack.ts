@@ -1,4 +1,4 @@
-import { resolveCombatAttack } from "@dungeons/rules";
+import { advanceCombatTurn, resolveCombatAttack } from "@dungeons/rules";
 import { tool } from "ai";
 import { z } from "zod";
 
@@ -8,7 +8,7 @@ import { RollModeZod, type DmToolRuntime } from "./runtime";
 export function createCombatAttackTool(rt: DmToolRuntime) {
   return tool({
     description:
-      "Resuelve un ataque en combate 5e-lite (tirada 1d20 contra CA, críticos nat 20 / pifias nat 1, dados de daño, vulnerabilidades e inmunidades). Prohibido enviar tiradas, bonificadores o daño manuales.",
+      "Resuelve un ataque en combate 5e (tirada 1d20 contra CA, críticos nat 20 / pifias nat 1, dados de daño, vulnerabilidades e inmunidades) y avanza automáticamente el turno del atacante activo salvo que keepTurn sea true. En modo híbrido, para ataques de PJs usá declare_check con purpose: 'attack'.",
     inputSchema: z
       .object({
         sceneId: z.string().min(1),
@@ -16,15 +16,42 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         targetId: z.string().min(1),
         attackId: z.string().min(1).optional(),
         mode: RollModeZod.optional(),
+        keepTurn: z.boolean().optional(),
       })
       .strict(),
     execute: async (input): Promise<CombatAttackToolOutput> => {
       const state = rt.getState();
-      const res = resolveCombatAttack(state, input, {
-        rng: rt.rng,
-        createId: rt.createId,
-        now: rt.now,
-      });
+      const activeCombatantBefore =
+        state.combat?.active ? state.combat.combatants[state.combat.turnIndex] : undefined;
+      const combatant = state.combat?.combatants.find(
+        (c) => c.id === input.attackerId || c.actorId === input.attackerId,
+      );
+      const attackerChar =
+        combatant?.kind === "pc" && combatant.actorId
+          ? state.characters[combatant.actorId]
+          : state.characters[input.attackerId];
+      if (attackerChar?.rollAuthority === "player-declared") {
+        return {
+          ok: false,
+          messageEs: `El personaje "${attackerChar.name}" declara sus tiradas en modo híbrido: llamá a declare_check con purpose: "attack", targetId: "${input.targetId}"${input.attackId ? `, attackId: "${input.attackId}"` : ""} para que tire su d20 físico.`,
+        };
+      }
+
+      const res = resolveCombatAttack(
+        state,
+        {
+          sceneId: input.sceneId,
+          attackerId: input.attackerId,
+          targetId: input.targetId,
+          ...(input.attackId ? { attackId: input.attackId } : {}),
+          ...(input.mode ? { mode: input.mode } : {}),
+        },
+        {
+          rng: rt.rng,
+          createId: rt.createId,
+          now: rt.now,
+        },
+      );
 
       if (!res.ok) {
         return { ok: false, messageEs: res.messageEs };
@@ -54,6 +81,33 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
           : "";
         const defeatedTag = res.targetDefeated ? " ¡Derrotado!" : "";
         messageEs = `${res.attackerName} impacta con ${res.attackNameEs} (${res.attackTotal} vs CA ${res.targetAc})${critTag} e inflige ${res.damageApplied} de daño (${res.damageType})${relTag} a ${res.targetName} (${res.targetHpAfter} PG restantes).${defeatedTag}${concTag}`;
+      }
+
+      let nextActiveCombatantName: string | undefined;
+      let turnAutoAdvanced = false;
+      if (
+        !input.keepTurn &&
+        res.combat.active &&
+        !res.allEnemiesDefeated &&
+        !res.allPcsDefeated &&
+        activeCombatantBefore?.id === res.attackerId
+      ) {
+        const turnRes = advanceCombatTurn(
+          res.nextState,
+          { sceneId: input.sceneId },
+          {
+            rng: rt.rng,
+            createId: rt.createId,
+            now: rt.now,
+          },
+        );
+        if (turnRes.ok) {
+          const expectedSeq = rt.getLogHeadSeq?.();
+          await rt.commitEvent(turnRes.event, turnRes.nextState, expectedSeq);
+          nextActiveCombatantName = turnRes.activeCombatant.name;
+          turnAutoAdvanced = true;
+          messageEs += ` · Siguiente turno: ${turnRes.activeCombatant.name} (Ronda ${turnRes.round}).`;
+        }
       }
 
       return {
@@ -87,6 +141,9 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         targetDefeated: res.targetDefeated,
         allEnemiesDefeated: res.allEnemiesDefeated,
         allPcsDefeated: res.allPcsDefeated,
+        ...(nextActiveCombatantName
+          ? { nextActiveCombatantName, turnAutoAdvanced }
+          : {}),
         ...(res.concentrationCheck
           ? { concentrationCheck: res.concentrationCheck }
           : {}),

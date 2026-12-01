@@ -18,7 +18,7 @@ const HOW_TO_PLAY_STEPS = [
     step: "01",
     title: "Elegí tu aventura y tu mesa",
     description:
-      "Seleccioná un módulo integrado o importá un paquete JSON propio. Podés jugar en solitario o armar una mesa local de hasta 4 héroes.",
+      "Seleccioná un módulo integrado o importá un paquete JSON propio. Podés jugar en solitario o armar una mesa local de hasta 5 héroes.",
     placeholderLabel: "Captura pendiente: selector de módulo y héroes",
     icon: CompassIcon,
   },

@@ -17,6 +17,7 @@ import {
   resolveCombatAttack,
   resolveConditionChange,
   resolveModifiers,
+  resolveSave,
   resolveTakeRest,
   rollbackToSeq,
   startCombat,
@@ -676,5 +677,78 @@ describe('SourcedModifiers, declarative predicates, stacking & ActiveEffects lif
     );
     expect(twoDice.ok).toBe(true);
     if (twoDice.ok) expect(twoDice.naturalRoll).toBe(15);
+
+    // Hybrid declareCheck with manual 1d4 bonusDieRoll (Guía)
+    const guidedState: GameState = {
+      ...hybridState,
+      characters: {
+        ...hybridState.characters,
+        pc_seraphina: {
+          ...hybridState.characters.pc_seraphina!,
+          activeEffects: [
+            buildSpellActiveEffect({
+              spellId: 'guidance',
+              effectId: 'eff_guidance',
+              sourceActorId: 'pc_seraphina',
+            })!,
+          ],
+        },
+      },
+    };
+    const declBonus = declareCheck(
+      guidedState,
+      {
+        sceneId: guidedState.sceneId,
+        actorId: 'pc_seraphina',
+        skill: 'insight',
+        dc: 18,
+        dieResults: [10],
+        bonusDieRoll: 4,
+      },
+      makeFixedCtx([]),
+    );
+    expect(declBonus.ok).toBe(true);
+    if (declBonus.ok) {
+      expect(declBonus.total).toBe(19); // 10 + 5 (insight) + 4 (Guía)
+      expect(declBonus.success).toBe(true);
+    }
+
+    // Hybrid resolveSave with manual d20 + Bendición (+1d4)
+    const blessedState: GameState = {
+      ...hybridState,
+      characters: {
+        ...hybridState.characters,
+        pc_seraphina: {
+          ...hybridState.characters.pc_seraphina!,
+          activeEffects: [
+            buildSpellActiveEffect({
+              spellId: 'bless',
+              effectId: 'eff_bless',
+              sourceActorId: 'pc_seraphina',
+            })!,
+          ],
+        },
+      },
+    };
+    const hybridSave = resolveSave(
+      blessedState,
+      {
+        sceneId: blessedState.sceneId,
+        actorId: 'pc_seraphina',
+        ability: 'wis',
+        dc: 16,
+        declared: {
+          dieResults: [9],
+          bonusDieRoll: 3,
+        },
+      },
+      makeFixedCtx([]),
+    );
+    expect(hybridSave.ok).toBe(true);
+    if (hybridSave.ok) {
+      expect(hybridSave.event.source).toBe('player-declared');
+      expect(hybridSave.total).toBe(17); // 9 + 5 (wis save) + 3 (Bendición)
+      expect(hybridSave.success).toBe(true);
+    }
   });
 });

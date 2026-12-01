@@ -162,12 +162,14 @@ export function resolveModifiers(params: {
   target: ModifierTarget;
   tags: ReadonlySet<string>;
   rng?: Rng;
+  declaredBonusDieRoll?: number;
 }): ResolveModifiersResult {
   const candidates: CandidateModifier[] = [];
   let grantsAdvantage = false;
   let imposesDisadvantage = false;
   const diceBonusRange = { min: 0, max: 0 };
   const contributingEffects = new Set<string>();
+  let usedDeclaredBonus = false;
 
   const considerModifier = (mod: SourcedModifier, sourceEffect?: ActiveEffect) => {
     if (!targetMatches(mod.target, params.target)) return;
@@ -183,7 +185,21 @@ export function resolveModifiers(params: {
     if (mod.dice) {
       const parsedDice = parseSignedDiceRange(mod.dice);
       if (parsedDice) {
-        if (params.rng) {
+        const absMin = Math.min(Math.abs(parsedDice.min), Math.abs(parsedDice.max));
+        const absMax = Math.max(Math.abs(parsedDice.min), Math.abs(parsedDice.max));
+        if (
+          !usedDeclaredBonus &&
+          params.declaredBonusDieRoll !== undefined &&
+          Number.isInteger(params.declaredBonusDieRoll) &&
+          params.declaredBonusDieRoll >= absMin &&
+          params.declaredBonusDieRoll <= absMax
+        ) {
+          usedDeclaredBonus = true;
+          const signedVal = parsedDice.sign * params.declaredBonusDieRoll;
+          numericValue += signedVal;
+          diceExpression = `${parsedDice.sign === -1 ? '-' : '+'}${parsedDice.diceExpr}`;
+          diceRolls = [params.declaredBonusDieRoll];
+        } else if (params.rng) {
           const rolled = rollDice(parsedDice.diceExpr, params.rng);
           const signedVal = parsedDice.sign * rolled.total;
           numericValue += signedVal;

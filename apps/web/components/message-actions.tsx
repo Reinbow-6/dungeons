@@ -6,6 +6,7 @@ import {
   CopyIcon,
   HistoryIcon,
   Loader2Icon,
+  PencilIcon,
   RefreshCcwIcon,
   SquareIcon,
   Volume2Icon,
@@ -24,6 +25,7 @@ import { cn } from "@/lib/utils"
 export function MessageActions({
   text,
   onRetry,
+  onEdit,
   ttsAvailable = false,
   isSpeaking = false,
   isLoadingAudio = false,
@@ -35,6 +37,7 @@ export function MessageActions({
 }: {
   text: string
   onRetry?: () => void
+  onEdit?: () => void
   ttsAvailable?: boolean
   isSpeaking?: boolean
   isLoadingAudio?: boolean
@@ -96,6 +99,17 @@ export function MessageActions({
           ) : (
             <Volume2Icon />
           )}
+        </MessageAction>
+      )}
+      {onEdit && (
+        <MessageAction
+          label="Editar narración"
+          onClick={() => {
+            void playSound("interaction.subtle")
+            onEdit()
+          }}
+        >
+          <PencilIcon />
         </MessageAction>
       )}
       {onRetry && (

@@ -22,6 +22,7 @@ import {
 import { createApplyConditionTool } from "@/agent/tools/apply-condition";
 import { createCastSpellTool } from "@/agent/tools/cast-spell";
 import { createCombatAttackTool } from "@/agent/tools/combat-attack";
+import { createCombatDispositionTool } from "@/agent/tools/combat-disposition";
 import { createCombatEndTool } from "@/agent/tools/combat-end";
 import { createCombatNextTurnTool } from "@/agent/tools/combat-next-turn";
 import { createCombatStartTool } from "@/agent/tools/combat-start";
@@ -132,10 +133,12 @@ export function buildDmStaticSystemPrompt(
               ? "2 PJs: agregá +1 enemigo menor o subí a 2–3 enemigos básicos en encuentros armados."
               : partySize === 3
                 ? "3 PJs: usá 3–4 enemigos o tácticas de flanqueo y cobertura en encuentros armados."
-                : "4 PJs: usá 4–5 enemigos o doble frente (arqueros + cuerpo a cuerpo) para sostener el desafío.";
+                : partySize === 4
+                  ? "4 PJs: usá 4–5 enemigos o doble frente (arqueros + cuerpo a cuerpo) para sostener el desafío."
+                  : "5 PJs: grupo amplio — +2 enemigos o +50% PG en jefes, añade refuerzos tácticos.";
           return `\n### Mesa multijugador local (${partySize} jugadores)
 - **Acciones individuales y escenas en pausa (\`[Escena grupal]\`):** si el mensaje del jugador contiene \`[Acción de <PJ> (actorId: ...)]\` o \`[Escena grupal — acciones acumuladas en mesa]\`, resolvé **todas** las acciones declaradas en una respuesta cohesiva usando exactamente el \`actorId\` correspondiente de cada personaje.
-- **Tiradas grupales:** cuando intente algo todo el grupo (p. ej. Sigilo o Percepción grupal), en D&D 5e hay éxito grupal si al menos la mitad supera la CD; en modo Digital llamá \`resolve_check\` para cada PJ participante y en modo Híbrido llamá \`declare_check\` por cada PJ participante con su \`actorId\`.
+- **Tiradas grupales:** cuando intente algo todo el grupo (p. ej. Sigilo o Percepción grupal), en D&D 5e hay éxito grupal si al menos la mitad supera la CD; en modo Digital llamá \`resolve_check\` para cada PJ vivo participante y en modo Híbrido llamá a TODOS los \`declare_check\` necesarios en el mismo paso (uno por PJ participante con su \`actorId\`) y esperá todos los resultados antes de narrar.
 - **Descansos en grupo:** si el grupo descansa junto, llamá a \`take_rest\` con \`applyToParty: true\`.
 - **Escalado de encuentros:** ${scalingGuide}`;
         })()
@@ -215,13 +218,15 @@ export function buildDmDynamicTurnContext(
           ? char.inventory
               .map(
                 (i) =>
-                  `${sanitizeUntrustedText(i.name, 80)} x${i.quantity}`,
+                  `${sanitizeUntrustedText(i.name, 80)} [${i.itemId}] x${i.quantity}`,
               )
               .join(", ")
           : "vacío";
       const cond =
         char.conditions.length > 0 ? char.conditions.join(", ") : "ninguna";
       const safeName = sanitizeUntrustedText(char.name, 80);
+      const isDead =
+        char.hp.current === 0 && (char.deathSaves?.failures ?? 0) >= 3;
       const safeConc = char.concentratingOn
         ? sanitizeUntrustedText(char.concentratingOn, 80)
         : null;
@@ -234,7 +239,9 @@ export function buildDmDynamicTurnContext(
         : `1/1`;
       const deathSavesLine =
         char.hp.current === 0
-          ? `  - Salvaciones de muerte: éxitos ${char.deathSaves?.successes ?? 0}/3, fallos ${char.deathSaves?.failures ?? 0}/3${char.deathSaves?.stable ? " (ESTABLE)" : " (MORIBUNDO — usar death_save o curación)"}`
+          ? isDead
+            ? `  - Estado vital: [MUERTO] (3/3 fallos contra la muerte — no actúa, no habla ni puede curarse)`
+            : `  - Salvaciones de muerte: éxitos ${char.deathSaves?.successes ?? 0}/3, fallos ${char.deathSaves?.failures ?? 0}/3${char.deathSaves?.stable ? " (ESTABLE — inconsciente a 0 PG, no tira salvaciones; necesita 1+ PG para despertar)" : " (MORIBUNDO — usar death_save o curación)"}`
           : null;
       const spellLine = spellStats
         ? `  - Magia (${spellStats.ability.toUpperCase()}): CD ${spellStats.spellSaveDc} | Ataque +${spellStats.spellAttackBonus} | Espacios: ${slotEntries || "ninguno"}${char.knownSpells && char.knownSpells.length > 0 ? ` | Conjuros: ${char.knownSpells.join(", ")}` : ""}`
@@ -606,6 +613,7 @@ export function createDmTools(rt: DmToolRuntime) {
     combat_attack: createCombatAttackTool(rt),
     combat_next_turn: createCombatNextTurnTool(rt),
     combat_end: createCombatEndTool(rt),
+    combat_disposition: createCombatDispositionTool(rt),
     apply_condition: createApplyConditionTool(rt),
     remember_fact: createRememberFactTool(rt),
     cast_spell: createCastSpellTool(rt),
@@ -654,6 +662,7 @@ export function selectActiveDmTools(
     excluded.add("combat_attack");
     excluded.add("combat_next_turn");
     excluded.add("combat_end");
+    excluded.add("combat_disposition");
   } else {
     excluded.add("combat_start");
     excluded.add("take_rest");

@@ -14,7 +14,7 @@ import type {
 } from "@/lib/game/presets";
 import { cn } from "@/lib/utils";
 
-const MAX_PARTY_MEMBERS = 4;
+const MAX_PARTY_MEMBERS = 5;
 
 export function PartyBuilder({
   presets,

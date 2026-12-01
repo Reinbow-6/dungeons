@@ -24,3 +24,6 @@ yarn-debug.log*
 *.pdf
 The_Witcher_TRPG_Easy_Mode.pdf
 data/packs/
+
+# Local reference repository (external MIT project, not part of this monorepo)
+taleweaver/

@@ -12,7 +12,8 @@ export type CharacterPresetId =
   | "pc_brenna"
   | "pc_lira"
   | "pc_seraphina"
-  | "pc_theron";
+  | "pc_theron"
+  | "pc_orfeo";
 
 export interface CharacterPresetInfo {
   id: CharacterPresetId;
@@ -61,6 +62,14 @@ export const CHARACTER_PRESETS: CharacterPresetInfo[] = [
     summaryEs:
       "Magia arcana (INT CD 13, +5) · Descarga de fuego, Proyectil mágico, Escudo",
   },
+  {
+    id: "pc_orfeo",
+    name: "Orfeo de Valen",
+    species: "Semielfo",
+    className: "Bardo",
+    summaryEs:
+      "Persuasión/Interpretación +5 · Magia bárdica (CAR CD 13, +5) · Palabra de curación, Dormir, Fuego feérico",
+  },
 ];
 
 export function isPresetId(value: string): value is CharacterPresetId {
@@ -69,7 +78,8 @@ export function isPresetId(value: string): value is CharacterPresetId {
     value === "pc_brenna" ||
     value === "pc_lira" ||
     value === "pc_seraphina" ||
-    value === "pc_theron"
+    value === "pc_theron" ||
+    value === "pc_orfeo"
   );
 }
 
@@ -277,6 +287,59 @@ function buildPresetCharacterBase(
         "sleep",
       ],
       hitDice: { die: "d6", current: 1, max: 1 },
+      concentratingOn: null,
+      authority,
+      rollAuthority,
+    };
+  }
+
+  if (presetId === "pc_orfeo") {
+    return {
+      id: "pc_orfeo",
+      name: "Orfeo de Valen",
+      species: "Semielfo",
+      className: "Bardo",
+      level: 1,
+      abilities: {
+        str: 10, // +0
+        dex: 14, // +2
+        con: 12, // +1
+        int: 12, // +1
+        wis: 10, // +0
+        cha: 16, // +3
+      },
+      skillProficiencies: {
+        deception: "proficient", // +5
+        insight: "proficient", // +2
+        perception: "proficient", // +2
+        performance: "proficient", // +5
+        persuasion: "proficient", // +5
+      },
+      savingThrowProficiencies: ["dex", "cha"],
+      hp: { current: 9, max: 9, temp: 0 },
+      ac: 13,
+      speed: 30,
+      conditions: [],
+      exhaustionLevel: 0,
+      inventory: [
+        { itemId: "rapier", name: "Estoque", quantity: 1 },
+        { itemId: "dagger", name: "Daga", quantity: 1 },
+        { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
+        { itemId: "rations", name: "Raciones de viaje", quantity: 3 },
+      ],
+      spellSlots: {
+        "1": { current: 2, max: 2 },
+      },
+      spellcastingAbility: "cha",
+      knownSpells: [
+        "guidance",
+        "healing-word",
+        "cure-wounds",
+        "bane",
+        "sleep",
+        "faerie-fire",
+      ],
+      hitDice: { die: "d8", current: 1, max: 1 },
       concentratingOn: null,
       authority,
       rollAuthority,

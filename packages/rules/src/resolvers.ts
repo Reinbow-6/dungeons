@@ -305,6 +305,14 @@ export const ResolveSaveInputSchema = z
     dc: z.number().int().min(1).max(40).optional(),
     dcRef: z.string().min(1).optional(),
     mode: RollModeSchema.optional(),
+    declared: z
+      .object({
+        dieResults: z.array(z.number()),
+        declaredTotal: z.number().int().optional(),
+        bonusDieRoll: z.number().int().min(1).max(12).optional(),
+      })
+      .strict()
+      .optional(),
     visibility: VisibilitySchema.optional(),
     checkId: z.string().min(1).optional(),
   })
@@ -335,8 +343,11 @@ export type ResolveSaveResult =
         | 'INVALID_SCENE'
         | 'UNKNOWN_ACTOR'
         | 'WRONG_MODE'
-        | 'DC_REQUIRED';
+        | 'DC_REQUIRED'
+        | 'IMPOSSIBLE_DIE'
+        | 'INCOHERENT_TOTAL';
       messageEs: string;
+      expectedRange?: { min: number; max: number };
     };
 
 export function resolveSave(
@@ -371,11 +382,18 @@ export function resolveSave(
     };
   }
 
-  if (actor.rollAuthority === 'player-declared') {
+  if (actor.rollAuthority === 'player-declared' && !input.declared) {
     return {
       ok: false,
       code: 'WRONG_MODE',
       messageEs: `El personaje "${actor.id}" declara sus tiradas en modo híbrido: usá declare_check en lugar de resolve_save.`,
+    };
+  }
+  if (actor.rollAuthority === 'engine-rolled' && input.declared) {
+    return {
+      ok: false,
+      code: 'WRONG_MODE',
+      messageEs: `El personaje "${actor.id}" usa tiradas del motor: no podés enviar tiradas declaradas manualmente.`,
     };
   }
 
@@ -400,7 +418,13 @@ export function resolveSave(
     actor,
     input.ability,
     state.ruleset,
-    { rng: ctx.rng, tags: saveTags },
+    {
+      ...(input.declared?.declaredTotal === undefined ? { rng: ctx.rng } : {}),
+      tags: saveTags,
+      ...(input.declared?.bonusDieRoll !== undefined
+        ? { declaredBonusDieRoll: input.declared.bonusDieRoll }
+        : {}),
+    },
   );
   const condEffects = getConditionPenalty(actor, state.ruleset);
   const isStrOrDex = input.ability === 'str' || input.ability === 'dex';
@@ -415,10 +439,82 @@ export function resolveSave(
   const checkId = input.checkId ?? ctx.createId();
   const nextSeq = state.lastSeq + 1;
 
-  const roll = autoFailed ? null : rollD20(ctx.rng, effectiveMode);
-  const naturalRoll = roll ? roll.chosen : 0;
-  const rolls = roll ? roll.rolls : [];
-  const total = roll ? naturalRoll + saveBreakdown.totalMod : 0;
+  let naturalRoll = 0;
+  let rolls: number[] = [];
+  let total = 0;
+
+  if (!autoFailed && input.declared) {
+    const expectedDieCount = effectiveMode === 'normal' ? 1 : 2;
+    if (input.declared.dieResults.length !== expectedDieCount) {
+      return {
+        ok: false,
+        code: 'IMPOSSIBLE_DIE',
+        messageEs: `Se esperaban ${expectedDieCount} dado(s) para el modo "${effectiveMode}", pero se recibieron ${input.declared.dieResults.length}. Corregí la tirada.`,
+        expectedRange: { min: 1, max: 20 },
+      };
+    }
+    for (const die of input.declared.dieResults) {
+      if (!Number.isInteger(die) || die < 1 || die > 20) {
+        return {
+          ok: false,
+          code: 'IMPOSSIBLE_DIE',
+          messageEs: `Valor de d20 imposible (${die}). Cada dado debe estar entre 1 y 20. Corregí la tirada.`,
+          expectedRange: { min: 1, max: 20 },
+        };
+      }
+    }
+    naturalRoll = pickNaturalRoll(input.declared.dieResults, effectiveMode);
+    rolls = [...input.declared.dieResults];
+
+    if (input.declared.declaredTotal === undefined) {
+      total = naturalRoll + saveBreakdown.totalMod;
+    } else if (actor.authority.skills === 'player') {
+      const check = validatePaperPlayerTotal(
+        actor,
+        naturalRoll,
+        input.declared.declaredTotal,
+        saveBreakdown.diceBonusRange,
+      );
+      if (!check.valid) {
+        return {
+          ok: false,
+          code: 'INCOHERENT_TOTAL',
+          messageEs: `El total declarado (${input.declared.declaredTotal}) es físicamente incoherente con el dado (${naturalRoll}) para nivel ${actor.level}. Esperado entre ${check.expectedRange.min} y ${check.expectedRange.max}.`,
+          expectedRange: check.expectedRange,
+        };
+      }
+      total = input.declared.declaredTotal;
+    } else {
+      const minTotal =
+        naturalRoll + saveBreakdown.totalMod + saveBreakdown.diceBonusRange.min;
+      const maxTotal =
+        naturalRoll + saveBreakdown.totalMod + saveBreakdown.diceBonusRange.max;
+      if (
+        input.declared.declaredTotal < minTotal ||
+        input.declared.declaredTotal > maxTotal
+      ) {
+        return {
+          ok: false,
+          code: 'INCOHERENT_TOTAL',
+          messageEs:
+            minTotal === maxTotal
+              ? `Total incoherente: declaraste ${input.declared.declaredTotal}, pero ${naturalRoll} + (${saveBreakdown.totalMod >= 0 ? '+' : ''}${saveBreakdown.totalMod}) = ${minTotal}.`
+              : `Total incoherente: declaraste ${input.declared.declaredTotal}, pero con bonificadores activos debe estar entre ${minTotal} y ${maxTotal}.`,
+          expectedRange: {
+            min: 1 + saveBreakdown.totalMod + saveBreakdown.diceBonusRange.min,
+            max: 20 + saveBreakdown.totalMod + saveBreakdown.diceBonusRange.max,
+          },
+        };
+      }
+      total = input.declared.declaredTotal;
+    }
+  } else if (!autoFailed) {
+    const roll = rollD20(ctx.rng, effectiveMode);
+    naturalRoll = roll.chosen;
+    rolls = roll.rolls;
+    total = naturalRoll + saveBreakdown.totalMod;
+  }
+
   const success = autoFailed ? false : total >= resolvedDc.dc;
   const margin = autoFailed ? -resolvedDc.dc : total - resolvedDc.dc;
 
@@ -442,11 +538,11 @@ export function resolveSave(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'SAVE_RESOLVED',
-    source: 'engine',
+    source: input.declared ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: actor.id,
     checkId,
-    declaredTotal: null,
+    declaredTotal: input.declared ? total : null,
     dieResults: rolls,
     payload: {
       sceneId: input.sceneId,
@@ -461,6 +557,9 @@ export function resolveSave(
       total,
       success,
       margin,
+      ...(input.declared?.bonusDieRoll !== undefined
+        ? { bonusDieRoll: input.declared.bonusDieRoll }
+        : {}),
       ...(autoFailed ? { autoFailed: true, autoFailReason: 'CONDITION_AUTO_FAIL' } : {}),
     },
     stateDelta,
@@ -499,6 +598,7 @@ export const DeclareCheckInputSchema = z
     dcRef: z.string().min(1).optional(),
     declaredTotal: z.number().int().optional(),
     dieResults: z.array(z.number().int().min(1).max(20)).min(1).max(2),
+    bonusDieRoll: z.number().int().min(1).max(12).optional(),
     mode: RollModeSchema.optional(),
     visibility: VisibilitySchema.optional(),
     checkId: z.string().min(1).optional(),
@@ -516,6 +616,7 @@ const DeclareCheckShapeSchema = z
     dcRef: z.string().min(1).optional(),
     declaredTotal: z.number().int().optional(),
     dieResults: z.array(z.number()),
+    bonusDieRoll: z.number().int().min(1).max(12).optional(),
     mode: RollModeSchema.optional(),
     visibility: VisibilitySchema.optional(),
     checkId: z.string().min(1).optional(),
@@ -654,6 +755,9 @@ export function declareCheck(
   const modBreakdown = getCheckModifier(actor, input.skill, state.ruleset, {
     ...(input.declaredTotal === undefined ? { rng: ctx.rng } : {}),
     tags: declareTags,
+    ...(input.bonusDieRoll !== undefined
+      ? { declaredBonusDieRoll: input.bonusDieRoll }
+      : {}),
   });
   const effectiveMode = resolveRollMode({
     requested: input.mode ?? 'normal',
@@ -771,6 +875,7 @@ export function declareCheck(
       total: resolvedTotal,
       success,
       margin,
+      ...(input.bonusDieRoll !== undefined ? { bonusDieRoll: input.bonusDieRoll } : {}),
     },
     stateDelta,
     revertedByEventId: null,
@@ -808,6 +913,7 @@ export const ResolveInvestigateInputSchema = z
       .object({
         declaredTotal: z.number().int().optional(),
         dieResults: z.array(z.number()),
+        bonusDieRoll: z.number().int().min(1).max(12).optional(),
       })
       .strict()
       .optional(),
@@ -906,6 +1012,9 @@ export function resolveInvestigate(
           ? { declaredTotal: input.declared.declaredTotal }
           : {}),
         dieResults: input.declared.dieResults,
+        ...(input.declared.bonusDieRoll !== undefined
+          ? { bonusDieRoll: input.declared.bonusDieRoll }
+          : {}),
         ...(input.mode ? { mode: input.mode } : {}),
         ...(input.visibility ? { visibility: input.visibility } : {}),
         checkId,

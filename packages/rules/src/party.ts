@@ -13,7 +13,7 @@ import {
   type GameState,
 } from './types.js';
 
-export const MAX_LOCAL_PARTY_SIZE = 4;
+export const MAX_LOCAL_PARTY_SIZE = 5;
 
 export const AddPartyMemberInputSchema = z
   .object({

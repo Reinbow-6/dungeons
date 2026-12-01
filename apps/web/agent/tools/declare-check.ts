@@ -11,18 +11,30 @@ import { CheckTargetZod, RollModeZod } from "./runtime";
  */
 export const declareCheckTool = tool({
   description:
-    "Solicita al jugador que tire su dado físico real e ingrese el resultado por teclado (Modo Híbrido). Nunca envíes números de dado ni totales. Usá purpose: 'investigate' cuando el jugador inspecciona o escudriña una escena en busca de pistas. IMPORTANTE: bonificadores de dados/números como Guía (+1d4) o Bendición (+1d4) los suma el motor automáticamente y NO dan ventaja (dejá mode: 'normal').",
+    "Solicita al jugador que tire su dado físico real e ingrese el resultado por teclado (Modo Híbrido). Nunca envíes números de dado ni totales. Usá purpose: 'check' (pruebas de habilidad), 'investigate' (buscar pistas), 'save' (tiradas de salvación pasando la característica str|dex|con|int|wis|cha en skill), o 'attack' (ataques en combate pasando targetId y opcionalmente attackId). IMPORTANTE: bonificadores como Guía (+1d4) o Bendición (+1d4) los aplica el motor y NO dan ventaja (dejá mode: 'normal').",
   inputSchema: z
     .object({
       sceneId: z.string().min(1),
       actorId: z.string().min(1),
-      skill: CheckTargetZod,
+      skill: CheckTargetZod.optional().describe(
+        "Habilidad o característica (obligatorio para 'check', 'investigate' y 'save').",
+      ),
       purpose: z
-        .enum(["check", "investigate"])
+        .enum(["check", "investigate", "save", "attack"])
         .optional()
         .describe(
-          "Usá 'investigate' cuando el jugador inspecciona la escena buscando pistas en Modo Híbrido.",
+          "Tipo de tirada física: 'check' (defecto), 'investigate' (pistas), 'save' (salvación) o 'attack' (ataque en combate).",
         ),
+      targetId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Solo para purpose: 'attack'. ID del combatiente objetivo."),
+      attackId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Opcional para purpose: 'attack'. ID del arma o ataque a usar."),
       dc: z.number().int().min(1).max(40).optional(),
       dcRef: z
         .string()
@@ -43,17 +55,30 @@ export const declareCheckTool = tool({
     .refine(
       (d) =>
         d.purpose === "investigate" ||
+        d.purpose === "attack" ||
         d.dc !== undefined ||
         d.dcRef !== undefined,
       {
         message:
-          "Debés indicar una CD numérica (`dc`), una referencia de escena (`dcRef`) o `purpose: \"investigate\"`.",
+          "Debés indicar una CD numérica (`dc`), una referencia de escena (`dcRef`), `purpose: \"investigate\"` o `purpose: \"attack\"`.",
+      },
+    )
+    .refine(
+      (d) => d.purpose !== "attack" || Boolean(d.targetId),
+      {
+        message: "Para `purpose: \"attack\"` debés indicar `targetId`.",
+      },
+    )
+    .refine(
+      (d) => d.purpose === "attack" || Boolean(d.skill),
+      {
+        message: "Debés indicar `skill` (habilidad o característica).",
       },
     ),
   outputSchema: z.object({
     ok: z.boolean().optional(),
     code: z.string().optional(),
-    purpose: z.enum(["check", "investigate"]).optional(),
+    purpose: z.enum(["check", "investigate", "save", "attack"]).optional(),
     checkId: z.string(),
     skill: z.string(),
     dc: z.number().int(),
@@ -62,8 +87,20 @@ export const declareCheckTool = tool({
     dieResults: z.array(z.number().int()),
     naturalRoll: z.number().int(),
     expectedModifier: z.number().int(),
+    bonusDieRoll: z.number().int().optional(),
     success: z.boolean(),
     margin: z.number().int(),
+    targetId: z.string().optional(),
+    targetName: z.string().optional(),
+    attackNameEs: z.string().optional(),
+    hit: z.boolean().optional(),
+    isCritical: z.boolean().optional(),
+    damageApplied: z.number().int().optional(),
+    damageType: z.string().optional(),
+    damageRolls: z.array(z.number().int()).optional(),
+    targetHpAfter: z.number().int().optional(),
+    targetDefeated: z.boolean().optional(),
+    nextActiveCombatantName: z.string().optional(),
     unlockedClues: z
       .array(
         z.object({
