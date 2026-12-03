@@ -47,9 +47,12 @@ export type DmToolPart = Extract<
       | "tool-combat_disposition"
       | "tool-apply_condition"
       | "tool-remember_fact"
+      | "tool-update_npc"
       | "tool-cast_spell"
       | "tool-take_rest"
       | "tool-death_save"
-      | "tool-heal";
+      | "tool-heal"
+      | "tool-award_xp"
+      | "tool-economy_transaction";
   }
 >;

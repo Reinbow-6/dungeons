@@ -8,15 +8,36 @@ import {
   type ReasoningEffort,
 } from "@/lib/models";
 import {
+  DEFAULT_FISH_NARRATOR_VOICE_ID,
   DEFAULT_TTS_MODEL,
   TTS_MODELS,
+  VOICE_ARCHETYPES,
   type TtsModelId,
+  type VoiceArchetype,
 } from "@/lib/tts-models";
 
 export const APP_SETTINGS_STORAGE_KEY = "dungeons:app-settings:v2";
 export const APP_SETTINGS_CHANGED_EVENT = "dungeons:settings-changed";
 
 export type StreamSpeed = "slow" | "normal" | "fast" | "instant";
+
+export interface TtsVoiceCastSettings {
+  narrator: string;
+  archetypes: Record<VoiceArchetype, string>;
+  npcs: Record<string, string>;
+}
+
+export const DEFAULT_TTS_VOICE_CAST: TtsVoiceCastSettings = Object.freeze({
+  narrator: DEFAULT_FISH_NARRATOR_VOICE_ID,
+  archetypes: Object.freeze({
+    authority: "",
+    elder: "",
+    rogue: "",
+    creature: "",
+    merchant: "",
+  }),
+  npcs: Object.freeze({}),
+});
 
 export interface AppSettings {
   textModel: string;
@@ -27,6 +48,7 @@ export interface AppSettings {
   ttsVoice: string;
   ttsAutoPlay: boolean;
   ttsSpeed: number;
+  ttsVoiceCast: TtsVoiceCastSettings;
   showDevContextMeter: boolean;
   showDevTensionMeter: boolean;
   showDevLatencyTimer: boolean;
@@ -43,6 +65,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
   ttsVoice: "default",
   ttsAutoPlay: false,
   ttsSpeed: 1.0,
+  ttsVoiceCast: DEFAULT_TTS_VOICE_CAST,
   showDevContextMeter: false,
   showDevTensionMeter: false,
   showDevLatencyTimer: false,
@@ -110,6 +133,84 @@ function normalizeSpeedValue(raw: unknown): number {
   return DEFAULT_APP_SETTINGS.ttsSpeed;
 }
 
+function normalizeVoiceCastValue(raw: unknown): TtsVoiceCastSettings {
+  if (!raw || typeof raw !== "object") {
+    return DEFAULT_TTS_VOICE_CAST;
+  }
+  const obj = raw as Record<string, unknown>;
+  const narrator =
+    typeof obj.narrator === "string" && obj.narrator.trim().length > 0
+      ? obj.narrator.trim().slice(0, 64)
+      : DEFAULT_FISH_NARRATOR_VOICE_ID;
+
+  const rawArchetypes =
+    obj.archetypes && typeof obj.archetypes === "object"
+      ? (obj.archetypes as Record<string, unknown>)
+      : {};
+  const archetypes: Record<VoiceArchetype, string> = {
+    authority: "",
+    elder: "",
+    rogue: "",
+    creature: "",
+    merchant: "",
+  };
+  for (const opt of VOICE_ARCHETYPES) {
+    const val = rawArchetypes[opt.id];
+    if (typeof val === "string") {
+      archetypes[opt.id] = val.trim().slice(0, 64);
+    }
+  }
+
+  const rawNpcs =
+    obj.npcs && typeof obj.npcs === "object"
+      ? (obj.npcs as Record<string, unknown>)
+      : {};
+  const npcs: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawNpcs)) {
+    if (typeof v === "string" && v.trim().length > 0) {
+      npcs[k] = v.trim().slice(0, 64);
+    }
+  }
+
+  return {
+    narrator,
+    archetypes,
+    npcs,
+  };
+}
+
+export function buildSpeakerVoiceMap(
+  npcs:
+    | Record<
+        string,
+        {
+          id: string;
+          name: string;
+          voiceArchetype?: VoiceArchetype;
+          voiceId?: string;
+        }
+      >
+    | undefined,
+  voiceCast: TtsVoiceCastSettings,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!npcs) return result;
+  for (const npc of Object.values(npcs)) {
+    const campaignOverride = npc.voiceId?.trim();
+    const globalOverride =
+      voiceCast.npcs[npc.id]?.trim() ||
+      voiceCast.npcs[npc.name.trim().toLowerCase()]?.trim();
+    const archetypeVoice = npc.voiceArchetype
+      ? voiceCast.archetypes[npc.voiceArchetype]?.trim()
+      : "";
+    const resolved = campaignOverride || globalOverride || archetypeVoice;
+    if (resolved) {
+      result[npc.name] = resolved;
+    }
+  }
+  return result;
+}
+
 export function normalizeAppSettings(raw: unknown): AppSettings {
   if (!raw || typeof raw !== "object") {
     return DEFAULT_APP_SETTINGS;
@@ -134,6 +235,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
         ? obj.ttsAutoPlay
         : DEFAULT_APP_SETTINGS.ttsAutoPlay,
     ttsSpeed: normalizeSpeedValue(obj.ttsSpeed),
+    ttsVoiceCast: normalizeVoiceCastValue(obj.ttsVoiceCast),
     showDevContextMeter:
       typeof obj.showDevContextMeter === "boolean"
         ? obj.showDevContextMeter

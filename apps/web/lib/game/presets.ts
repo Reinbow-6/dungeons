@@ -1,8 +1,18 @@
 import {
   AGUAS_QUIETAS_PACK,
+  buildCustomCharacter,
+  CLASS_PROGRESSION_SPECS,
   createDefaultAuthority,
+  CustomCharacterInputSchema,
+  MAX_LOCAL_PARTY_SIZE,
+  seedNpcsFromAdventurePack,
+  SPECIES_SPECS,
   type AdventurePack,
   type Character,
+  type CharacterClassId,
+  type CharacterFeature,
+  type CharacterSpeciesId,
+  type CustomCharacterInput,
   type GameState,
   type RulesetProfile,
 } from "@dungeons/rules";
@@ -83,9 +93,98 @@ export function isPresetId(value: string): value is CharacterPresetId {
   );
 }
 
-export interface PartyMemberSpec {
-  presetId: CharacterPresetId;
-  playerName?: string;
+export type PartyMemberSpec =
+  | {
+      presetId: CharacterPresetId;
+      playerName?: string;
+    }
+  | {
+      custom: CustomCharacterInput;
+      playerName?: string;
+    };
+
+export function isPresetPartyMember(
+  member: PartyMemberSpec,
+): member is { presetId: CharacterPresetId; playerName?: string } {
+  return "presetId" in member && typeof member.presetId === "string";
+}
+
+export type ResolveCustomMemberResult =
+  | {
+      ok: true;
+      custom: CustomCharacterInput;
+      character: Character;
+      playerName?: string;
+    }
+  | {
+      ok: false;
+      code: string;
+      messageEs: string;
+    };
+
+/**
+ * Validates raw `CustomCharacterInput` (Zod v3 boundary) and builds a level-1 `Character`.
+ */
+export function resolveCustomPartyMember(
+  rawCustom: unknown,
+  mode: "digital" | "hybrid",
+  outerPlayerName?: string,
+): ResolveCustomMemberResult {
+  const parsed = CustomCharacterInputSchema.safeParse(rawCustom);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "INVALID_INPUT",
+      messageEs: `Personaje personalizado inválido: ${parsed.error.issues[0]?.message ?? "datos incorrectos"}.`,
+    };
+  }
+  const cleanPlayer =
+    (outerPlayerName?.trim() || parsed.data.playerName?.trim() || "")
+      .slice(0, 40) || undefined;
+  const normalizedCustom: CustomCharacterInput = {
+    ...parsed.data,
+    ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
+  };
+  if (!cleanPlayer) {
+    delete normalizedCustom.playerName;
+  }
+  const built = buildCustomCharacter(normalizedCustom, mode);
+  if (!built.ok) {
+    return {
+      ok: false,
+      code: built.code,
+      messageEs: built.messageEs,
+    };
+  }
+  return {
+    ok: true,
+    custom: normalizedCustom,
+    character: built.character,
+    ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
+  };
+}
+
+function buildPresetFeatures(
+  classId: CharacterClassId,
+  speciesId: CharacterSpeciesId,
+): CharacterFeature[] {
+  const classFeatures = (CLASS_PROGRESSION_SPECS[classId].featuresByLevel[1] ?? []).map(
+    (f) => ({
+      id: f.id,
+      nameEs: f.nameEs,
+      source: "class" as const,
+      level: 1,
+      descriptionEs: f.descriptionEs,
+    }),
+  );
+  const speciesTraits = SPECIES_SPECS[speciesId].traits.map((t) => ({
+    id: t.id,
+    nameEs: t.nameEs,
+    source: "species" as const,
+    level: 1,
+    descriptionEs: t.descriptionEs,
+  }));
+  return [...classFeatures, ...speciesTraits];
 }
 
 export function createPresetCharacter(
@@ -110,8 +209,12 @@ function buildPresetCharacterBase(
       id: "pc_brenna",
       name: "Brenna de Piedrafría",
       species: "Enana de las Colinas",
+      speciesId: "hill_dwarf",
       className: "Guerrera",
+      classId: "fighter",
       level: 1,
+      xp: 0,
+      gold: 15,
       abilities: {
         str: 16, // +3
         dex: 12, // +1
@@ -133,14 +236,18 @@ function buildPresetCharacterBase(
       conditions: [],
       exhaustionLevel: 0,
       inventory: [
-        { itemId: "longsword", name: "Espada larga", quantity: 1 },
-        { itemId: "shield", name: "Escudo", quantity: 1 },
+        { itemId: "longsword", name: "Espada larga", quantity: 1, equipped: true },
+        { itemId: "chain-shirt", name: "Camisote de mallas", quantity: 1, equipped: true },
+        { itemId: "shield", name: "Escudo", quantity: 1, equipped: true },
         { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
         { itemId: "rations", name: "Raciones de viaje", quantity: 3 },
       ],
+      equippedArmorId: "chain-shirt",
+      shieldEquipped: true,
       spellSlots: {},
       hitDice: { die: "d10", current: 1, max: 1 },
       concentratingOn: null,
+      features: buildPresetFeatures("fighter", "hill_dwarf"),
       authority,
       rollAuthority,
     };
@@ -151,8 +258,12 @@ function buildPresetCharacterBase(
       id: "pc_lira",
       name: "Lira Vael",
       species: "Humana",
+      speciesId: "human",
       className: "Pícara",
+      classId: "rogue",
       level: 1,
+      xp: 0,
+      gold: 15,
       abilities: {
         str: 8, // -1
         dex: 16, // +3
@@ -175,14 +286,17 @@ function buildPresetCharacterBase(
       conditions: [],
       exhaustionLevel: 0,
       inventory: [
-        { itemId: "dagger", name: "Daga", quantity: 2 },
+        { itemId: "dagger", name: "Daga", quantity: 2, equipped: true },
         { itemId: "thieves-tools", name: "Herramientas de ladrón", quantity: 1 },
         { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
         { itemId: "rations", name: "Raciones de viaje", quantity: 2 },
       ],
+      equippedArmorId: null,
+      shieldEquipped: false,
       spellSlots: {},
       hitDice: { die: "d8", current: 1, max: 1 },
       concentratingOn: null,
+      features: buildPresetFeatures("rogue", "human"),
       authority,
       rollAuthority,
     };
@@ -193,8 +307,12 @@ function buildPresetCharacterBase(
       id: "pc_seraphina",
       name: "Seraphina Voss",
       species: "Humana",
+      speciesId: "human",
       className: "Clériga",
+      classId: "cleric",
       level: 1,
+      xp: 0,
+      gold: 15,
       abilities: {
         str: 12, // +1
         dex: 10, // +0
@@ -216,11 +334,14 @@ function buildPresetCharacterBase(
       conditions: [],
       exhaustionLevel: 0,
       inventory: [
-        { itemId: "mace", name: "Maza", quantity: 1 },
-        { itemId: "shield", name: "Escudo", quantity: 1 },
+        { itemId: "mace", name: "Maza", quantity: 1, equipped: true },
+        { itemId: "scale-mail", name: "Cota de escamas", quantity: 1, equipped: true },
+        { itemId: "shield", name: "Escudo", quantity: 1, equipped: true },
         { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
         { itemId: "rations", name: "Raciones de viaje", quantity: 3 },
       ],
+      equippedArmorId: "scale-mail",
+      shieldEquipped: true,
       spellSlots: {
         "1": { current: 2, max: 2 },
       },
@@ -236,6 +357,7 @@ function buildPresetCharacterBase(
       ],
       hitDice: { die: "d8", current: 1, max: 1 },
       concentratingOn: null,
+      features: buildPresetFeatures("cleric", "human"),
       authority,
       rollAuthority,
     };
@@ -246,8 +368,12 @@ function buildPresetCharacterBase(
       id: "pc_theron",
       name: "Theron Ashveil",
       species: "Alto Elfo",
+      speciesId: "high_elf",
       className: "Mago",
+      classId: "wizard",
       level: 1,
+      xp: 0,
+      gold: 15,
       abilities: {
         str: 8, // -1
         dex: 14, // +2
@@ -269,11 +395,13 @@ function buildPresetCharacterBase(
       conditions: [],
       exhaustionLevel: 0,
       inventory: [
-        { itemId: "quarterstaff", name: "Bastón arcano", quantity: 1 },
-        { itemId: "dagger", name: "Daga", quantity: 1 },
+        { itemId: "quarterstaff", name: "Bastón arcano", quantity: 1, equipped: true },
+        { itemId: "dagger", name: "Daga", quantity: 1, equipped: true },
         { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
         { itemId: "rations", name: "Raciones de viaje", quantity: 2 },
       ],
+      equippedArmorId: null,
+      shieldEquipped: false,
       spellSlots: {
         "1": { current: 2, max: 2 },
       },
@@ -288,6 +416,7 @@ function buildPresetCharacterBase(
       ],
       hitDice: { die: "d6", current: 1, max: 1 },
       concentratingOn: null,
+      features: buildPresetFeatures("wizard", "high_elf"),
       authority,
       rollAuthority,
     };
@@ -298,8 +427,12 @@ function buildPresetCharacterBase(
       id: "pc_orfeo",
       name: "Orfeo de Valen",
       species: "Semielfo",
+      speciesId: "half_elf",
       className: "Bardo",
+      classId: "bard",
       level: 1,
+      xp: 0,
+      gold: 15,
       abilities: {
         str: 10, // +0
         dex: 14, // +2
@@ -322,11 +455,14 @@ function buildPresetCharacterBase(
       conditions: [],
       exhaustionLevel: 0,
       inventory: [
-        { itemId: "rapier", name: "Estoque", quantity: 1 },
-        { itemId: "dagger", name: "Daga", quantity: 1 },
+        { itemId: "rapier", name: "Estoque", quantity: 1, equipped: true },
+        { itemId: "dagger", name: "Daga", quantity: 1, equipped: true },
+        { itemId: "leather", name: "Armadura de cuero", quantity: 1, equipped: true },
         { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
         { itemId: "rations", name: "Raciones de viaje", quantity: 3 },
       ],
+      equippedArmorId: "leather",
+      shieldEquipped: false,
       spellSlots: {
         "1": { current: 2, max: 2 },
       },
@@ -341,6 +477,7 @@ function buildPresetCharacterBase(
       ],
       hitDice: { die: "d8", current: 1, max: 1 },
       concentratingOn: null,
+      features: buildPresetFeatures("bard", "half_elf"),
       authority,
       rollAuthority,
     };
@@ -350,8 +487,12 @@ function buildPresetCharacterBase(
     id: "pc_kael",
     name: "Kael de Oakhaven",
     species: "Elfo del Bosque",
+    speciesId: "wood_elf",
     className: "Explorador",
+    classId: "ranger",
     level: 1,
+    xp: 0,
+    gold: 15,
     abilities: {
       str: 12, // +1
       dex: 16, // +3
@@ -373,14 +514,18 @@ function buildPresetCharacterBase(
     conditions: [],
     exhaustionLevel: 0,
     inventory: [
-      { itemId: "shortbow", name: "Arco corto", quantity: 1 },
-      { itemId: "shortsword", name: "Espada corta", quantity: 1 },
+      { itemId: "shortbow", name: "Arco corto", quantity: 1, equipped: true },
+      { itemId: "shortsword", name: "Espada corta", quantity: 1, equipped: true },
+      { itemId: "leather", name: "Armadura de cuero", quantity: 1, equipped: true },
       { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
       { itemId: "rations", name: "Raciones de viaje", quantity: 3 },
     ],
+    equippedArmorId: "leather",
+    shieldEquipped: false,
     spellSlots: {},
     hitDice: { die: "d10", current: 1, max: 1 },
     concentratingOn: null,
+    features: buildPresetFeatures("ranger", "wood_elf"),
     authority,
     rollAuthority,
   };
@@ -394,28 +539,40 @@ export function buildInitialPartyCampaignState(params: {
   ruleset: RulesetProfile;
   adventurePack?: AdventurePack;
 }): GameState {
-  const seen = new Set<CharacterPresetId>();
-  const normalized: PartyMemberSpec[] = [];
+  const characters: Record<string, Character> = {};
   for (const member of params.party) {
-    if (!seen.has(member.presetId)) {
-      seen.add(member.presetId);
-      normalized.push(member);
+    if (Object.keys(characters).length >= MAX_LOCAL_PARTY_SIZE) break;
+    if (isPresetPartyMember(member)) {
+      const ch = createPresetCharacter(member.presetId, params.mode, {
+        playerName: member.playerName,
+      });
+      if (characters[ch.id]) {
+        throw new Error(`DUPLICATE_ACTOR_ID:${ch.id}`);
+      }
+      characters[ch.id] = ch;
+    } else {
+      const resolved = resolveCustomPartyMember(
+        member.custom,
+        params.mode,
+        member.playerName,
+      );
+      if (!resolved.ok) {
+        throw new Error(`INVALID_CUSTOM_CHARACTER:${resolved.messageEs}`);
+      }
+      if (characters[resolved.character.id]) {
+        throw new Error(`DUPLICATE_ACTOR_ID:${resolved.character.id}`);
+      }
+      characters[resolved.character.id] = resolved.character;
     }
-    if (normalized.length >= 4) break;
-  }
-  if (normalized.length === 0) {
-    normalized.push({ presetId: "pc_kael" });
   }
 
-  const characters: Record<string, Character> = {};
-  for (const member of normalized) {
-    const ch = createPresetCharacter(member.presetId, params.mode, {
-      playerName: member.playerName,
-    });
-    characters[ch.id] = ch;
+  if (Object.keys(characters).length === 0) {
+    const fallback = createPresetCharacter("pc_kael", params.mode);
+    characters[fallback.id] = fallback;
   }
 
   const pack = params.adventurePack ?? AGUAS_QUIETAS_PACK;
+  const seededNpcs = seedNpcsFromAdventurePack(pack, pack.initialSceneId);
 
   return {
     campaignId: params.campaignId,
@@ -428,6 +585,7 @@ export function buildInitialPartyCampaignState(params: {
     flags: {},
     unlockedClues: {},
     scenes: pack.scenes,
+    ...(seededNpcs ? { npcs: seededNpcs } : {}),
   };
 }
 

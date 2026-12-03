@@ -5,8 +5,11 @@ import {
   AGUAS_QUIETAS_PACK,
   getAdventureProgress,
   type AdventurePack,
+  type CustomCharacterInput,
   type GameEvent,
   type GameState,
+  type NpcProfileState,
+  type NpcVoiceArchetype,
   type RulesetProfile,
 } from "@dungeons/rules";
 import {
@@ -34,8 +37,12 @@ import { ChatMessage } from "@/components/chat-message";
 import { CampaignSidebar } from "@/components/game/campaign-sidebar";
 import { ContextMeter } from "@/components/game/context-meter";
 import { EpilogueCard } from "@/components/game/epilogue-card";
-import { GameSidebar } from "@/components/game/game-sidebar";
+import {
+  GameSidebar,
+  type EconomyActionPayload,
+} from "@/components/game/game-sidebar";
 import { HybridCheckCard } from "@/components/game/hybrid-check-card";
+import type { LevelUpConfirmPayload } from "@/components/game/level-up-dialog";
 import { TensionMeter } from "@/components/game/tension-meter";
 import { extractTurnOutcomeSummary } from "@/components/game/tool-parts";
 import { WelcomeScreen } from "@/components/game/welcome-screen";
@@ -64,16 +71,21 @@ import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import { pushToast } from "@/components/ui/toaster";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { AdventurePackSummary } from "@/lib/game/adventure-packs";
+import {
+  buildChronicleFilename,
+  buildChronicleMarkdown,
+} from "@/lib/game/chronicle";
 import { formatGameEventToast } from "@/lib/game/event-toast";
 import {
   formatGroupRoundMessage,
   formatSingleActorMessage,
 } from "@/lib/game/party-messages";
 import { useTtsPlayer } from "@/hooks/use-tts-player";
-import type {
-  CharacterPresetId,
-  CharacterPresetInfo,
-  PartyMemberSpec,
+import {
+  isPresetPartyMember,
+  type CharacterPresetId,
+  type CharacterPresetInfo,
+  type PartyMemberSpec,
 } from "@/lib/game/presets";
 import type {
   CampaignSummary,
@@ -86,7 +98,10 @@ import {
   type GatewayModel,
   type ReasoningEffort,
 } from "@/lib/models";
-import { useAppSettings } from "@/lib/settings/app-settings";
+import {
+  buildSpeakerVoiceMap,
+  useAppSettings,
+} from "@/lib/settings/app-settings";
 import { cn } from "@/lib/utils";
 import { type ChatUIMessage } from "@/tools";
 
@@ -318,11 +333,6 @@ function writeSidebarPrefs(
 export function Chat({ models }: { models: GatewayModel[] }) {
   const access = useAuthAccess();
   const { settings, updateSettings } = useAppSettings();
-  const ttsPlayer = useTtsPlayer({
-    model: settings.ttsModel,
-    voice: settings.ttsVoice,
-    speed: settings.ttsSpeed,
-  });
 
   const [campaignId, setCampaignId] = React.useState<string | null>(null);
   const campaignIdRef = React.useRef<string | null>(null);
@@ -343,6 +353,20 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   >([]);
   const [memoryFacts, setMemoryFacts] = React.useState<StoredMemoryFact[]>([]);
   const { playSound } = useSensoryUI();
+  const speakerVoices = React.useMemo(
+    () => buildSpeakerVoiceMap(gameState?.npcs, settings.ttsVoiceCast),
+    [gameState?.npcs, settings.ttsVoiceCast],
+  );
+  const effectiveTtsVoice =
+    settings.ttsVoice === "default"
+      ? settings.ttsVoiceCast.narrator
+      : settings.ttsVoice;
+  const ttsPlayer = useTtsPlayer({
+    model: settings.ttsModel,
+    voice: effectiveTtsVoice,
+    speed: settings.ttsSpeed,
+    speakerVoices,
+  });
   const [presets, setPresets] = React.useState<CharacterPresetInfo[]>([]);
   const [messageSeqMap, setMessageSeqMap] = React.useState<Record<string, number>>({});
   const [rollingBackSeq, setRollingBackSeq] = React.useState<number | null>(null);
@@ -1015,18 +1039,40 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     overrideAdventureId?: string,
   ): Promise<string | null> {
     const targetAdventureId = overrideAdventureId ?? selectedAdventureId;
+    const firstMember = party[0];
+    const fallbackPresetId: CharacterPresetId =
+      firstMember && isPresetPartyMember(firstMember)
+        ? firstMember.presetId
+        : "pc_kael";
     const res = await fetch("/api/game/campaigns", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         adventureId: targetAdventureId,
-        presetId: party[0]?.presetId ?? "pc_kael",
+        presetId: fallbackPresetId,
         party,
         mode,
         ruleset,
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      let errMsg = "No se pudo crear la campaña.";
+      try {
+        const errData = (await res.json()) as {
+          messageEs?: string;
+          error?: string;
+        };
+        errMsg = errData.messageEs ?? errData.error ?? errMsg;
+      } catch {
+        // Ignore non-JSON error body
+      }
+      pushToast({
+        title: "No se pudo crear la campaña",
+        description: errMsg,
+        tone: "rose",
+      });
+      return null;
+    }
     const data = (await res.json()) as CampaignApiPayload;
     const firstActorId = data.state
       ? (Object.keys(data.state.characters)[0] ?? null)
@@ -1321,6 +1367,27 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     }
   }
 
+  const refreshCampaignMemoryFacts = React.useCallback(
+    async (targetCampaignId: string) => {
+      try {
+        const res = await fetch(
+          `/api/game/campaigns?campaignId=${encodeURIComponent(targetCampaignId)}`,
+        );
+        if (!res.ok) return;
+        const payload = (await res.json()) as Partial<CampaignApiPayload>;
+        if (
+          campaignIdRef.current === targetCampaignId &&
+          Array.isArray(payload.memoryFacts)
+        ) {
+          setMemoryFacts(payload.memoryFacts);
+        }
+      } catch {
+        // Non-fatal memory refresh
+      }
+    },
+    [],
+  );
+
   async function handleAddPartyMember(
     presetId: CharacterPresetId,
     playerName?: string,
@@ -1335,6 +1402,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       ok: boolean;
       state?: GameState;
       event?: GameEvent;
+      memoryFacts?: StoredMemoryFact[];
       messageEs?: string;
     };
     if (!res.ok || !data.ok || !data.state) {
@@ -1350,6 +1418,149 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       setEvents((prev) => [...prev, data.event!]);
       notifyNewEvents([data.event], false);
       setSelectedActorId(data.event.actor);
+    }
+    if (Array.isArray(data.memoryFacts)) {
+      setMemoryFacts(data.memoryFacts);
+    } else {
+      void refreshCampaignMemoryFacts(campaignId);
+    }
+  }
+
+  async function handleAddCustomPartyMember(
+    custom: CustomCharacterInput,
+    playerName?: string,
+  ) {
+    if (!campaignId) return;
+    const res = await fetch("/api/game/party", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignId,
+        custom,
+        ...(playerName ? { playerName } : {}),
+      }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      state?: GameState;
+      event?: GameEvent;
+      memoryFacts?: StoredMemoryFact[];
+      messageEs?: string;
+    };
+    if (!res.ok || !data.ok || !data.state) {
+      const msg =
+        data.messageEs ?? "Revisá los datos del personaje e intentá nuevamente.";
+      pushToast({
+        title: "No se pudo sumar personaje propio",
+        description: msg,
+        tone: "rose",
+      });
+      throw new Error(msg);
+    }
+    setGameState(data.state);
+    if (data.event) {
+      setEvents((prev) => [...prev, data.event!]);
+      notifyNewEvents([data.event], false);
+      setSelectedActorId(data.event.actor);
+    }
+    if (Array.isArray(data.memoryFacts)) {
+      setMemoryFacts(data.memoryFacts);
+    } else {
+      void refreshCampaignMemoryFacts(campaignId);
+    }
+  }
+
+  async function handleLevelUp(payload: LevelUpConfirmPayload) {
+    if (!campaignId) return;
+    const res = await fetch("/api/game/level-up", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignId,
+        ...payload,
+      }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      state?: GameState;
+      event?: GameEvent;
+      memoryFacts?: StoredMemoryFact[];
+      messageEs?: string;
+    };
+    if (!res.ok || !data.ok || !data.state) {
+      const msg =
+        data.messageEs ?? "No se pudo completar la subida de nivel.";
+      pushToast({
+        title: "Error al subir de nivel",
+        description: msg,
+        tone: "rose",
+      });
+      throw new Error(msg);
+    }
+    setGameState(data.state);
+    if (data.event) {
+      setEvents((prev) => [...prev, data.event!]);
+      notifyNewEvents([data.event], false);
+    }
+    if (Array.isArray(data.memoryFacts)) {
+      setMemoryFacts(data.memoryFacts);
+    } else {
+      void refreshCampaignMemoryFacts(campaignId);
+    }
+  }
+
+  async function handleEconomyAction(payload: EconomyActionPayload) {
+    if (!campaignId) return;
+    const res = await fetch("/api/game/economy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignId,
+        ...payload,
+      }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      state?: GameState;
+      event?: GameEvent;
+      events?: GameEvent[];
+      memoryFacts?: StoredMemoryFact[];
+      messageEs?: string;
+      strRequirementWarningEs?: string;
+    };
+    if (!res.ok || !data.ok || !data.state) {
+      const msg =
+        data.messageEs ??
+        "No se pudo completar la operación de economía o equipo.";
+      pushToast({
+        title: "Error de economía",
+        description: msg,
+        tone: "rose",
+      });
+      throw new Error(msg);
+    }
+    setGameState(data.state);
+    const addedEvents =
+      Array.isArray(data.events) && data.events.length > 0
+        ? data.events
+        : data.event
+          ? [data.event]
+          : [];
+    if (addedEvents.length > 0) {
+      setEvents((prev) => [...prev, ...addedEvents]);
+      notifyNewEvents(addedEvents, false);
+    }
+    if (data.strRequirementWarningEs) {
+      pushToast({
+        title: "Aviso de armadura",
+        description: data.strRequirementWarningEs,
+        tone: "amber",
+      });
+    }
+    if (Array.isArray(data.memoryFacts)) {
+      setMemoryFacts(data.memoryFacts);
+    } else {
+      void refreshCampaignMemoryFacts(campaignId);
     }
   }
 
@@ -1560,6 +1771,228 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const activeAdventureTitle = gameState
     ? activePack.titleEs
     : (selectedPackSummary?.titleEs ?? activePack.titleEs);
+  const activeCampaignTitle =
+    campaignsList.find((c) => c.campaignId === campaignId)?.title ??
+    activePack.titleEs;
+
+  const buildCurrentChronicleMarkdown = React.useCallback(() => {
+    if (!gameState) return null;
+    return buildChronicleMarkdown({
+      title: activeCampaignTitle,
+      state: gameState,
+      adventurePack: activePack,
+      events,
+      messages,
+      sessionSummaries,
+      memoryFacts,
+      sessionNumber,
+    });
+  }, [
+    activeCampaignTitle,
+    activePack,
+    events,
+    gameState,
+    memoryFacts,
+    messages,
+    sessionNumber,
+    sessionSummaries,
+  ]);
+
+  const handleAddMemoryFact = React.useCallback(
+    async (input: {
+      category: "npc" | "promise" | "milestone" | "scene" | "item";
+      content: string;
+    }) => {
+      if (!campaignId) return;
+      const res = await fetch("/api/game/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaignId,
+          category: input.category,
+          content: input.content,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        messageEs?: string;
+        memoryFacts?: StoredMemoryFact[];
+      };
+      if (!res.ok || !data.ok) {
+        pushToast({
+          title: "No se pudo guardar el recuerdo",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return;
+      }
+      if (Array.isArray(data.memoryFacts)) {
+        setMemoryFacts(data.memoryFacts);
+      }
+    },
+    [campaignId],
+  );
+
+  const handleUpdateMemoryFact = React.useCallback(
+    async (
+      factId: string,
+      updates: {
+        category?: "npc" | "promise" | "milestone" | "scene" | "item";
+        content?: string;
+      },
+    ) => {
+      if (!campaignId) return;
+      const res = await fetch("/api/game/memory", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaignId,
+          factId,
+          ...updates,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        messageEs?: string;
+        memoryFacts?: StoredMemoryFact[];
+      };
+      if (!res.ok || !data.ok) {
+        pushToast({
+          title: "No se pudo actualizar el recuerdo",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return;
+      }
+      if (Array.isArray(data.memoryFacts)) {
+        setMemoryFacts(data.memoryFacts);
+      }
+    },
+    [campaignId],
+  );
+
+  const handleDeleteMemoryFact = React.useCallback(
+    async (factId: string) => {
+      if (!campaignId) return;
+      const res = await fetch("/api/game/memory", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ campaignId, factId }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        messageEs?: string;
+        memoryFacts?: StoredMemoryFact[];
+      };
+      if (!res.ok || !data.ok) {
+        pushToast({
+          title: "No se pudo borrar el recuerdo",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return;
+      }
+      if (Array.isArray(data.memoryFacts)) {
+        setMemoryFacts(data.memoryFacts);
+      }
+    },
+    [campaignId],
+  );
+
+  const handleUpdateNpc = React.useCallback(
+    async (input: {
+      npcId?: string;
+      name?: string;
+      roleEs?: string;
+      affinity?: number;
+      affinityDelta?: number;
+      voiceArchetype?: NpcVoiceArchetype;
+      voiceId?: string;
+      addSceneId?: string;
+      addMemory?: string;
+      removeMemory?: string;
+    }) => {
+      if (!campaignId) return;
+      const res = await fetch("/api/game/npcs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaignId,
+          ...input,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        messageEs?: string;
+        npc?: NpcProfileState;
+        state?: GameState;
+        event?: GameEvent;
+        memoryFacts?: StoredMemoryFact[];
+      };
+      if (!res.ok || !data.ok || !data.state) {
+        pushToast({
+          title: "No se pudo actualizar el NPC",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return;
+      }
+      setGameState(data.state);
+      if (data.event) {
+        setEvents((prev) => [...prev, data.event!]);
+        notifyNewEvents([data.event], true);
+      }
+      if (Array.isArray(data.memoryFacts)) {
+        setMemoryFacts(data.memoryFacts);
+      }
+    },
+    [campaignId, notifyNewEvents],
+  );
+
+  const handleExportChronicle = React.useCallback(() => {
+    const markdown = buildCurrentChronicleMarkdown();
+    if (!markdown || typeof window === "undefined") return;
+    const filename = buildChronicleFilename(activeCampaignTitle);
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    playSound("notification.success");
+    pushToast({
+      title: "Crónica exportada",
+      description: filename,
+      tone: "emerald",
+    });
+  }, [activeCampaignTitle, buildCurrentChronicleMarkdown, playSound]);
+
+  const handleCopyChronicle = React.useCallback(async (): Promise<boolean> => {
+    const markdown = buildCurrentChronicleMarkdown();
+    if (!markdown || typeof navigator === "undefined" || !navigator.clipboard) {
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(markdown);
+      playSound("notification.success");
+      pushToast({
+        title: "Crónica copiada",
+        description: "Texto en Markdown listo en el portapapeles.",
+        tone: "emerald",
+      });
+      return true;
+    } catch {
+      pushToast({
+        title: "No se pudo copiar la crónica",
+        description: "Probá descargar el archivo .md.",
+        tone: "rose",
+      });
+      return false;
+    }
+  }, [buildCurrentChronicleMarkdown, playSound]);
 
   const pcNames = React.useMemo(
     () => partyChars.map((c) => c.name),
@@ -2346,6 +2779,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             purpose={pendingDeclareCheck.input.purpose}
                             targetId={pendingDeclareCheck.input.targetId}
                             attackId={pendingDeclareCheck.input.attackId}
+                            actionCost={pendingDeclareCheck.input.actionCost}
                             targetName={pendingDeclareTarget?.name}
                             targetAc={pendingDeclareTarget?.ac}
                             damageDice={pendingDeclareAttack?.damageDice}
@@ -2376,6 +2810,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                           <EpilogueCard
                             state={gameState}
                             adventurePack={adventurePack}
+                            campaignTitle={activeCampaignTitle}
+                            events={events}
+                            memoryFacts={memoryFacts}
+                            onExportMarkdown={handleExportChronicle}
+                            onCopyMarkdown={handleCopyChronicle}
                             onStartNewCampaign={() => {
                               setCampaignSidebarOpen(true);
                               void fetchCampaignsList();
@@ -2494,7 +2933,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           showDevEventLog={settings.showDevEventLog}
           onSelectActor={(actorId) => setSelectedActorId(actorId)}
           onAddPartyMember={handleAddPartyMember}
+          onAddCustomPartyMember={handleAddCustomPartyMember}
           onRemovePartyMember={handleRemovePartyMember}
+          onLevelUp={handleLevelUp}
+          onEconomyAction={handleEconomyAction}
           onStartNewSession={handleStartNewSession}
           onToggleMode={handleToggleMode}
           onRollback={async (seq) => {
@@ -2507,6 +2949,13 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             }
             promptFormRef.current?.setDraft(commandDraft);
           }}
+          onExportChronicle={
+            gameState && messages.length > 0 ? handleExportChronicle : undefined
+          }
+          onAddMemoryFact={handleAddMemoryFact}
+          onUpdateMemoryFact={handleUpdateMemoryFact}
+          onDeleteMemoryFact={handleDeleteMemoryFact}
+          onUpdateNpc={handleUpdateNpc}
         />
       </div>
     </div>

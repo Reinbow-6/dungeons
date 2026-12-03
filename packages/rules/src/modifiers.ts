@@ -423,9 +423,12 @@ export function evaluateConcentrationCheck(params: {
     };
   }
 
+  const hasWarCaster = (character.features ?? []).some(
+    (f) => f.id === 'war_caster',
+  );
   const rollMode = resolveRollMode({
     requested: 'normal',
-    hasAdvantage: saveBreakdown.grantsAdvantage,
+    hasAdvantage: saveBreakdown.grantsAdvantage || hasWarCaster,
     hasDisadvantage: saveBreakdown.imposesDisadvantage,
   });
   const roll = rollD20(rng, rollMode);

@@ -7,9 +7,12 @@ import {
   listConditions,
   listEquipment,
   listMonsters,
+  listPurchasableSrdEquipment,
   listSkills,
   listSpells,
   lookupRules,
+  parseSrdCostToGold,
+  type PurchasableSrdItem,
   resolveSrdConflict,
   SRD_MANIFEST,
 } from '../src/index.js';
@@ -87,5 +90,107 @@ describe('@dungeons/srd catalog & SRD 5.2.1 precedence', () => {
       expect(base, `Missing SRD base monster: ${c.srdBaseIndex}`).toBeDefined();
       expect(c.rulesetVersion).toBe('5.2.1');
     }
+  });
+
+  it('parses SRD cost strings into integer gold pieces (po) with >= 1 po floor', () => {
+    expect(parseSrdCostToGold('50 gp')).toBe(50);
+    expect(parseSrdCostToGold('1 pp')).toBe(10);
+    expect(parseSrdCostToGold(' 25  GP ')).toBe(25);
+    expect(parseSrdCostToGold('20 sp')).toBe(2);
+    expect(parseSrdCostToGold('15 sp')).toBe(2);
+    expect(parseSrdCostToGold('5 sp')).toBe(1);
+    expect(parseSrdCostToGold('1 sp')).toBe(1);
+    expect(parseSrdCostToGold('2 cp')).toBe(1);
+    expect(parseSrdCostToGold('150 cp')).toBe(2);
+    expect(parseSrdCostToGold('0.5 gp')).toBe(1);
+
+    expect(parseSrdCostToGold(null)).toBeNull();
+    expect(parseSrdCostToGold('')).toBeNull();
+    expect(parseSrdCostToGold('   ')).toBeNull();
+    expect(parseSrdCostToGold('0 gp')).toBeNull();
+    expect(parseSrdCostToGold('-5 gp')).toBeNull();
+    expect(parseSrdCostToGold('0 sp')).toBeNull();
+    expect(parseSrdCostToGold('-1 pp')).toBeNull();
+    expect(parseSrdCostToGold('free')).toBeNull();
+    expect(parseSrdCostToGold('50')).toBeNull();
+    expect(parseSrdCostToGold('50 gems')).toBeNull();
+  });
+
+  it('lists purchasable SRD equipment with Spanish names, categories, integer goldPrice, and combat metadata', () => {
+    const allItems: PurchasableSrdItem[] = listPurchasableSrdEquipment();
+    expect(allItems.length).toBeGreaterThan(100);
+    expect(allItems.length).toBe(listEquipment().length);
+
+    for (const item of allItems) {
+      expect(Number.isInteger(item.goldPrice)).toBe(true);
+      expect(item.goldPrice).toBeGreaterThanOrEqual(1);
+      expect(item.nameEs.length).toBeGreaterThan(0);
+      expect(item.categoryEs.length).toBeGreaterThan(0);
+      expect(item.categoriesEs.length).toBeGreaterThan(0);
+      expect(item.descriptionEs.length).toBeGreaterThan(0);
+      expect(item.descriptionEs).not.toContain('Base AC:');
+      expect(item.descriptionEs).not.toContain('Damage:');
+      expect(item.rulesetVersion).toBe('5.2.1');
+    }
+
+    const longsword = allItems.find((i) => i.index === 'longsword');
+    expect(longsword).toMatchObject({
+      index: 'longsword',
+      nameEs: 'Espada larga',
+      categoryEs: 'Armas cuerpo a cuerpo marciales',
+      goldPrice: 15,
+      damageDice: '1d8',
+      damageType: 'slashing',
+      damageTypeEs: 'cortante',
+      armorClassBase: null,
+    });
+
+    const plateArmor = allItems.find((i) => i.index === 'plate-armor');
+    expect(plateArmor).toMatchObject({
+      index: 'plate-armor',
+      nameEs: 'Armadura de placas',
+      categoryEs: 'Armadura pesada',
+      goldPrice: 1500,
+      armorClassBase: 18,
+      damageDice: null,
+    });
+
+    const shield = allItems.find((i) => i.index === 'shield');
+    expect(shield).toMatchObject({
+      index: 'shield',
+      nameEs: 'Escudo',
+      categoryEs: 'Escudos',
+      goldPrice: 10,
+      armorClassBase: 2,
+    });
+
+    const torch = allItems.find((i) => i.index === 'torch');
+    expect(torch).toMatchObject({
+      index: 'torch',
+      nameEs: 'Antorcha',
+      categoryEs: 'Equipo de aventura',
+      costText: '1 cp',
+      goldPrice: 1,
+    });
+
+    const rations = allItems.find((i) => i.index === 'rations');
+    expect(rations).toMatchObject({
+      index: 'rations',
+      nameEs: 'Raciones de viaje',
+      costText: '5 sp',
+      goldPrice: 1,
+    });
+  });
+
+  it('respects limit bounds and returns a fresh array in listPurchasableSrdEquipment', () => {
+    const topFive = listPurchasableSrdEquipment(5);
+    expect(topFive).toHaveLength(5);
+
+    expect(listPurchasableSrdEquipment(0)).toEqual([]);
+    expect(listPurchasableSrdEquipment(-3)).toEqual([]);
+    expect(listPurchasableSrdEquipment(Number.NaN)).toEqual([]);
+
+    topFive.pop();
+    expect(listPurchasableSrdEquipment(5)).toHaveLength(5);
   });
 });

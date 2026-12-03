@@ -1,18 +1,28 @@
 import { z } from 'zod';
 import {
+  AbilitiesBlockSchema,
+  AbilitySchema,
   ActiveEffectSchema,
+  CharacterFeatureSchema,
   CharacterSchema,
   CombatStateSchema,
   Condition5eSchema,
   createDefaultAuthority,
   DeathSavesSchema,
   HitDieTypeSchema,
+  HitDicePoolSchema,
+  InventoryItemSchema,
+  NpcProfileStateSchema,
+  ProficiencyTierSchema,
+  SkillSchema,
+  SpellSlotPoolSchema,
   VisibilitySchema,
   type ActiveEffect,
   type Character,
   type CombatState,
   type Condition5e,
   type GameState,
+  type NpcProfileState,
 } from './types.js';
 
 export const EventSourceSchema = z.enum([
@@ -41,9 +51,36 @@ export const EventTypeSchema = z.enum([
   'HEALING_APPLIED',
   'PARTY_MEMBER_ADDED',
   'PARTY_MEMBER_REMOVED',
+  'NPC_UPDATED',
+  'XP_AWARDED',
+  'CHARACTER_LEVELED_UP',
+  'CURRENCY_CHANGED',
+  'TRADE_COMPLETED',
+  'EQUIPMENT_CHANGED',
   'ROLLBACK',
 ]);
 export type EventType = z.infer<typeof EventTypeSchema>;
+
+export const CharacterUpdateDeltaSchema = z.object({
+  actorId: z.string().min(1),
+  level: z.number().int().min(1).max(20).optional(),
+  xp: z.number().int().min(0).optional(),
+  gold: z.number().int().min(0).optional(),
+  abilities: AbilitiesBlockSchema.optional(),
+  hpMax: z.number().int().min(1).optional(),
+  ac: z.number().int().min(1).max(40).optional(),
+  speed: z.number().int().min(0).optional(),
+  skillProficiencies: z.record(SkillSchema, ProficiencyTierSchema).optional(),
+  savingThrowProficiencies: z.array(AbilitySchema).optional(),
+  spellSlots: z.record(z.string(), SpellSlotPoolSchema).optional(),
+  knownSpells: z.array(z.string().min(1)).optional(),
+  hitDice: HitDicePoolSchema.optional(),
+  features: z.array(CharacterFeatureSchema).optional(),
+  equippedArmorId: z.string().min(1).nullable().optional(),
+  shieldEquipped: z.boolean().optional(),
+  inventory: z.array(InventoryItemSchema).optional(),
+});
+export type CharacterUpdateDelta = z.infer<typeof CharacterUpdateDeltaSchema>;
 
 export const GameStateDeltaSchema = z.object({
   sceneId: z.string().min(1).optional(),
@@ -109,9 +146,29 @@ export const GameStateDeltaSchema = z.object({
         itemId: z.string().min(1),
         name: z.string().min(1).optional(),
         qtyDelta: z.number().int(),
+        equipped: z.boolean().optional(),
       }),
     )
     .optional(),
+  xpChanges: z
+    .array(
+      z.object({
+        actorId: z.string().min(1),
+        before: z.number().int().min(0),
+        after: z.number().int().min(0),
+      }),
+    )
+    .optional(),
+  goldChanges: z
+    .array(
+      z.object({
+        actorId: z.string().min(1),
+        before: z.number().int().min(0),
+        after: z.number().int().min(0),
+      }),
+    )
+    .optional(),
+  characterUpdates: z.array(CharacterUpdateDeltaSchema).optional(),
   spellSlotChanges: z
     .array(
       z.object({
@@ -171,6 +228,8 @@ export const GameStateDeltaSchema = z.object({
   charactersAdded: z.array(CharacterSchema).optional(),
   charactersRemoved: z.array(z.string().min(1)).optional(),
   combat: CombatStateSchema.nullable().optional(),
+  npcChanges: z.array(NpcProfileStateSchema).optional(),
+  npcRemovedIds: z.array(z.string().min(1)).optional(),
 });
 export type GameStateDelta = z.infer<typeof GameStateDeltaSchema>;
 
@@ -219,6 +278,7 @@ function cloneCharacter(char: Character): Character {
     ...(char.hitDice ? { hitDice: { ...char.hitDice } } : {}),
     ...(char.deathSaves ? { deathSaves: { ...char.deathSaves } } : {}),
     ...(char.resistances ? { resistances: [...char.resistances] } : {}),
+    ...(char.features ? { features: char.features.map((f) => ({ ...f })) } : {}),
     ...(char.activeEffects
       ? { activeEffects: char.activeEffects.map(cloneEffect) }
       : {}),
@@ -318,6 +378,9 @@ export function applyDelta(
     (delta.spellSlotChanges && delta.spellSlotChanges.length > 0) ||
     (delta.hitDiceChanges && delta.hitDiceChanges.length > 0) ||
     (delta.deathSaveChanges && delta.deathSaveChanges.length > 0) ||
+    (delta.xpChanges && delta.xpChanges.length > 0) ||
+    (delta.goldChanges && delta.goldChanges.length > 0) ||
+    (delta.characterUpdates && delta.characterUpdates.length > 0) ||
     (delta.charactersAdded && delta.charactersAdded.length > 0) ||
     (delta.charactersRemoved && delta.charactersRemoved.length > 0) ||
     hasEffectMutations;
@@ -361,6 +424,64 @@ export function applyDelta(
       }
       return current;
     };
+
+    for (const upd of delta.characterUpdates ?? []) {
+      const char = ensureCloned(upd.actorId);
+      if (!char) continue;
+      if (upd.level !== undefined) char.level = upd.level;
+      if (upd.xp !== undefined) char.xp = Math.max(0, upd.xp);
+      if (upd.gold !== undefined) char.gold = Math.max(0, upd.gold);
+      if (upd.abilities !== undefined) char.abilities = { ...upd.abilities };
+      if (upd.hpMax !== undefined) {
+        char.hp.max = Math.max(1, upd.hpMax);
+        char.hp.current = Math.min(char.hp.current, char.hp.max);
+      }
+      if (upd.ac !== undefined) char.ac = upd.ac;
+      if (upd.speed !== undefined) char.speed = upd.speed;
+      if (upd.skillProficiencies !== undefined) {
+        char.skillProficiencies = { ...upd.skillProficiencies };
+      }
+      if (upd.savingThrowProficiencies !== undefined) {
+        char.savingThrowProficiencies = [...upd.savingThrowProficiencies];
+      }
+      if (upd.spellSlots !== undefined) {
+        char.spellSlots = Object.fromEntries(
+          Object.entries(upd.spellSlots).map(([lvl, pool]) => [lvl, { ...pool }]),
+        );
+      }
+      if (upd.knownSpells !== undefined) {
+        char.knownSpells = [...upd.knownSpells];
+      }
+      if (upd.hitDice !== undefined) {
+        char.hitDice = { ...upd.hitDice };
+      }
+      if (upd.features !== undefined) {
+        char.features = upd.features.map((f) => ({ ...f }));
+      }
+      if (upd.equippedArmorId !== undefined) {
+        char.equippedArmorId = upd.equippedArmorId;
+      }
+      if (upd.shieldEquipped !== undefined) {
+        char.shieldEquipped = upd.shieldEquipped;
+      }
+      if (upd.inventory !== undefined) {
+        char.inventory = upd.inventory.map((item) => ({ ...item }));
+      }
+    }
+
+    for (const change of delta.xpChanges ?? []) {
+      const char = ensureCloned(change.actorId);
+      if (char) {
+        char.xp = Math.max(0, change.after);
+      }
+    }
+
+    for (const change of delta.goldChanges ?? []) {
+      const char = ensureCloned(change.actorId);
+      if (char) {
+        char.gold = Math.max(0, change.after);
+      }
+    }
 
     for (const change of delta.hpChanges ?? []) {
       const char = ensureCloned(change.actorId);
@@ -445,12 +566,16 @@ export function applyDelta(
           char.inventory.splice(existingIdx, 1);
         } else {
           existing.quantity = nextQty;
+          if (inv.equipped !== undefined) {
+            existing.equipped = inv.equipped;
+          }
         }
       } else if (inv.qtyDelta > 0) {
         char.inventory.push({
           itemId: inv.itemId,
           name: inv.name ?? inv.itemId,
           quantity: inv.qtyDelta,
+          ...(inv.equipped !== undefined ? { equipped: inv.equipped } : {}),
         });
       }
     }
@@ -539,6 +664,22 @@ export function applyDelta(
   } else if (state.combat !== undefined) {
     nextCombat = state.combat ? cloneCombatState(state.combat) : null;
     if (nextCombat && nextCombat.active) {
+      if (delta.characterUpdates && delta.characterUpdates.length > 0) {
+        for (const upd of delta.characterUpdates) {
+          const combatant = nextCombat.combatants.find(
+            (c) => c.actorId === upd.actorId || c.id === upd.actorId,
+          );
+          if (combatant) {
+            if (upd.hpMax !== undefined) {
+              combatant.hp.max = Math.max(1, upd.hpMax);
+              combatant.hp.current = Math.min(combatant.hp.current, combatant.hp.max);
+            }
+            if (upd.ac !== undefined) {
+              combatant.ac = upd.ac;
+            }
+          }
+        }
+      }
       if (delta.hpChanges && delta.hpChanges.length > 0) {
         for (const change of delta.hpChanges) {
           const combatant = nextCombat.combatants.find(
@@ -680,6 +821,53 @@ export function applyDelta(
     }
   }
 
+  let nextNpcs: Record<string, NpcProfileState> | undefined = state.npcs
+    ? Object.fromEntries(
+        Object.entries(state.npcs).map(([id, npc]) => [
+          id,
+          {
+            ...npc,
+            sceneIds: [...npc.sceneIds],
+            memories: [...npc.memories],
+          },
+        ]),
+      )
+    : undefined;
+
+  if (delta.npcChanges && delta.npcChanges.length > 0) {
+    if (!nextNpcs) {
+      nextNpcs = {};
+    }
+    for (const npc of delta.npcChanges) {
+      nextNpcs[npc.id] = {
+        ...npc,
+        sceneIds: [...npc.sceneIds],
+        memories: [...npc.memories],
+      };
+    }
+  }
+
+  if (delta.npcRemovedIds && delta.npcRemovedIds.length > 0 && nextNpcs) {
+    for (const id of delta.npcRemovedIds) {
+      delete nextNpcs[id];
+    }
+  }
+
+  if (nextNpcs) {
+    const unlockedScenes = Object.keys(delta.cluesUnlocked ?? {});
+    for (const [id, npc] of Object.entries(nextNpcs)) {
+      const inCurrentOrUnlockedScene =
+        npc.sceneIds.includes(nextSceneId) ||
+        unlockedScenes.some((sid) => npc.sceneIds.includes(sid));
+      if (inCurrentOrUnlockedScene && !npc.encountered) {
+        nextNpcs[id] = {
+          ...npc,
+          encountered: true,
+        };
+      }
+    }
+  }
+
   const nextState: GameState = {
     ...state,
     sceneId: nextSceneId,
@@ -687,6 +875,7 @@ export function applyDelta(
     characters: nextCharacters,
     flags: nextFlags,
     unlockedClues: nextUnlockedClues,
+    ...(nextNpcs ? { npcs: nextNpcs } : {}),
   };
 
   if (nextCombat !== undefined) {

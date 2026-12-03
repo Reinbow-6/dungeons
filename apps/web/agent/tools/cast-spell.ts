@@ -23,6 +23,9 @@ export function createCastSpellTool(rt: DmToolRuntime) {
           ),
         slotLevel: z.number().int().min(0).max(9).optional(),
         targetId: z.string().min(1).optional(),
+        actionCost: z
+          .enum(["action", "bonus_action", "reaction", "free"])
+          .optional(),
         mode: RollModeZod.optional(),
       })
       .strict(),
@@ -51,6 +54,7 @@ export function createCastSpellTool(rt: DmToolRuntime) {
                   nameEs: srdFallback.nameEs,
                   level: srdFallback.level,
                   concentration: srdFallback.concentration,
+                  castingTime: srdFallback.castingTime,
                   attackType: srdFallback.attackType,
                   damageType: srdFallback.damageType,
                   damageDice: fallbackDamage ?? null,

@@ -83,6 +83,7 @@ export interface DeclareCheckToolInput {
   purpose?: "check" | "investigate" | "save" | "attack";
   targetId?: string;
   attackId?: string;
+  actionCost?: "action" | "bonus_action" | "reaction" | "free";
   dc?: number;
   dcRef?: string;
   mode?: "normal" | "advantage" | "disadvantage";
@@ -374,6 +375,34 @@ export interface RememberFactToolOutput {
   eventSeq?: number;
 }
 
+export interface UpdateNpcToolInput {
+  npcId?: string;
+  name?: string;
+  roleEs?: string;
+  affinity?: number;
+  affinityDelta?: number;
+  disposition?: "friendly" | "neutral" | "hostile";
+  voiceArchetype?: "authority" | "elder" | "rogue" | "creature" | "merchant";
+  addSceneId?: string;
+  addMemory?: string;
+  encountered?: boolean;
+}
+
+export interface UpdateNpcToolOutput {
+  ok: boolean;
+  code?: string;
+  messageEs?: string;
+  npcId?: string;
+  name?: string;
+  created?: boolean;
+  previousAffinity?: number;
+  affinity?: number;
+  affinityLabelEs?: string;
+  disposition?: "friendly" | "neutral" | "hostile";
+  memories?: string[];
+  seq?: number;
+}
+
 export interface CombatNextTurnToolInput {
   sceneId: string;
 }
@@ -404,11 +433,78 @@ export interface CombatEndToolInput {
 
 export interface CombatEndToolOutput {
   ok: boolean;
+  code?: string;
   messageEs: string;
   outcome?: "victory" | "fled" | "truce";
   reason?: string;
   roundsElapsed?: number;
+  enemyXpTotal?: number;
+  xpAwards?: XpAwardEntryOutput[];
+  xpSeq?: number;
   expiredEffects?: ExpiredEffectSummary[];
+  seq?: number;
+}
+
+export interface XpAwardEntryOutput {
+  actorId: string;
+  actorName: string;
+  xpBefore: number;
+  xpGained: number;
+  xpAfter: number;
+  canLevelUp: boolean;
+  nextLevelXp: number | null;
+}
+
+export interface AwardXpToolInput {
+  sceneId: string;
+  amount: number;
+  actorIds?: string[];
+  splitAcrossParty?: boolean;
+  reason: string;
+}
+
+export interface AwardXpToolOutput {
+  ok: boolean;
+  code?: string;
+  messageEs: string;
+  amount?: number;
+  splitAcrossParty?: boolean;
+  reason?: string;
+  awards?: XpAwardEntryOutput[];
+  seq?: number;
+}
+
+export interface EconomyTransactionToolInput {
+  sceneId: string;
+  actorId: string;
+  kind: "currency" | "buy" | "sell" | "equip" | "unequip";
+  goldDelta?: number;
+  itemId?: string;
+  itemName?: string;
+  quantity?: number;
+  unitPriceGold?: number;
+  merchantName?: string;
+  reason?: string;
+}
+
+export interface EconomyTransactionToolOutput {
+  ok: boolean;
+  code?: string;
+  messageEs: string;
+  kind?: "currency" | "buy" | "sell" | "equip" | "unequip";
+  actorId?: string;
+  actorName?: string;
+  goldBefore?: number;
+  goldAfter?: number;
+  goldDelta?: number;
+  itemId?: string;
+  itemName?: string;
+  quantity?: number;
+  unitPriceGold?: number;
+  totalGold?: number;
+  equipped?: boolean;
+  acBefore?: number;
+  acAfter?: number;
   seq?: number;
 }
 
@@ -619,6 +715,10 @@ export type DmToolSetTypes = {
     input: RememberFactToolInput;
     output: RememberFactToolOutput;
   };
+  update_npc: {
+    input: UpdateNpcToolInput;
+    output: UpdateNpcToolOutput;
+  };
   cast_spell: {
     input: CastSpellToolInput;
     output: CastSpellToolOutput;
@@ -634,6 +734,14 @@ export type DmToolSetTypes = {
   heal: {
     input: HealToolInput;
     output: HealToolOutput;
+  };
+  award_xp: {
+    input: AwardXpToolInput;
+    output: AwardXpToolOutput;
+  };
+  economy_transaction: {
+    input: EconomyTransactionToolInput;
+    output: EconomyTransactionToolOutput;
   };
   suggest_actions: {
     input: SuggestActionsToolInput;

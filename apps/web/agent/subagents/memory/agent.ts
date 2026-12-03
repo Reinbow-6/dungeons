@@ -141,6 +141,64 @@ export function extractDeterministicFactsFromEvent(
       break;
     }
 
+    case "COMBAT_DISPOSITION_CHANGED": {
+      const name = String(p.combatantName ?? p.combatantId ?? "Combatiente");
+      const disposition = String(p.disposition ?? "neutral");
+      const label =
+        disposition === "ally"
+          ? "aliado"
+          : disposition === "enemy"
+            ? "hostil"
+            : "neutral";
+      const reason = p.reasonEs ? ` (${String(p.reasonEs)})` : "";
+      facts.push({
+        category: "npc",
+        content: sanitizeUntrustedText(
+          `${name} pasó a ${label} durante el encuentro${reason}.`,
+          280,
+        ),
+        importance: 7,
+        eventSeq: event.seq,
+        source: "engine",
+      });
+      break;
+    }
+
+    case "NPC_UPDATED": {
+      const name = String(p.name ?? p.npcId ?? "NPC");
+      const created = Boolean(p.created);
+      const affinityDelta = Number(p.affinityDelta ?? 0);
+      const affinity = Number(p.affinity ?? 0);
+      const addedMemory =
+        typeof p.addedMemory === "string" && p.addedMemory.trim().length > 0
+          ? p.addedMemory.trim()
+          : null;
+      if (addedMemory) {
+        facts.push({
+          category: "npc",
+          content: sanitizeUntrustedText(`${name}: ${addedMemory}`, 280),
+          importance: Math.abs(affinityDelta) >= 2 || created ? 8 : 6,
+          eventSeq: event.seq,
+          source: "engine",
+        });
+      } else if (created || affinityDelta !== 0) {
+        const sign = affinity > 0 ? `+${affinity}` : `${affinity}`;
+        facts.push({
+          category: "npc",
+          content: sanitizeUntrustedText(
+            created
+              ? `Nuevo contacto: ${name} (afinidad ${sign}).`
+              : `Vínculo con ${name} actualizado (afinidad ${sign}).`,
+            280,
+          ),
+          importance: created || Math.abs(affinityDelta) >= 2 ? 7 : 6,
+          eventSeq: event.seq,
+          source: "engine",
+        });
+      }
+      break;
+    }
+
     case "INVENTORY_CHANGED": {
       const itemName =
         typeof p.itemName === "string"
@@ -300,6 +358,129 @@ export function extractDeterministicFactsFromEvent(
           280,
         ),
         importance: 6,
+        eventSeq: event.seq,
+        source: "engine",
+      });
+      break;
+    }
+
+    case "XP_AWARDED": {
+      const amount = typeof p.amount === "number" ? p.amount : 0;
+      const reason =
+        typeof p.reason === "string" && p.reason.trim().length > 0
+          ? `: ${p.reason.trim()}`
+          : "";
+      const awards = Array.isArray(p.awards)
+        ? (p.awards as Array<{
+            actorName?: unknown;
+            xpGained?: unknown;
+            xpAfter?: unknown;
+            canLevelUp?: unknown;
+          }>)
+        : [];
+      const anyReady = awards.some((a) => a.canLevelUp === true);
+      const summary =
+        awards.length === 1 && awards[0]
+          ? `${String(awards[0].actorName ?? actorName)} obtuvo +${Number(awards[0].xpGained ?? amount)} PX (total ${Number(awards[0].xpAfter ?? 0)} PX)${reason}.`
+          : `El grupo recibió ${amount} PX${reason}.`;
+      facts.push({
+        category: "milestone",
+        content: sanitizeUntrustedText(summary, 280),
+        importance: anyReady ? 7 : 6,
+        eventSeq: event.seq,
+        source: "engine",
+      });
+      break;
+    }
+
+    case "CHARACTER_LEVELED_UP": {
+      const name = typeof p.actorName === "string" ? p.actorName : actorName;
+      const levelAfter = typeof p.levelAfter === "number" ? p.levelAfter : "?";
+      const hpGained = typeof p.hpGained === "number" ? p.hpGained : 0;
+      const hpMaxAfter = typeof p.hpMaxAfter === "number" ? p.hpMaxAfter : "?";
+      const feat =
+        p.featApplied && typeof p.featApplied === "object"
+          ? (p.featApplied as { nameEs?: unknown }).nameEs
+          : null;
+      const featNote =
+        typeof feat === "string" && feat.trim().length > 0
+          ? ` · Dote: ${feat.trim()}`
+          : "";
+      facts.push({
+        category: "milestone",
+        content: sanitizeUntrustedText(
+          `${name} alcanzó el nivel ${levelAfter} (+${hpGained} PG, máx. ${hpMaxAfter})${featNote}.`,
+          280,
+        ),
+        importance: 8,
+        eventSeq: event.seq,
+        source: "engine",
+      });
+      break;
+    }
+
+    case "CURRENCY_CHANGED": {
+      const name = typeof p.actorName === "string" ? p.actorName : actorName;
+      const delta = typeof p.goldDelta === "number" ? p.goldDelta : 0;
+      const goldAfter = typeof p.goldAfter === "number" ? p.goldAfter : 0;
+      const reason =
+        typeof p.reason === "string" ? p.reason : "Movimiento de oro";
+      const verb =
+        delta >= 0 ? `recibió +${delta} po` : `gastó ${Math.abs(delta)} po`;
+      facts.push({
+        category: "item",
+        content: sanitizeUntrustedText(
+          `${name} ${verb} (saldo ${goldAfter} po): ${reason}.`,
+          280,
+        ),
+        importance: Math.abs(delta) >= 20 ? 5 : 4,
+        eventSeq: event.seq,
+        source: "engine",
+      });
+      break;
+    }
+
+    case "TRADE_COMPLETED": {
+      const name = typeof p.actorName === "string" ? p.actorName : actorName;
+      const action = p.action === "sell" ? "vendió" : "compró";
+      const qty = typeof p.quantity === "number" ? p.quantity : 1;
+      const itemName = typeof p.itemName === "string" ? p.itemName : "objeto";
+      const totalGold = typeof p.totalGold === "number" ? p.totalGold : 0;
+      const goldAfter = typeof p.goldAfter === "number" ? p.goldAfter : 0;
+      const merchant =
+        typeof p.merchantName === "string" && p.merchantName.trim().length > 0
+          ? ` con ${p.merchantName.trim()}`
+          : "";
+      facts.push({
+        category: "item",
+        content: sanitizeUntrustedText(
+          `${name} ${action} ${qty}× ${itemName}${merchant} por ${totalGold} po (saldo ${goldAfter} po).`,
+          280,
+        ),
+        importance: 5,
+        eventSeq: event.seq,
+        source: "engine",
+      });
+      break;
+    }
+
+    case "EQUIPMENT_CHANGED": {
+      const name = typeof p.actorName === "string" ? p.actorName : actorName;
+      const itemName = typeof p.itemName === "string" ? p.itemName : "equipo";
+      const equipped = Boolean(p.equipped);
+      const acBefore = typeof p.acBefore === "number" ? p.acBefore : null;
+      const acAfter = typeof p.acAfter === "number" ? p.acAfter : null;
+      const acNote =
+        acBefore !== null && acAfter !== null && acAfter !== acBefore
+          ? ` (CA ${acBefore} → ${acAfter})`
+          : "";
+      facts.push({
+        category: "item",
+        content: sanitizeUntrustedText(
+          `${name} ${equipped ? "equipó" : "desequipó"} ${itemName}${acNote}.`,
+          280,
+        ),
+        importance: 4,
         eventSeq: event.seq,
         source: "engine",
       });

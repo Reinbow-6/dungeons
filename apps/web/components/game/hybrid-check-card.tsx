@@ -30,6 +30,7 @@ export interface HybridCheckCardProps {
   skill?: string
   targetId?: string
   attackId?: string
+  actionCost?: "action" | "bonus_action" | "reaction" | "free"
   targetName?: string
   targetAc?: number
   damageDice?: string
@@ -116,6 +117,7 @@ export function HybridCheckCard({
   skill,
   targetId,
   attackId,
+  actionCost,
   targetName,
   targetAc,
   damageDice,
@@ -204,6 +206,7 @@ export function HybridCheckCard({
           ...(purpose ? { purpose } : {}),
           ...(targetId ? { targetId } : {}),
           ...(attackId ? { attackId } : {}),
+          ...(actionCost ? { actionCost } : {}),
           ...(dc !== undefined ? { dc } : {}),
           ...(dcRef ? { dcRef } : {}),
           ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
@@ -333,6 +336,15 @@ export function HybridCheckCard({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {purpose === "attack" && actionCost && actionCost !== "action" && (
+              <span className="rounded-none border border-primary/35 bg-primary/10 px-2 py-1 font-mono text-[10px] font-semibold uppercase text-primary">
+                {actionCost === "bonus_action"
+                  ? "Adicional"
+                  : actionCost === "reaction"
+                    ? "Reacción"
+                    : "Libre"}
+              </span>
+            )}
             {queuePosition && queuePosition.total > 1 && (
               <span className="rounded-none border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-700 tabular-nums dark:text-amber-300">
                 Tirada {queuePosition.current} de {queuePosition.total}

@@ -84,12 +84,52 @@ export function CombatTracker({
       </div>
 
       {activeCombatant && !activeCombatant.defeated && (
-        <div className="flex items-center gap-1.5 rounded-none border border-border bg-muted/70 px-2 py-1 text-[11px]">
-          <ChevronRight className="size-3.5 shrink-0 text-primary" />
-          <span className="text-muted-foreground">Turno actual:</span>
-          <span className="truncate font-semibold text-foreground">
-            {activeCombatant.name}
-          </span>
+        <div className="flex flex-col gap-1.5 rounded-none border border-border bg-muted/70 px-2 py-1.5 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            <ChevronRight className="size-3.5 shrink-0 text-primary" />
+            <span className="text-muted-foreground">Turno actual:</span>
+            <span className="truncate font-semibold text-foreground">
+              {activeCombatant.name}
+            </span>
+          </div>
+          <div
+            aria-label="Economía de acciones del turno"
+            className="grid grid-cols-4 gap-1 font-mono text-[10px]"
+          >
+            <span
+              className={
+                activeCombatant.actionUsed
+                  ? "rounded-none border border-border bg-background/40 px-1 py-0.5 text-center text-muted-foreground line-through opacity-70"
+                  : "rounded-none border border-emerald-500/35 bg-emerald-500/10 px-1 py-0.5 text-center font-medium text-emerald-700 dark:text-emerald-300"
+              }
+            >
+              Acción
+            </span>
+            <span
+              className={
+                activeCombatant.bonusActionUsed
+                  ? "rounded-none border border-border bg-background/40 px-1 py-0.5 text-center text-muted-foreground line-through opacity-70"
+                  : "rounded-none border border-amber-500/35 bg-amber-500/10 px-1 py-0.5 text-center font-medium text-amber-700 dark:text-amber-300"
+              }
+            >
+              Adicional
+            </span>
+            <span
+              className={
+                activeCombatant.reactionUsed
+                  ? "rounded-none border border-border bg-background/40 px-1 py-0.5 text-center text-muted-foreground line-through opacity-70"
+                  : "rounded-none border border-sky-500/35 bg-sky-500/10 px-1 py-0.5 text-center font-medium text-sky-700 dark:text-sky-300"
+              }
+            >
+              Reacción
+            </span>
+            <span
+              title={`Movimiento disponible: ${activeCombatant.movementRemaining ?? activeCombatant.speed ?? 30} pies`}
+              className="rounded-none border border-border bg-background/70 px-1 py-0.5 text-center tabular-nums text-foreground"
+            >
+              Mov {activeCombatant.movementRemaining ?? activeCombatant.speed ?? 30}p
+            </span>
+          </div>
         </div>
       )}
 
@@ -187,8 +227,14 @@ export function CombatTracker({
                 c.immunities.length > 0 ||
                 (c.resistances && c.resistances.length > 0) ||
                 (c.conditions && c.conditions.length > 0) ||
-                (c.activeEffects && c.activeEffects.length > 0)) && (
+                (c.activeEffects && c.activeEffects.length > 0) ||
+                (!isCurrentTurn && !c.defeated && c.reactionUsed)) && (
                 <div className="flex flex-wrap gap-1 border-t border-border/60 pt-1 text-[10px] text-muted-foreground">
+                  {!isCurrentTurn && !c.defeated && c.reactionUsed && (
+                    <span className="rounded-none border border-border bg-muted/60 px-1 py-0.5 font-mono text-muted-foreground">
+                      Reacción usada
+                    </span>
+                  )}
                   {c.activeEffects &&
                     c.activeEffects.map((ef) => (
                       <span

@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   createDefaultAuthority,
+  MAX_LOCAL_PARTY_SIZE,
   reduceEvents,
   rollbackToSeq,
   type AdventurePack,
   type Character,
+  type CustomCharacterInput,
   type GameEvent,
   type GameState,
   type RollbackResult,
@@ -37,6 +39,7 @@ import {
   type CharacterPresetId,
   isPresetId,
   type PartyMemberSpec,
+  resolveCustomPartyMember,
 } from "@/lib/game/presets";
 
 const UUID_REGEX =
@@ -176,26 +179,63 @@ export interface CreateCampaignInput {
   guestId: string;
   adventureId?: string;
   presetId?: string;
-  party?: Array<{ presetId: string; playerName?: string }>;
+  party?: Array<
+    | { presetId: string; playerName?: string }
+    | { custom: CustomCharacterInput; playerName?: string }
+  >;
   mode?: "digital" | "hybrid";
   ruleset?: RulesetProfile;
   title?: string;
 }
 
-function normalizePartyInput(input: CreateCampaignInput): PartyMemberSpec[] {
-  const seen = new Set<CharacterPresetId>();
+function normalizePartyInput(
+  input: CreateCampaignInput,
+  mode: "digital" | "hybrid",
+): PartyMemberSpec[] {
+  const rawParty = input.party ?? [];
+  if (rawParty.length > MAX_LOCAL_PARTY_SIZE) {
+    throw new Error(
+      `PARTY_MAX_SIZE_EXCEEDED:La mesa local admite hasta ${MAX_LOCAL_PARTY_SIZE} personajes.`,
+    );
+  }
+
+  const seenActorIds = new Set<string>();
   const out: PartyMemberSpec[] = [];
-  for (const item of input.party ?? []) {
-    if (isPresetId(item.presetId) && !seen.has(item.presetId)) {
-      seen.add(item.presetId);
+
+  for (const item of rawParty) {
+    if ("presetId" in item && typeof item.presetId === "string") {
+      if (!isPresetId(item.presetId)) {
+        throw new Error(`INVALID_PRESET_ID:${item.presetId}`);
+      }
+      if (seenActorIds.has(item.presetId)) {
+        throw new Error(`DUPLICATE_ACTOR_ID:${item.presetId}`);
+      }
+      seenActorIds.add(item.presetId);
       const cleanName = item.playerName?.trim().slice(0, 40);
       out.push({
         presetId: item.presetId,
         ...(cleanName ? { playerName: cleanName } : {}),
       });
+    } else if ("custom" in item && item.custom !== undefined) {
+      const resolved = resolveCustomPartyMember(
+        item.custom,
+        mode,
+        item.playerName,
+      );
+      if (!resolved.ok) {
+        throw new Error(`INVALID_CUSTOM_CHARACTER:${resolved.messageEs}`);
+      }
+      if (seenActorIds.has(resolved.character.id)) {
+        throw new Error(`DUPLICATE_ACTOR_ID:${resolved.character.id}`);
+      }
+      seenActorIds.add(resolved.character.id);
+      out.push({
+        custom: resolved.custom,
+        ...(resolved.playerName ? { playerName: resolved.playerName } : {}),
+      });
     }
-    if (out.length >= 5) break;
   }
+
   if (out.length === 0) {
     const fallbackPreset: CharacterPresetId =
       input.presetId && isPresetId(input.presetId) ? input.presetId : "pc_kael";
@@ -270,6 +310,21 @@ export interface GameStore {
     sessionId: string,
     facts: SaveMemoryFactInput[],
   ): Promise<StoredMemoryFact[]>;
+  updateMemoryFact(
+    campaignId: string,
+    guestId: string,
+    factId: string,
+    updates: {
+      category?: MemoryFactCategory;
+      content?: string;
+      importance?: number;
+    },
+  ): Promise<StoredMemoryFact | null>;
+  deleteMemoryFact(
+    campaignId: string,
+    guestId: string,
+    factId: string,
+  ): Promise<boolean>;
   upsertAdventurePack(
     guestId: string,
     pack: AdventurePack,
@@ -475,8 +530,8 @@ export class SupabaseGameStore implements GameStore {
     const db = getDb();
     const campaignId = randomUUID();
     const sessionId = randomUUID();
-    const party = normalizePartyInput(input);
     const mode = input.mode === "hybrid" ? "hybrid" : "digital";
+    const party = normalizePartyInput(input, mode);
     const requestedAdventureId = input.adventureId?.trim() || "aguas-quietas";
     const resolvedPack = await this.getAdventurePack(
       requestedAdventureId,
@@ -1324,6 +1379,69 @@ export class SupabaseGameStore implements GameStore {
     const inserted = await db.insert(memoryFacts).values(toInsert).returning();
     return inserted.map(mapMemoryFactRow);
   }
+
+  async updateMemoryFact(
+    campaignId: string,
+    guestId: string,
+    factId: string,
+    updates: {
+      category?: MemoryFactCategory;
+      content?: string;
+      importance?: number;
+    },
+  ): Promise<StoredMemoryFact | null> {
+    const db = getDb();
+    const accessible = await this.loadCampaign(campaignId, guestId);
+    if (!accessible) return null;
+
+    const patch: Partial<typeof memoryFacts.$inferInsert> = {};
+    if (updates.category !== undefined) patch.category = updates.category;
+    if (updates.content !== undefined) {
+      const trimmed = updates.content.trim();
+      if (!trimmed) return null;
+      patch.content = trimmed;
+    }
+    if (updates.importance !== undefined) {
+      patch.importance = Math.max(1, Math.min(10, Math.trunc(updates.importance)));
+    }
+    if (Object.keys(patch).length === 0) return null;
+
+    const [updated] = await db
+      .update(memoryFacts)
+      .set(patch)
+      .where(
+        and(
+          eq(memoryFacts.id, factId),
+          eq(memoryFacts.campaignId, campaignId),
+          isNull(memoryFacts.revertedBySeq),
+        ),
+      )
+      .returning();
+
+    return updated ? mapMemoryFactRow(updated) : null;
+  }
+
+  async deleteMemoryFact(
+    campaignId: string,
+    guestId: string,
+    factId: string,
+  ): Promise<boolean> {
+    const db = getDb();
+    const accessible = await this.loadCampaign(campaignId, guestId);
+    if (!accessible) return false;
+
+    const deleted = await db
+      .delete(memoryFacts)
+      .where(
+        and(
+          eq(memoryFacts.id, factId),
+          eq(memoryFacts.campaignId, campaignId),
+        ),
+      )
+      .returning({ id: memoryFacts.id });
+
+    return deleted.length > 0;
+  }
 }
 
 interface InMemoryCampaignRecord {
@@ -1414,8 +1532,8 @@ export class InMemoryGameStore implements GameStore {
   async createCampaign(input: CreateCampaignInput): Promise<LoadedCampaign> {
     const campaignId = randomUUID();
     const sessionId = randomUUID();
-    const party = normalizePartyInput(input);
     const mode = input.mode === "hybrid" ? "hybrid" : "digital";
+    const party = normalizePartyInput(input, mode);
     const requestedAdventureId = input.adventureId?.trim() || "aguas-quietas";
     const resolvedPack = await this.getAdventurePack(
       requestedAdventureId,
@@ -1852,6 +1970,55 @@ export class InMemoryGameStore implements GameStore {
       created.push({ ...row });
     }
     return created;
+  }
+
+  async updateMemoryFact(
+    campaignId: string,
+    guestId: string,
+    factId: string,
+    updates: {
+      category?: MemoryFactCategory;
+      content?: string;
+      importance?: number;
+    },
+  ): Promise<StoredMemoryFact | null> {
+    const found = this.campaigns.get(campaignId);
+    if (!found || !this.hasAccess(found, guestId)) return null;
+
+    const idx = found.memoryFacts.findIndex(
+      (f) => f.id === factId && f.revertedBySeq == null,
+    );
+    if (idx < 0) return null;
+
+    const prev = found.memoryFacts[idx]!;
+    const trimmedContent =
+      updates.content !== undefined ? updates.content.trim() : prev.content;
+    if (!trimmedContent) return null;
+
+    const next: StoredMemoryFact = {
+      ...prev,
+      category: updates.category ?? prev.category,
+      content: trimmedContent,
+      importance:
+        updates.importance !== undefined
+          ? Math.max(1, Math.min(10, Math.trunc(updates.importance)))
+          : prev.importance,
+    };
+    found.memoryFacts[idx] = next;
+    return { ...next };
+  }
+
+  async deleteMemoryFact(
+    campaignId: string,
+    guestId: string,
+    factId: string,
+  ): Promise<boolean> {
+    const found = this.campaigns.get(campaignId);
+    if (!found || !this.hasAccess(found, guestId)) return false;
+
+    const before = found.memoryFacts.length;
+    found.memoryFacts = found.memoryFacts.filter((f) => f.id !== factId);
+    return found.memoryFacts.length < before;
   }
 }
 

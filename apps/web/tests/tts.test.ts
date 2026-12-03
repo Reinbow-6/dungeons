@@ -11,9 +11,12 @@ import {
 import {
   condenseNarrativeForTts,
   generateNarrativeTtsScript,
+  generateNarrativeTtsScriptWithTurns,
+  parseDramaSpeakerTurns,
 } from "@/lib/ai/tts-script";
 import * as whitelistModule from "@/lib/auth/whitelist";
 import {
+  DEFAULT_FISH_NARRATOR_VOICE_ID,
   DEFAULT_TTS_MODEL,
   isTtsModelAllowed,
   TTS_MODELS,
@@ -235,6 +238,7 @@ describe("synthesizeSpeechWithOpenRouter", () => {
     expect(calls[0]!.body).toEqual({
       model: "fish-audio/drama-3",
       input: "[tense] La puerta cruje. [pause] Entra alguien.",
+      voice: DEFAULT_FISH_NARRATOR_VOICE_ID,
       speed: 1.15,
       response_format: "mp3",
     });
@@ -362,5 +366,107 @@ describe("POST /api/tts", () => {
 
     const res = await ttsPostRoute(req);
     expect(res.status).toBe(503);
+  });
+});
+
+describe("Drama 3 multi-voice casting", () => {
+  it("parseDramaSpeakerTurns splits condensed Speaker: «Line» dialogues and explicit <|speaker:N|> markers", () => {
+    const speakerVoices = {
+      "Comandante Mireia": "11112222333344445555666677778888",
+    };
+
+    const condensed = condenseNarrativeForTts(
+      "La niebla cubre el muelle.\n\n> **Comandante Mireia**\n> «Bajen las armas ahora mismo.»\n\nEl viento sacude los juncos.",
+    );
+    const turns = parseDramaSpeakerTurns({
+      scriptText: condensed,
+      speakerVoices,
+      narratorVoice: DEFAULT_FISH_NARRATOR_VOICE_ID,
+    });
+
+    expect(turns).toEqual([
+      {
+        text: "La niebla cubre el muelle.",
+        voice: DEFAULT_FISH_NARRATOR_VOICE_ID,
+      },
+      {
+        text: "Bajen las armas ahora mismo.",
+        voice: "11112222333344445555666677778888",
+      },
+      {
+        text: "El viento sacude los juncos.",
+        voice: DEFAULT_FISH_NARRATOR_VOICE_ID,
+      },
+    ]);
+
+    const taggedTurns = parseDramaSpeakerTurns({
+      scriptText:
+        "<|speaker:0|> La lluvia cae. <|speaker:1|> «Silencio, forastero.»",
+      speakerVoices,
+      narratorVoice: DEFAULT_FISH_NARRATOR_VOICE_ID,
+      roster: [
+        { name: "Narrador", voice: DEFAULT_FISH_NARRATOR_VOICE_ID },
+        {
+          name: "Comandante Mireia",
+          voice: "11112222333344445555666677778888",
+        },
+      ],
+    });
+    expect(taggedTurns).toEqual([
+      { text: "La lluvia cae.", voice: DEFAULT_FISH_NARRATOR_VOICE_ID },
+      {
+        text: "«Silencio, forastero.»",
+        voice: "11112222333344445555666677778888",
+      },
+    ]);
+  });
+
+  it("synthesizeSpeechWithOpenRouter sends multi-turn input array for fish-audio/drama-3 when >= 2 voices are used", async () => {
+    const calls: Array<{ body: Record<string, unknown> }> = [];
+    const fetchMock: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push({ body });
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "audio/mpeg" },
+      });
+    };
+
+    const prepared = await generateNarrativeTtsScriptWithTurns({
+      text: "La lluvia golpea la madera.\n\n> **Comandante Mireia**\n> «¿Quién anda ahí?»",
+      modelId: "fish-audio/drama-3",
+      narratorVoice: DEFAULT_FISH_NARRATOR_VOICE_ID,
+      speakerVoices: {
+        "Comandante Mireia": "11112222333344445555666677778888",
+      },
+      condenseOnly: true,
+      env: {},
+    });
+
+    expect(prepared.turns).toHaveLength(2);
+
+    await synthesizeSpeechWithOpenRouter({
+      text: prepared.text,
+      turns: prepared.turns,
+      modelId: "fish-audio/drama-3",
+      voice: DEFAULT_FISH_NARRATOR_VOICE_ID,
+      env: { OPENROUTER_API_KEY: "test-key" },
+      fetchImpl: fetchMock,
+    });
+
+    expect(calls[0]!.body).toEqual({
+      model: "fish-audio/drama-3",
+      input: [
+        {
+          text: "La lluvia golpea la madera.",
+          voice: DEFAULT_FISH_NARRATOR_VOICE_ID,
+        },
+        {
+          text: "¿Quién anda ahí?",
+          voice: "11112222333344445555666677778888",
+        },
+      ],
+      response_format: "mp3",
+    });
   });
 });

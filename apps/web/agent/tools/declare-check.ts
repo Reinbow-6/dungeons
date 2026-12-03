@@ -35,6 +35,12 @@ export const declareCheckTool = tool({
         .min(1)
         .optional()
         .describe("Opcional para purpose: 'attack'. ID del arma o ataque a usar."),
+      actionCost: z
+        .enum(["action", "bonus_action", "reaction", "free"])
+        .optional()
+        .describe(
+          "Solo para purpose: 'attack'. Costo en economía de acciones (por defecto 'action'; usá 'bonus_action' para ataque con arma secundaria o 'reaction' para ataque de oportunidad).",
+        ),
       dc: z.number().int().min(1).max(40).optional(),
       dcRef: z
         .string()

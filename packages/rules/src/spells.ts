@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { doubleDiceExpression } from './combat.js';
+import {
+  consumeCombatActionEconomy,
+  doubleDiceExpression,
+  validateCombatActionEconomy,
+} from './combat.js';
 import {
   buildRollTags,
   buildSpellActiveEffect,
@@ -34,10 +38,13 @@ import {
 } from './rng.js';
 import {
   AbilitySchema,
+  CombatActionCostSchema,
   VisibilitySchema,
   type Ability,
+  type ActionEconomyErrorCode,
   type ActiveEffect,
   type Character,
+  type CombatActionCost,
   type CombatState,
   type Condition5e,
   type GameState,
@@ -55,6 +62,7 @@ export interface CoreSpellSpec {
   nameEs: string;
   level: number;
   kind: SpellResolutionKind;
+  castingAction?: CombatActionCost;
   concentration: boolean;
   attackType?: 'melee' | 'ranged';
   saveAbility?: Ability;
@@ -226,6 +234,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     nameEs: 'Palabra de curación',
     level: 1,
     kind: 'heal',
+    castingAction: 'bonus_action',
     concentration: false,
     baseDice: '2d4',
     upcastDicePerLevel: '2d4',
@@ -255,6 +264,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     nameEs: 'Escudo de la fe',
     level: 1,
     kind: 'utility',
+    castingAction: 'bonus_action',
     concentration: true,
     summaryEs: 'Concentración: +2 a la CA de una criatura a 60 pies.',
   },
@@ -263,6 +273,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     nameEs: 'Escudo arcano',
     level: 1,
     kind: 'utility',
+    castingAction: 'reaction',
     concentration: false,
     summaryEs: 'Reacción: +5 a la CA hasta el inicio de tu próximo turno y bloquea Proyectil mágico.',
   },
@@ -415,6 +426,7 @@ export const SpellFallbackMetaSchema = z.object({
   nameEs: z.string().min(1),
   level: z.number().int().min(0).max(9),
   concentration: z.boolean(),
+  castingTime: z.string().optional(),
   attackType: z.enum(['melee', 'ranged']).nullable().optional(),
   damageType: z.string().nullable().optional(),
   damageDice: z.string().nullable().optional(),
@@ -428,6 +440,7 @@ export const ResolveCastSpellInputSchema = z
     spellId: z.string().min(1),
     slotLevel: z.number().int().min(0).max(9).optional(),
     targetId: z.string().min(1).optional(),
+    actionCost: CombatActionCostSchema.optional(),
     mode: RollModeSchema.optional(),
     visibility: VisibilitySchema.optional(),
     spellMetaFallback: SpellFallbackMetaSchema.optional(),
@@ -447,7 +460,8 @@ export type CastSpellErrorCode =
   | 'NO_SPELL_SLOTS'
   | 'TARGET_REQUIRED'
   | 'UNKNOWN_TARGET'
-  | 'ALREADY_DEAD';
+  | 'ALREADY_DEAD'
+  | ActionEconomyErrorCode;
 
 export type ResolveCastSpellResult =
   | {
@@ -524,11 +538,20 @@ function resolveSpellSpec(
     kind = 'save';
   }
 
+  const castingAction: CombatActionCost = fallback.castingTime
+    ? /bonus/i.test(fallback.castingTime)
+      ? 'bonus_action'
+      : /reaction/i.test(fallback.castingTime)
+        ? 'reaction'
+        : 'action'
+    : 'action';
+
   return {
     id: fallback.id,
     nameEs: fallback.nameEs,
     level: fallback.level,
     kind,
+    castingAction,
     concentration: fallback.concentration,
     attackType: fallback.attackType ?? undefined,
     saveAbility: fallback.saveAbility ?? (kind === 'save' ? 'dex' : undefined),
@@ -624,6 +647,28 @@ export function resolveCastSpell(
     };
   }
 
+  const activeCombat = state.combat?.active ? state.combat : null;
+  const actionCost: CombatActionCost =
+    input.actionCost ?? spec.castingAction ?? 'action';
+  const casterCombatantIdx = activeCombat
+    ? activeCombat.combatants.findIndex(
+        (c) => c.actorId === caster.id || c.id === caster.id,
+      )
+    : -1;
+  if (activeCombat && casterCombatantIdx >= 0) {
+    const econCheck = validateCombatActionEconomy(
+      activeCombat.combatants[casterCombatantIdx]!,
+      actionCost,
+    );
+    if (!econCheck.ok) {
+      return {
+        ok: false,
+        code: econCheck.code,
+        messageEs: econCheck.messageEs,
+      };
+    }
+  }
+
   let slotPoolBefore: { current: number; max: number } | undefined;
   let slotPoolAfter: { current: number; max: number } | undefined;
   if (slotLevelUsed >= 1) {
@@ -644,7 +689,6 @@ export function resolveCastSpell(
     input.targetId ?? (spec.kind === 'heal' ? caster.id : undefined);
   let targetChar: Character | undefined;
   let targetCombatantIdx = -1;
-  const activeCombat = state.combat?.active ? state.combat : null;
 
   if (resolvedTargetId) {
     targetChar = state.characters[resolvedTargetId];
@@ -1032,6 +1076,13 @@ export function resolveCastSpell(
   let targetConcentrationCheck: ConcentrationCheckOutcome | undefined;
 
   const nextCombat = activeCombat ? cloneCombatLocal(activeCombat) : undefined;
+  if (nextCombat && casterCombatantIdx >= 0) {
+    consumeCombatActionEconomy(
+      nextCombat.combatants[casterCombatantIdx]!,
+      actionCost,
+    );
+    stateDelta.combat = nextCombat;
+  }
   const updatedCombatant =
     nextCombat && targetCombatantIdx >= 0
       ? nextCombat.combatants[targetCombatantIdx]
@@ -1236,6 +1287,17 @@ export function resolveCastSpell(
       ...(stateDelta.conditionsRemoved ?? []),
       ...conditionsRemovedAcc,
     ];
+    if (nextCombat) {
+      for (const rem of conditionsRemovedAcc) {
+        const comb = nextCombat.combatants.find(
+          (c) => c.actorId === rem.actorId || c.id === rem.actorId,
+        );
+        if (comb?.conditions) {
+          comb.conditions = comb.conditions.filter((c) => c !== rem.condition);
+        }
+      }
+      stateDelta.combat = nextCombat;
+    }
   }
 
   const nextSeq = state.lastSeq + 1;
@@ -1260,6 +1322,7 @@ export function resolveCastSpell(
       spellLevel: spec.level,
       slotLevelUsed,
       kind: spec.kind,
+      actionCost,
       concentration: spec.concentration,
       spellAttackBonus: stats.spellAttackBonus,
       spellSaveDc: stats.spellSaveDc,

@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import type { AdventureCreature } from './adventure-pack.js';
 import {
   buildRollTags,
   collectCombatEndPurge,
   collectConcentrationPurge,
   getEffectiveAc,
+  getEffectiveSpeed,
   resolveModifiers,
   tickCombatEffects,
   type ExpiredEffectSummary,
@@ -13,6 +15,7 @@ import {
   type GameEvent,
   type GameStateDelta,
 } from './events.js';
+import { buildNpcCombatDispositionChange } from './npcs.js';
 import {
   evaluateConcentrationCheck,
   getAbilityModifier,
@@ -24,6 +27,7 @@ import {
   type ConcentrationCheckOutcome,
   type DamageRelation,
 } from './modifiers.js';
+import { calculateCombatXpReward } from './progression.js';
 import type { ResolverContext } from './resolvers.js';
 import {
   parseDiceExpression,
@@ -34,14 +38,18 @@ import {
   type RollMode,
 } from './rng.js';
 import {
+  CombatActionCostSchema,
   CombatantAttackSchema,
   Condition5eSchema,
   VisibilitySchema,
+  type ActionEconomyErrorCode,
   type Character,
+  type CombatActionCost,
   type Combatant,
   type CombatantAttack,
   type CombatantKind,
   type CombatState,
+  type Condition5e,
   type GameState,
   type ResolvedModifierEntry,
   type SourcedModifier,
@@ -233,7 +241,7 @@ export function deriveCharacterAttacks(character: Character): CombatantAttack[] 
   const seen = new Set<string>();
 
   for (const item of character.inventory) {
-    if (item.quantity <= 0) continue;
+    if (item.quantity <= 0 || item.equipped === false) continue;
     const normalizedId = item.itemId.trim().toLowerCase();
     if (isStandardWeaponId(normalizedId) && !seen.has(normalizedId)) {
       seen.add(normalizedId);
@@ -271,6 +279,94 @@ function kindTieRank(kind: CombatantKind): number {
   return 2;
 }
 
+export function getCombatantEffectiveSpeed(
+  combatant: Combatant,
+  state: GameState,
+  overrides?: {
+    removedEffectIds?: ReadonlySet<string>;
+    removedConditions?: ReadonlySet<Condition5e>;
+  },
+): number {
+  const pc =
+    combatant.kind === 'pc' && combatant.actorId
+      ? state.characters[combatant.actorId]
+      : undefined;
+  const baseSpeed = pc?.speed ?? combatant.speed ?? 30;
+  const rawConditions = pc?.conditions ?? combatant.conditions ?? [];
+  const rawEffects = pc?.activeEffects ?? combatant.activeEffects ?? [];
+  const conditions = overrides?.removedConditions
+    ? rawConditions.filter((c) => !overrides.removedConditions!.has(c))
+    : rawConditions;
+  const activeEffects = overrides?.removedEffectIds
+    ? rawEffects.filter((e) => !overrides.removedEffectIds!.has(e.id))
+    : rawEffects;
+  return getEffectiveSpeed({
+    speed: baseSpeed,
+    conditions,
+    exhaustionLevel: pc?.exhaustionLevel,
+    activeEffects,
+  }).effectiveSpeed;
+}
+
+export function validateCombatActionEconomy(
+  combatant: Combatant,
+  cost: CombatActionCost,
+): { ok: true } | { ok: false; code: ActionEconomyErrorCode; messageEs: string } {
+  if (cost === 'action' && combatant.actionUsed) {
+    return {
+      ok: false,
+      code: 'ACTION_ALREADY_USED',
+      messageEs: `${combatant.name} ya usó su Acción en este turno (pasá de turno con combat_next_turn o usá una Acción Adicional/Reacción).`,
+    };
+  }
+  if (cost === 'bonus_action' && combatant.bonusActionUsed) {
+    return {
+      ok: false,
+      code: 'BONUS_ACTION_ALREADY_USED',
+      messageEs: `${combatant.name} ya usó su Acción Adicional en este turno.`,
+    };
+  }
+  if (cost === 'reaction' && combatant.reactionUsed) {
+    return {
+      ok: false,
+      code: 'REACTION_ALREADY_USED',
+      messageEs: `${combatant.name} ya gastó su Reacción hasta el inicio de su próximo turno.`,
+    };
+  }
+  return { ok: true };
+}
+
+export function consumeCombatActionEconomy(
+  combatant: Combatant,
+  cost: CombatActionCost,
+): void {
+  if (cost === 'action') {
+    combatant.actionUsed = true;
+  } else if (cost === 'bonus_action') {
+    combatant.bonusActionUsed = true;
+  } else if (cost === 'reaction') {
+    combatant.reactionUsed = true;
+  }
+}
+
+export function resetCombatantTurnEconomy(
+  combatant: Combatant,
+  state: GameState,
+  overrides?: {
+    removedEffectIds?: ReadonlySet<string>;
+    removedConditions?: ReadonlySet<Condition5e>;
+  },
+): void {
+  combatant.actionUsed = false;
+  combatant.bonusActionUsed = false;
+  combatant.reactionUsed = false;
+  combatant.movementRemaining = getCombatantEffectiveSpeed(
+    combatant,
+    state,
+    overrides,
+  );
+}
+
 // ---------- startCombat ----------
 
 export const CombatEnemyDefinitionSchema = z
@@ -278,8 +374,11 @@ export const CombatEnemyDefinitionSchema = z
     id: z.string().min(1),
     name: z.string().min(1),
     creatureId: z.string().min(1).optional(),
+    cr: z.number().nonnegative().optional(),
+    xp: z.number().int().min(0).optional(),
     hp: z.number().int().min(1),
     ac: z.number().int().min(1).max(40),
+    speed: z.number().int().min(0).max(200).optional(),
     dexMod: z.number().int().min(-10).max(20),
     attacks: z.array(CombatantAttackSchema).min(1),
     vulnerabilities: z.array(z.string().min(1)).optional(),
@@ -306,6 +405,7 @@ export interface InitiativeRollEntry {
   kind: CombatantKind;
   naturalRoll: number;
   dexMod: number;
+  alertBonus?: number;
   total: number;
 }
 
@@ -401,14 +501,21 @@ export function startCombat(
 
   for (const char of pcChars) {
     const dexMod = getAbilityModifier(char.abilities.dex);
+    const hasAlert = (char.features ?? []).some((f) => f.id === 'alert');
+    const alertBonus = hasAlert ? getProficiencyBonus(char.level) : 0;
     const roll = rollD20(ctx.rng, 'normal');
-    const initiative = roll.chosen + dexMod;
+    const initiative = roll.chosen + dexMod + alertBonus;
     const combatant: Combatant = {
       id: char.id,
       name: char.name,
       kind: 'pc',
       actorId: char.id,
       initiative,
+      speed: char.speed,
+      actionUsed: false,
+      bonusActionUsed: false,
+      reactionUsed: false,
+      movementRemaining: getEffectiveSpeed(char).effectiveSpeed,
       hp: {
         current: char.hp.current,
         max: char.hp.max,
@@ -437,6 +544,7 @@ export function startCombat(
         kind: 'pc',
         naturalRoll: roll.chosen,
         dexMod,
+        ...(alertBonus > 0 ? { alertBonus } : {}),
         total: initiative,
       },
     });
@@ -445,12 +553,23 @@ export function startCombat(
   for (const ally of input.allies ?? []) {
     const roll = rollD20(ctx.rng, 'normal');
     const initiative = roll.chosen + ally.dexMod;
+    const allySpeed = ally.speed ?? 30;
     const combatant: Combatant = {
       id: ally.id,
       name: ally.name,
       kind: 'ally',
       ...(ally.creatureId ? { creatureId: ally.creatureId } : {}),
+      ...(ally.cr !== undefined ? { cr: ally.cr } : {}),
+      ...(ally.xp !== undefined ? { xp: ally.xp } : {}),
       initiative,
+      speed: allySpeed,
+      actionUsed: false,
+      bonusActionUsed: false,
+      reactionUsed: false,
+      movementRemaining: getEffectiveSpeed({
+        speed: allySpeed,
+        conditions: ally.conditions ?? [],
+      }).effectiveSpeed,
       hp: {
         current: ally.hp,
         max: ally.hp,
@@ -484,12 +603,23 @@ export function startCombat(
   for (const enemy of input.enemies) {
     const roll = rollD20(ctx.rng, 'normal');
     const initiative = roll.chosen + enemy.dexMod;
+    const enemySpeed = enemy.speed ?? 30;
     const combatant: Combatant = {
       id: enemy.id,
       name: enemy.name,
       kind: 'enemy',
       ...(enemy.creatureId ? { creatureId: enemy.creatureId } : {}),
+      ...(enemy.cr !== undefined ? { cr: enemy.cr } : {}),
+      ...(enemy.xp !== undefined ? { xp: enemy.xp } : {}),
       initiative,
+      speed: enemySpeed,
+      actionUsed: false,
+      bonusActionUsed: false,
+      reactionUsed: false,
+      movementRemaining: getEffectiveSpeed({
+        speed: enemySpeed,
+        conditions: enemy.conditions ?? [],
+      }).effectiveSpeed,
       hp: {
         current: enemy.hp,
         max: enemy.hp,
@@ -598,6 +728,7 @@ export const ResolveCombatAttackInputSchema = z
     targetId: z.string().min(1),
     attackId: z.string().min(1).optional(),
     weaponId: StandardWeaponIdSchema.optional(),
+    actionCost: CombatActionCostSchema.optional(),
     mode: RollModeSchema.optional(),
     declared: z
       .object({
@@ -663,7 +794,8 @@ export type ResolveCombatAttackResult =
         | 'ATTACKER_INCAPACITATED'
         | 'UNKNOWN_ATTACK'
         | 'INVALID_DICE_EXPRESSION'
-        | 'IMPOSSIBLE_DIE';
+        | 'IMPOSSIBLE_DIE'
+        | ActionEconomyErrorCode;
       messageEs: string;
     };
 
@@ -831,6 +963,16 @@ export function resolveCombatAttack(
       ok: false,
       code: 'ATTACKER_INCAPACITATED',
       messageEs: `"${attacker.name}" está incapacitado y no puede realizar ataques.`,
+    };
+  }
+
+  const actionCost: CombatActionCost = input.actionCost ?? 'action';
+  const econCheck = validateCombatActionEconomy(attacker, actionCost);
+  if (!econCheck.ok) {
+    return {
+      ok: false,
+      code: econCheck.code,
+      messageEs: econCheck.messageEs,
     };
   }
 
@@ -1020,6 +1162,7 @@ export function resolveCombatAttack(
   }
 
   const nextCombat = cloneCombatStateLocal(state.combat);
+  consumeCombatActionEconomy(nextCombat.combatants[attackerIdx]!, actionCost);
   const updatedTargetCombatant = nextCombat.combatants[targetIdx]!;
 
   let absorbedByTemp = 0;
@@ -1213,6 +1356,7 @@ export function resolveCombatAttack(
     payload: {
       sceneId: input.sceneId,
       round: state.combat.round,
+      actionCost,
       attackerId: attacker.id,
       attackerName: attacker.name,
       targetId: target.id,
@@ -1407,6 +1551,31 @@ export function advanceCombatTurn(
     }
   }
 
+  const removedEffectIds = new Set<string>(
+    tick.effectsRemoved
+      .filter(
+        (r) =>
+          r.targetId === activeCombatant.id ||
+          (activeCombatant.actorId !== undefined &&
+            r.targetId === activeCombatant.actorId),
+      )
+      .map((r) => r.effectId),
+  );
+  const removedConditions = new Set<Condition5e>(
+    tick.conditionsRemoved
+      .filter(
+        (r) =>
+          r.actorId === activeCombatant.id ||
+          (activeCombatant.actorId !== undefined &&
+            r.actorId === activeCombatant.actorId),
+      )
+      .map((r) => r.condition),
+  );
+  resetCombatantTurnEconomy(activeCombatant, state, {
+    ...(removedEffectIds.size > 0 ? { removedEffectIds } : {}),
+    ...(removedConditions.size > 0 ? { removedConditions } : {}),
+  });
+
   const nextSeq = state.lastSeq + 1;
   const stateDelta: GameStateDelta = {
     combat: nextCombat,
@@ -1582,8 +1751,17 @@ export function resolveCombatDisposition(
     (c) => c.kind === 'enemy' && !c.defeated,
   );
   const nextSeq = state.lastSeq + 1;
+  const npcChange = buildNpcCombatDispositionChange(state, {
+    combatantId: target.id,
+    combatantName: target.name,
+    disposition: input.disposition,
+    reasonEs: input.reasonEs ?? null,
+    sceneId: input.sceneId,
+    nextSeq,
+  });
   const stateDelta: GameStateDelta = {
     combat: nextCombat,
+    npcChanges: [npcChange],
   };
 
   const event: GameEvent = {
@@ -1648,6 +1826,7 @@ export type EndCombatResult =
       outcome: CombatOutcome | null;
       reason: string | null;
       roundsElapsed: number;
+      enemyXpTotal?: number;
       expiredEffects: ExpiredEffectSummary[];
       event: GameEvent;
       nextState: GameState;
@@ -1662,6 +1841,7 @@ export function endCombat(
   state: GameState,
   rawInput: unknown,
   ctx: ResolverContext,
+  options?: { bestiary?: readonly AdventureCreature[] },
 ): EndCombatResult {
   const parsed = EndCombatInputSchema.safeParse(rawInput);
   if (!parsed.success) {
@@ -1690,6 +1870,10 @@ export function endCombat(
   }
 
   const roundsElapsed = state.combat.round;
+  const enemyXpTotal =
+    input.outcome === 'victory'
+      ? calculateCombatXpReward(state.combat, options?.bestiary)
+      : undefined;
   const purge = collectCombatEndPurge(state);
   const nextSeq = state.lastSeq + 1;
   const stateDelta: GameStateDelta = {
@@ -1728,6 +1912,7 @@ export function endCombat(
       outcome: input.outcome ?? null,
       reason: input.reason ?? null,
       roundsElapsed,
+      ...(enemyXpTotal !== undefined ? { enemyXpTotal } : {}),
       ...(purge.expiredEffects.length > 0
         ? { expiredEffects: purge.expiredEffects }
         : {}),
@@ -1744,6 +1929,7 @@ export function endCombat(
     outcome: input.outcome ?? null,
     reason: input.reason ?? null,
     roundsElapsed,
+    ...(enemyXpTotal !== undefined ? { enemyXpTotal } : {}),
     expiredEffects: purge.expiredEffects,
     event,
     nextState,

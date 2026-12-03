@@ -2,9 +2,11 @@
 
 import {
   ArrowRightIcon,
+  AwardIcon,
   BackpackIcon,
   BookOpenIcon,
   BookmarkIcon,
+  CoinsIcon,
   CrosshairIcon,
   DicesIcon,
   FlagIcon,
@@ -51,10 +53,13 @@ const LABELS: Record<DmToolPart["type"], string> = {
   "tool-combat_disposition": "Cambio de bando",
   "tool-apply_condition": "Condiciones / Concentración",
   "tool-remember_fact": "Memoria de campaña",
+  "tool-update_npc": "Vínculo con NPC",
   "tool-cast_spell": "Conjuro 5e",
   "tool-take_rest": "Descanso",
   "tool-death_save": "Salvación de muerte",
   "tool-heal": "Curación / Estabilizar",
+  "tool-award_xp": "Experiencia (PX)",
+  "tool-economy_transaction": "Economía y equipo",
 };
 
 function ToolCategoryIcon({ type }: { type: DmToolPart["type"] }) {
@@ -88,6 +93,7 @@ function ToolCategoryIcon({ type }: { type: DmToolPart["type"] }) {
     case "tool-apply_condition":
       return <SparklesIcon className={cls} />;
     case "tool-remember_fact":
+    case "tool-update_npc":
       return <BookmarkIcon className={cls} />;
     case "tool-cast_spell":
       return <Wand2Icon className={cls} />;
@@ -97,6 +103,10 @@ function ToolCategoryIcon({ type }: { type: DmToolPart["type"] }) {
       return <SkullIcon className={cls} />;
     case "tool-heal":
       return <HeartPulseIcon className={cls} />;
+    case "tool-award_xp":
+      return <AwardIcon className={cls} />;
+    case "tool-economy_transaction":
+      return <CoinsIcon className={cls} />;
   }
 }
 
@@ -482,6 +492,99 @@ function summarizeTool(part: DmToolPart): {
               ? { label: `+${out.hpHealed} PG`, tone: "emerald" }
               : { label: "Fallo", tone: "rose" }
           : { label: out.code ?? "Error", tone: "rose" },
+        isError: !out.ok,
+        details: out,
+      };
+    }
+    case "tool-update_npc": {
+      const out = part.output;
+      const affinity = out.affinity ?? 0;
+      const sign = affinity > 0 ? `+${affinity}` : `${affinity}`;
+      return {
+        title: out.name
+          ? `${out.created ? "NPC registrado" : "NPC"} · ${out.name}`
+          : "NPC actualizado",
+        description:
+          out.memories && out.memories.length > 0
+            ? out.memories[out.memories.length - 1]
+            : out.messageEs,
+        badge: out.ok
+          ? {
+              label: `${sign} · ${out.affinityLabelEs ?? "Neutral"}`,
+              tone:
+                affinity >= 2 ? "emerald" : affinity <= -2 ? "rose" : "amber",
+            }
+          : { label: out.code ?? "Error", tone: "rose" },
+        isError: !out.ok,
+        details: out,
+      };
+    }
+    case "tool-award_xp": {
+      const out = part.output;
+      const gained = out.amount ?? out.awards?.[0]?.xpGained ?? 0;
+      const readyToLevel = out.awards?.some((a) => a.canLevelUp) ?? false;
+      const title =
+        out.ok && out.awards && out.awards.length === 1
+          ? `${label}: ${out.awards[0]!.actorName}`
+          : out.reason
+            ? `${label} · ${out.reason}`
+            : label;
+      return {
+        title,
+        description: out.messageEs,
+        badge: out.ok
+          ? {
+              label: readyToLevel ? `+${gained} PX · ¡Nivel!` : `+${gained} PX`,
+              tone: readyToLevel ? "amber" : "emerald",
+            }
+          : { label: out.code ?? "Error", tone: "rose" },
+        isError: !out.ok,
+        details: out,
+      };
+    }
+    case "tool-economy_transaction": {
+      const out = part.output;
+      const kind = out.kind ?? part.input?.kind;
+      let title = label;
+      let badge: { label: string; tone: BadgeTone } = {
+        label: "OK",
+        tone: "neutral",
+      };
+
+      if (!out.ok) {
+        badge = { label: out.code ?? "Error", tone: "rose" };
+      } else if (kind === "currency") {
+        const delta = out.goldDelta ?? 0;
+        const sign = delta >= 0 ? `+${delta}` : `${delta}`;
+        title = out.actorName ? `Oro · ${out.actorName}` : "Ajuste de oro";
+        badge = {
+          label: `${sign} po`,
+          tone: delta >= 0 ? "amber" : "neutral",
+        };
+      } else if (kind === "buy") {
+        title = out.itemName ? `Compra · ${out.itemName}` : "Compra";
+        badge = { label: `-${out.totalGold ?? 0} po`, tone: "amber" };
+      } else if (kind === "sell") {
+        title = out.itemName ? `Venta · ${out.itemName}` : "Venta";
+        badge = { label: `+${out.totalGold ?? 0} po`, tone: "emerald" };
+      } else if (kind === "equip" || kind === "unequip") {
+        const equipped = out.equipped ?? kind === "equip";
+        title = out.itemName
+          ? `${equipped ? "Equipado" : "Quitado"} · ${out.itemName}`
+          : label;
+        badge =
+          out.acAfter !== undefined
+            ? { label: `CA ${out.acAfter}`, tone: "indigo" }
+            : {
+                label: equipped ? "Equipado" : "Quitado",
+                tone: equipped ? "emerald" : "neutral",
+              };
+      }
+
+      return {
+        title,
+        description: out.messageEs,
+        badge,
         isError: !out.ok,
         details: out,
       };

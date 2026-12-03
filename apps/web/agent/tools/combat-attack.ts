@@ -15,6 +15,9 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         attackerId: z.string().min(1),
         targetId: z.string().min(1),
         attackId: z.string().min(1).optional(),
+        actionCost: z
+          .enum(["action", "bonus_action", "reaction", "free"])
+          .optional(),
         mode: RollModeZod.optional(),
         keepTurn: z.boolean().optional(),
       })
@@ -44,6 +47,7 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
           attackerId: input.attackerId,
           targetId: input.targetId,
           ...(input.attackId ? { attackId: input.attackId } : {}),
+          ...(input.actionCost ? { actionCost: input.actionCost } : {}),
           ...(input.mode ? { mode: input.mode } : {}),
         },
         {
@@ -87,6 +91,7 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
       let turnAutoAdvanced = false;
       if (
         !input.keepTurn &&
+        (input.actionCost ?? "action") === "action" &&
         res.combat.active &&
         !res.allEnemiesDefeated &&
         !res.allPcsDefeated &&

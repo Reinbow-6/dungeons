@@ -102,6 +102,8 @@ export function createCombatStartTool(rt: DmToolRuntime) {
 
         const totalOfKind = totalsByCreature.get(group.creatureId) ?? 1;
         const dexMod = getAbilityModifier(statBlock.abilities.dex);
+        const speedMatch = /(\d+)/.exec(statBlock.speedTextEs);
+        const speed = speedMatch ? Number(speedMatch[1]) : 30;
         const attacks = statBlock.attacks.map((atk, idx) => ({
           id: slugifyAttackId(atk.nameEs) || `ataque_${idx + 1}`,
           nameEs: atk.nameEs,
@@ -129,6 +131,7 @@ export function createCombatStartTool(rt: DmToolRuntime) {
             creatureId: statBlock.id,
             hp: statBlock.hp,
             ac: statBlock.ac,
+            speed,
             dexMod,
             attacks,
             vulnerabilities: [...statBlock.vulnerabilities],

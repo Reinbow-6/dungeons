@@ -27,6 +27,7 @@ const DeclareCheckHttpSchema = z.object({
   purpose: z.enum(["check", "investigate", "save", "attack"]).optional(),
   targetId: z.string().min(1).optional(),
   attackId: z.string().min(1).optional(),
+  actionCost: z.enum(["action", "bonus_action", "reaction", "free"]).optional(),
   dc: z.number().int().min(1).max(40).optional(),
   dcRef: z.string().min(1).optional(),
   declaredTotal: z.number().int().optional(),
@@ -111,6 +112,7 @@ export async function POST(req: Request) {
       purpose,
       targetId,
       attackId,
+      actionCost,
       dc,
       dcRef,
       declaredTotal,
@@ -168,6 +170,7 @@ export async function POST(req: Request) {
           attackerId,
           targetId,
           ...(attackId ? { attackId } : {}),
+          ...(actionCost ? { actionCost } : {}),
           ...(mode ? { mode } : {}),
           declared: {
             attackDieResults: dieResults,
@@ -223,6 +226,7 @@ export async function POST(req: Request) {
 
       let nextActiveCombatantName: string | undefined;
       if (
+        (actionCost ?? "action") === "action" &&
         atkRes.combat.active &&
         !atkRes.allEnemiesDefeated &&
         !atkRes.allPcsDefeated &&

@@ -1,6 +1,12 @@
 "use client";
 
-import type { RulesetProfile } from "@dungeons/rules";
+import {
+  buildCustomCharacter,
+  CLASS_PROGRESSION_SPECS,
+  SPECIES_SPECS,
+  type CustomCharacterInput,
+  type RulesetProfile,
+} from "@dungeons/rules";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -8,14 +14,16 @@ import {
   CheckIcon,
   CompassIcon,
   DicesIcon,
-  LockIcon,
+  PencilIcon,
   ScrollTextIcon,
   SparklesIcon,
+  Trash2Icon,
   UploadIcon,
   UsersIcon,
 } from "lucide-react";
 import * as React from "react";
 
+import { CharacterCreatorDialog } from "@/components/game/character-creator-dialog";
 import {
   ChangelogDialog,
   HowToPlayDialog,
@@ -24,10 +32,11 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import type { AdventurePackSummary } from "@/lib/game/adventure-packs";
-import type {
-  CharacterPresetId,
-  CharacterPresetInfo,
-  PartyMemberSpec,
+import {
+  isPresetPartyMember,
+  type CharacterPresetId,
+  type CharacterPresetInfo,
+  type PartyMemberSpec,
 } from "@/lib/game/presets";
 import type { CampaignSummary } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
@@ -88,6 +97,10 @@ export function WelcomeScreen({
   const [resuming, setResuming] = React.useState(false);
   const [howToOpen, setHowToOpen] = React.useState(false);
   const [changelogOpen, setChangelogOpen] = React.useState(false);
+  const [creatorOpen, setCreatorOpen] = React.useState(false);
+  const [editingCustomIndex, setEditingCustomIndex] = React.useState<
+    number | null
+  >(null);
   const [importingPack, setImportingPack] = React.useState(false);
   const [importFeedback, setImportFeedback] = React.useState<{
     ok: boolean;
@@ -107,11 +120,23 @@ export function WelcomeScreen({
   const validParty = React.useMemo(() => {
     if (presets.length === 0) return selectedParty;
     const presetIds = new Set(presets.map((p) => p.id));
-    const filtered = selectedParty.filter((m) => presetIds.has(m.presetId));
+    const filtered = selectedParty.filter((m) =>
+      isPresetPartyMember(m) ? presetIds.has(m.presetId) : true,
+    );
     return filtered.length > 0
       ? filtered
       : [{ presetId: presets[0]!.id }];
   }, [presets, selectedParty]);
+
+  const editingCustomEntry =
+    editingCustomIndex !== null &&
+    selectedParty[editingCustomIndex] &&
+    !isPresetPartyMember(selectedParty[editingCustomIndex]!)
+      ? (selectedParty[editingCustomIndex] as {
+          custom: CustomCharacterInput;
+          playerName?: string;
+        })
+      : null;
 
   function goToStep(nextStep: WelcomeStep) {
     playSound("navigation.tab");
@@ -120,14 +145,18 @@ export function WelcomeScreen({
 
   function togglePreset(presetId: CharacterPresetId) {
     setSelectedParty((prev) => {
-      const exists = prev.some((m) => m.presetId === presetId);
+      const exists = prev.some(
+        (m) => isPresetPartyMember(m) && m.presetId === presetId,
+      );
       if (exists) {
         if (prev.length <= 1) {
           playSound("notification.warning");
           return prev;
         }
         playSound("interaction.subtle");
-        return prev.filter((m) => m.presetId !== presetId);
+        return prev.filter(
+          (m) => !(isPresetPartyMember(m) && m.presetId === presetId),
+        );
       }
       if (prev.length >= MAX_PARTY_MEMBERS) {
         playSound("notification.warning");
@@ -138,14 +167,108 @@ export function WelcomeScreen({
     });
   }
 
-  function updatePlayerName(presetId: CharacterPresetId, value: string) {
+  function updatePresetPlayerName(presetId: CharacterPresetId, value: string) {
     setSelectedParty((prev) =>
       prev.map((m) =>
-        m.presetId === presetId
+        isPresetPartyMember(m) && m.presetId === presetId
           ? { ...m, playerName: value.slice(0, 40) }
           : m,
       ),
     );
+  }
+
+  function updateCustomPlayerName(customIndex: number, value: string) {
+    const sliced = value.slice(0, 40);
+    setSelectedParty((prev) =>
+      prev.map((m, idx) => {
+        if (idx !== customIndex || isPresetPartyMember(m)) return m;
+        const nextCustom: CustomCharacterInput = { ...m.custom };
+        if (sliced.trim()) {
+          nextCustom.playerName = sliced;
+        } else {
+          delete nextCustom.playerName;
+        }
+        return {
+          custom: nextCustom,
+          playerName: sliced,
+        };
+      }),
+    );
+  }
+
+  function removeCustomMember(customIndex: number) {
+    setSelectedParty((prev) => {
+      if (prev.length <= 1) {
+        playSound("notification.warning");
+        return prev;
+      }
+      playSound("interaction.subtle");
+      return prev.filter((_, idx) => idx !== customIndex);
+    });
+  }
+
+  function handleConfirmCustomCharacter(
+    customInput: CustomCharacterInput,
+    playerName?: string,
+  ) {
+    const cleanPlayer = playerName?.trim().slice(0, 40) || undefined;
+    setSelectedParty((prev) => {
+      const editingTarget =
+        editingCustomIndex !== null ? prev[editingCustomIndex] : undefined;
+      const isUpdatingExisting =
+        editingTarget !== undefined && !isPresetPartyMember(editingTarget);
+
+      if (!isUpdatingExisting && prev.length >= MAX_PARTY_MEMBERS) {
+        playSound("notification.warning");
+        return prev;
+      }
+
+      const reservedIds = new Set<string>(presets.map((p) => p.id));
+      prev.forEach((m, idx) => {
+        if (isUpdatingExisting && idx === editingCustomIndex) return;
+        if (isPresetPartyMember(m)) {
+          reservedIds.add(m.presetId);
+        } else {
+          const builtOther = buildCustomCharacter(m.custom, mode);
+          const otherId =
+            m.custom.id ??
+            (builtOther.ok ? builtOther.character.id : `pc_custom_${idx}`);
+          reservedIds.add(otherId);
+        }
+      });
+
+      const built = buildCustomCharacter(customInput, mode);
+      const baseId =
+        customInput.id ??
+        (built.ok ? built.character.id : "pc_custom");
+      let uniqueId = baseId;
+      let suffix = 2;
+      while (reservedIds.has(uniqueId)) {
+        uniqueId = `${baseId}_${suffix}`;
+        suffix += 1;
+      }
+
+      const normalizedCustom: CustomCharacterInput = {
+        ...customInput,
+        id: uniqueId,
+        ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
+      };
+      if (!cleanPlayer) {
+        delete normalizedCustom.playerName;
+      }
+
+      const entry: PartyMemberSpec = {
+        custom: normalizedCustom,
+        ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
+      };
+
+      playSound("interaction.confirm");
+      if (isUpdatingExisting && editingCustomIndex !== null) {
+        return prev.map((m, idx) => (idx === editingCustomIndex ? entry : m));
+      }
+      return [...prev, entry];
+    });
+    setEditingCustomIndex(null);
   }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -193,10 +316,22 @@ export function WelcomeScreen({
     playSound("interaction.confirm");
     setLaunching(true);
     try {
-      const cleaned = validParty.map((m) => {
+      const cleaned: PartyMemberSpec[] = validParty.map((m) => {
         const playerName = m.playerName?.trim();
+        if (isPresetPartyMember(m)) {
+          return {
+            presetId: m.presetId,
+            ...(playerName ? { playerName } : {}),
+          };
+        }
+        const customCopy: CustomCharacterInput = { ...m.custom };
+        if (playerName) {
+          customCopy.playerName = playerName;
+        } else {
+          delete customCopy.playerName;
+        }
         return {
-          presetId: m.presetId,
+          custom: customCopy,
           ...(playerName ? { playerName } : {}),
         };
       });
@@ -566,8 +701,8 @@ export function WelcomeScreen({
                   Armá tu grupo
                 </h2>
                 <p className="text-[11.5px] text-muted-foreground">
-                  Elegí entre 1 y 4 héroes listos para jugar (en solitario o mesa
-                  local).
+                  Elegí entre 1 y {MAX_PARTY_MEMBERS} héroes (presets o creados
+                  desde cero para mesa local o solitario).
                 </p>
               </div>
               <span className="inline-flex items-center gap-1 rounded-none border border-border bg-muted/60 px-2 py-0.5 font-mono text-[10.5px] tabular-nums text-foreground">
@@ -579,7 +714,7 @@ export function WelcomeScreen({
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {presets.map((preset) => {
                 const seatIndex = validParty.findIndex(
-                  (m) => m.presetId === preset.id,
+                  (m) => isPresetPartyMember(m) && m.presetId === preset.id,
                 );
                 const isSelected = seatIndex >= 0;
                 const member = isSelected ? validParty[seatIndex] : undefined;
@@ -634,7 +769,7 @@ export function WelcomeScreen({
                         value={member?.playerName ?? ""}
                         maxLength={40}
                         onChange={(e) =>
-                          updatePlayerName(preset.id, e.target.value)
+                          updatePresetPlayerName(preset.id, e.target.value)
                         }
                         placeholder={`Jugador ${seatIndex + 1} (nombre opcional)`}
                         aria-label={`Nombre del jugador para ${preset.name}`}
@@ -645,25 +780,128 @@ export function WelcomeScreen({
                 );
               })}
 
-              {/* Slot anticipando creación custom de personajes */}
-              <div
-                aria-disabled="true"
-                className="flex flex-col justify-between gap-1.5 rounded-none border border-dashed border-border bg-muted/20 p-2.5 text-left opacity-75 sm:col-span-2"
+              {/* Personajes personalizados creados por el jugador */}
+              {validParty.map((member, seatIndex) => {
+                if (isPresetPartyMember(member)) return null;
+                const speciesName =
+                  SPECIES_SPECS[member.custom.speciesId]?.nameEs ??
+                  member.custom.speciesId;
+                const className =
+                  CLASS_PROGRESSION_SPECS[member.custom.classId]?.nameEs ??
+                  member.custom.classId;
+                const preview = buildCustomCharacter(member.custom, mode);
+                const selectedIndexInState = selectedParty.indexOf(member);
+
+                return (
+                  <div
+                    key={member.custom.id ?? `custom-${seatIndex}`}
+                    className="flex flex-col gap-1.5 rounded-none border border-primary/55 border-l-2 border-l-primary bg-primary/[0.08] p-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {member.custom.name}
+                          </span>
+                          <span className="shrink-0 rounded-none border border-primary/40 bg-primary/15 px-1 py-0.5 text-[9.5px] font-medium text-primary">
+                            Propio
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[10.5px] text-muted-foreground">
+                          {speciesName} · {className} Nv. 1
+                          {preview.ok
+                            ? ` · PG ${preview.character.hp.max} · CA ${preview.character.ac} · ${preview.character.gold ?? 0} po`
+                            : ""}
+                        </p>
+                      </div>
+                      <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-none border border-primary bg-primary px-1 font-mono text-[10px] font-semibold text-primary-foreground">
+                        J{seatIndex + 1}
+                      </span>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={member.playerName ?? member.custom.playerName ?? ""}
+                      maxLength={40}
+                      onChange={(e) => {
+                        if (selectedIndexInState >= 0) {
+                          updateCustomPlayerName(
+                            selectedIndexInState,
+                            e.target.value,
+                          );
+                        }
+                      }}
+                      placeholder={`Jugador ${seatIndex + 1} (nombre opcional)`}
+                      aria-label={`Nombre del jugador para ${member.custom.name}`}
+                      className="h-7 w-full rounded-none border border-border bg-background/85 px-2 text-[11px] text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
+                    />
+
+                    <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          if (selectedIndexInState >= 0) {
+                            playSound("overlay.open");
+                            setEditingCustomIndex(selectedIndexInState);
+                            setCreatorOpen(true);
+                          }
+                        }}
+                        className="h-6 gap-1 rounded-none px-2 text-[10.5px]"
+                      >
+                        <PencilIcon className="size-2.5" />
+                        Editar
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={validParty.length <= 1}
+                        onClick={() => {
+                          if (selectedIndexInState >= 0) {
+                            removeCustomMember(selectedIndexInState);
+                          }
+                        }}
+                        className="h-6 gap-1 rounded-none px-2 text-[10.5px] text-muted-foreground hover:text-rose-500"
+                      >
+                        <Trash2Icon className="size-2.5" />
+                        Quitar
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Botón interactivo para crear personaje desde cero */}
+              <button
+                type="button"
+                disabled={
+                  disabled || validParty.length >= MAX_PARTY_MEMBERS
+                }
+                onClick={() => {
+                  playSound("overlay.open");
+                  setEditingCustomIndex(null);
+                  setCreatorOpen(true);
+                }}
+                className="flex flex-col justify-between gap-1.5 rounded-none border border-dashed border-primary/55 bg-primary/[0.04] p-2.5 text-left transition-colors hover:border-primary hover:bg-primary/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55 sm:col-span-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground/85">
-                    <SparklesIcon className="size-3.5 text-primary/70" />
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <SparklesIcon className="size-3.5 text-primary" />
                     Crear personaje propio
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-none border border-border bg-background px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-muted-foreground">
-                    <LockIcon className="size-2.5" />
-                    Próximamente
+                  <span className="inline-flex items-center gap-1 rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-primary">
+                    {validParty.length >= MAX_PARTY_MEMBERS
+                      ? `Mesa llena (${MAX_PARTY_MEMBERS}/${MAX_PARTY_MEMBERS})`
+                      : "SRD 5.2.1 · Nv. 1"}
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  Personalizá especie, clase, trasfondo y estadísticas desde cero.
+                  Personalizá especie, clase, trasfondo, atributos, habilidades y
+                  equipo inicial desde cero.
                 </p>
-              </div>
+              </button>
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
@@ -757,28 +995,64 @@ export function WelcomeScreen({
                   </span>
                   <ul className="mt-1 flex flex-col gap-1">
                     {validParty.map((member, idx) => {
-                      const preset = presets.find(
-                        (p) => p.id === member.presetId,
-                      );
+                      if (isPresetPartyMember(member)) {
+                        const preset = presets.find(
+                          (p) => p.id === member.presetId,
+                        );
+                        return (
+                          <li
+                            key={member.presetId}
+                            className="flex flex-wrap items-center gap-1.5 text-xs text-foreground"
+                          >
+                            <span className="rounded-none border border-primary/40 bg-primary/10 px-1 font-mono text-[10px] font-semibold text-primary">
+                              J{idx + 1}
+                            </span>
+                            <span className="font-medium">
+                              {preset?.name ?? member.presetId}
+                            </span>
+                            {preset?.className && (
+                              <span className="text-[11px] text-muted-foreground">
+                                · {preset.className}
+                              </span>
+                            )}
+                            {member.playerName?.trim() && (
+                              <span className="text-[11px] text-muted-foreground">
+                                ({member.playerName.trim()})
+                              </span>
+                            )}
+                          </li>
+                        );
+                      }
+
+                      const speciesName =
+                        SPECIES_SPECS[member.custom.speciesId]?.nameEs ??
+                        member.custom.speciesId;
+                      const className =
+                        CLASS_PROGRESSION_SPECS[member.custom.classId]?.nameEs ??
+                        member.custom.classId;
+                      const pName =
+                        member.playerName?.trim() ||
+                        member.custom.playerName?.trim();
                       return (
                         <li
-                          key={member.presetId}
-                          className="flex items-center gap-1.5 text-xs text-foreground"
+                          key={member.custom.id ?? `custom-${idx}`}
+                          className="flex flex-wrap items-center gap-1.5 text-xs text-foreground"
                         >
                           <span className="rounded-none border border-primary/40 bg-primary/10 px-1 font-mono text-[10px] font-semibold text-primary">
                             J{idx + 1}
                           </span>
                           <span className="font-medium">
-                            {preset?.name ?? member.presetId}
+                            {member.custom.name}
                           </span>
-                          {preset?.className && (
+                          <span className="text-[11px] text-muted-foreground">
+                            · {speciesName} · {className}
+                          </span>
+                          <span className="rounded-none border border-primary/35 bg-primary/10 px-1 py-0.5 font-mono text-[9.5px] text-primary">
+                            Propio
+                          </span>
+                          {pName && (
                             <span className="text-[11px] text-muted-foreground">
-                              · {preset.className}
-                            </span>
-                          )}
-                          {member.playerName?.trim() && (
-                            <span className="text-[11px] text-muted-foreground">
-                              ({member.playerName.trim()})
+                              ({pName})
                             </span>
                           )}
                         </li>
@@ -825,6 +1099,23 @@ export function WelcomeScreen({
 
       <HowToPlayDialog open={howToOpen} onOpenChange={setHowToOpen} />
       <ChangelogDialog open={changelogOpen} onOpenChange={setChangelogOpen} />
+      <CharacterCreatorDialog
+        open={creatorOpen}
+        onOpenChange={(nextOpen) => {
+          setCreatorOpen(nextOpen);
+          if (!nextOpen) {
+            setEditingCustomIndex(null);
+          }
+        }}
+        initialCustom={editingCustomEntry?.custom ?? null}
+        initialPlayerName={
+          editingCustomEntry?.playerName ??
+          editingCustomEntry?.custom.playerName ??
+          ""
+        }
+        mode={mode}
+        onConfirm={handleConfirmCustomCharacter}
+      />
     </div>
   );
 }

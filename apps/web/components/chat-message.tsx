@@ -61,10 +61,13 @@ type StepPart = Extract<
       | "tool-combat_disposition"
       | "tool-apply_condition"
       | "tool-remember_fact"
+      | "tool-update_npc"
       | "tool-cast_spell"
       | "tool-take_rest"
       | "tool-death_save"
-      | "tool-heal";
+      | "tool-heal"
+      | "tool-award_xp"
+      | "tool-economy_transaction";
   }
 >;
 
@@ -85,10 +88,13 @@ function isDmToolPart(part: StepPart): part is DmToolPart {
     part.type === "tool-combat_disposition" ||
     part.type === "tool-apply_condition" ||
     part.type === "tool-remember_fact" ||
+    part.type === "tool-update_npc" ||
     part.type === "tool-cast_spell" ||
     part.type === "tool-take_rest" ||
     part.type === "tool-death_save" ||
-    part.type === "tool-heal"
+    part.type === "tool-heal" ||
+    part.type === "tool-award_xp" ||
+    part.type === "tool-economy_transaction"
   );
 }
 
@@ -663,10 +669,13 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
     part.type === "tool-combat_disposition" ||
     part.type === "tool-apply_condition" ||
     part.type === "tool-remember_fact" ||
+    part.type === "tool-update_npc" ||
     part.type === "tool-cast_spell" ||
     part.type === "tool-take_rest" ||
     part.type === "tool-death_save" ||
-    part.type === "tool-heal"
+    part.type === "tool-heal" ||
+    part.type === "tool-award_xp" ||
+    part.type === "tool-economy_transaction"
   );
 }
 

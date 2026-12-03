@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  advanceCombatTurn,
   createAguasQuietasInitialState,
   getConditionsEffects,
   reduceEvents,
@@ -284,9 +285,17 @@ describe('SRD 5.2.1 conditions, exhaustion, resistances, concentration & temp HP
     expect(cancelledRes.damageRelation).toBe('normal');
     expect(cancelledRes.damageApplied).toBe(4);
 
+    // Advance turn to Scout then back to Kael for next Action
+    const cToScout = advanceCombatTurn(cancelledRes.nextState, { sceneId: 'escena_01_orilla' }, makeFixedContext([]));
+    expect(cToScout.ok).toBe(true);
+    if (!cToScout.ok) return;
+    const cToKael = advanceCombatTurn(cToScout.nextState, { sceneId: 'escena_01_orilla' }, makeFixedContext([]));
+    expect(cToKael.ok).toBe(true);
+    if (!cToKael.ok) return;
+
     // 2. Test pure slashing resistance on Scout: longsword 1d8+1 (Kael STR +1) -> 1d8=6 => 7 raw -> floor(7/2)=3
     const resistRes = resolveCombatAttack(
-      cancelledRes.nextState,
+      cToKael.nextState,
       {
         sceneId: 'escena_01_orilla',
         attackerId: 'pc_kael',
@@ -332,8 +341,16 @@ describe('SRD 5.2.1 conditions, exhaustion, resistances, concentration & temp HP
     expect(meleeVsProne.damageRelation).toBe('resistant');
     expect(meleeVsProne.damageApplied).toBe(2);
 
+    // Advance turn Scout -> Kael -> Scout before Scout's next Action
+    const mToKael = advanceCombatTurn(meleeVsProne.nextState, { sceneId: 'escena_01_orilla' }, makeFixedContext([]));
+    expect(mToKael.ok).toBe(true);
+    if (!mToKael.ok) return;
+    const mToScout = advanceCombatTurn(mToKael.nextState, { sceneId: 'escena_01_orilla' }, makeFixedContext([]));
+    expect(mToScout.ok).toBe(true);
+    if (!mToScout.ok) return;
+
     const rangedVsProne = resolveCombatAttack(
-      meleeVsProne.nextState,
+      mToScout.nextState,
       {
         sceneId: 'escena_01_orilla',
         attackerId: 'scout_1',
@@ -407,9 +424,14 @@ describe('SRD 5.2.1 conditions, exhaustion, resistances, concentration & temp HP
       expect(blockedAttack.code).toBe('ATTACKER_INCAPACITATED');
     }
 
+    // Advance turn to Scout so Scout has a fresh Action for auto-crit
+    const pToScout = advanceCombatTurn(paralyzedKael.nextState, { sceneId: 'escena_01_orilla' }, makeFixedContext([]));
+    expect(pToScout.ok).toBe(true);
+    if (!pToScout.ok) return;
+
     // Scout hits paralyzed Kael with melee -> adv ([4, 15]) + non-nat20 auto-crit -> doubles 1d6+2 to 2d6+2!
     const autoCrit = resolveCombatAttack(
-      paralyzedKael.nextState,
+      pToScout.nextState,
       {
         sceneId: 'escena_01_orilla',
         attackerId: 'scout_1',

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  advanceCombatTurn,
   createAguasQuietasInitialState,
   createDefaultAuthority,
   getSpellcastingStats,
@@ -195,9 +196,19 @@ describe('5e-full spellcasting (resolveCastSpell)', () => {
     expect(cast1.slotPoolAfter).toEqual({ current: 1, max: 2 });
     expect(cast1.nextState.characters.pc_seraphina?.spellSlots['1']?.current).toBe(1);
 
+    // Cycle turns back to Seraphina for next Action
+    let stateForCast2 = cast1.nextState;
+    for (let i = 0; i < 3; i += 1) {
+      const adv = advanceCombatTurn(stateForCast2, { sceneId: initial.sceneId }, makeFixedCtx([]));
+      expect(adv.ok).toBe(true);
+      if (!adv.ok) return;
+      events.push(adv.event);
+      stateForCast2 = adv.nextState;
+    }
+
     // 2nd cast: magic-missile auto-hit (3 darts: 4+1, 2+1, 1+1 = 10 force)
     const cast2 = resolveCastSpell(
-      cast1.nextState,
+      stateForCast2,
       {
         sceneId: initial.sceneId,
         casterId: 'pc_seraphina',
@@ -213,9 +224,19 @@ describe('5e-full spellcasting (resolveCastSpell)', () => {
     expect(cast2.damageApplied).toBe(10);
     expect(cast2.nextState.characters.pc_seraphina?.spellSlots['1']?.current).toBe(0);
 
+    // Cycle turns back to Seraphina so slot check triggers NO_SPELL_SLOTS (not ACTION_ALREADY_USED)
+    let stateForCast3 = cast2.nextState;
+    for (let i = 0; i < 3; i += 1) {
+      const adv = advanceCombatTurn(stateForCast3, { sceneId: initial.sceneId }, makeFixedCtx([]));
+      expect(adv.ok).toBe(true);
+      if (!adv.ok) return;
+      events.push(adv.event);
+      stateForCast3 = adv.nextState;
+    }
+
     // 3rd cast: no level-1 slots remaining -> NO_SPELL_SLOTS
     const cast3 = resolveCastSpell(
-      cast2.nextState,
+      stateForCast3,
       {
         sceneId: initial.sceneId,
         casterId: 'pc_seraphina',
@@ -263,9 +284,18 @@ describe('5e-full spellcasting (resolveCastSpell)', () => {
     if (!bless.ok) return;
     expect(bless.nextState.characters.pc_seraphina?.concentratingOn).toBe('Bendición');
 
+    // Cycle turns back to Seraphina before guidance
+    let sGuidance = bless.nextState;
+    for (let i = 0; i < 3; i += 1) {
+      const adv = advanceCombatTurn(sGuidance, { sceneId: initial.sceneId }, makeFixedCtx([]));
+      expect(adv.ok).toBe(true);
+      if (!adv.ok) return;
+      sGuidance = adv.nextState;
+    }
+
     // Cast guidance (replaces concentration)
     const guidance = resolveCastSpell(
-      bless.nextState,
+      sGuidance,
       { sceneId: initial.sceneId, casterId: 'pc_seraphina', spellId: 'guidance' },
       makeFixedCtx([]),
     );
@@ -273,9 +303,18 @@ describe('5e-full spellcasting (resolveCastSpell)', () => {
     if (!guidance.ok) return;
     expect(guidance.nextState.characters.pc_seraphina?.concentratingOn).toBe('Guía');
 
+    // Cycle turns back to Seraphina before burning-hands
+    let sBh = guidance.nextState;
+    for (let i = 0; i < 3; i += 1) {
+      const adv = advanceCombatTurn(sBh, { sceneId: initial.sceneId }, makeFixedCtx([]));
+      expect(adv.ok).toBe(true);
+      if (!adv.ok) return;
+      sBh = adv.nextState;
+    }
+
     // Cast burning-hands: target rolls 15 >= DC 13 (saves), 3d6 = 5+4+2 = 11 -> half = 5
     const bh = resolveCastSpell(
-      guidance.nextState,
+      sBh,
       {
         sceneId: initial.sceneId,
         casterId: 'pc_seraphina',

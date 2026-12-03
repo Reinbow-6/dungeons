@@ -27,3 +27,4 @@ data/packs/
 
 # Local reference repository (external MIT project, not part of this monorepo)
 taleweaver/
+repos/

@@ -14,12 +14,14 @@ export interface TtsSpeakRequest {
   model?: TtsModelId | string;
   voice?: string;
   speed?: number;
+  speakerVoices?: Record<string, string>;
 }
 
 export interface UseTtsPlayerDefaults {
   model?: TtsModelId | string;
   voice?: string;
   speed?: number;
+  speakerVoices?: Record<string, string>;
 }
 
 export interface UseTtsPlayerResult {
@@ -46,6 +48,7 @@ export function useTtsPlayer(
   const defaultModel = defaults?.model ?? DEFAULT_TTS_MODEL;
   const defaultVoice = defaults?.voice ?? "default";
   const defaultSpeed = defaults?.speed ?? 1.0;
+  const defaultSpeakerVoices = defaults?.speakerVoices;
 
   const revokeObjectUrl = React.useCallback(() => {
     if (objectUrlRef.current) {
@@ -106,6 +109,12 @@ export function useTtsPlayer(
       const requestedSpeed = request.speed ?? defaultSpeed;
 
       try {
+        const resolvedSpeakerVoices =
+          request.speakerVoices ?? defaultSpeakerVoices;
+        const hasSpeakerVoices =
+          resolvedSpeakerVoices &&
+          Object.keys(resolvedSpeakerVoices).length > 0;
+
         const res = await fetch("/api/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -114,6 +123,7 @@ export function useTtsPlayer(
             model: request.model ?? defaultModel,
             voice: request.voice ?? defaultVoice,
             speed: requestedSpeed,
+            ...(hasSpeakerVoices ? { speakerVoices: resolvedSpeakerVoices } : {}),
           }),
           signal: controller.signal,
         });
@@ -233,7 +243,14 @@ export function useTtsPlayer(
         }
       }
     },
-    [defaultModel, defaultSpeed, defaultVoice, revokeObjectUrl, teardownMedia],
+    [
+      defaultModel,
+      defaultSpeakerVoices,
+      defaultSpeed,
+      defaultVoice,
+      revokeObjectUrl,
+      teardownMedia,
+    ],
   );
 
   React.useEffect(() => {

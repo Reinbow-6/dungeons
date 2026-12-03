@@ -24,7 +24,12 @@ import {
   type StreamSpeed,
   useAppSettings,
 } from "@/lib/settings/app-settings";
-import { TTS_MODELS, type TtsModelId } from "@/lib/tts-models";
+import {
+  DEFAULT_FISH_NARRATOR_VOICE_ID,
+  TTS_MODELS,
+  VOICE_ARCHETYPES,
+  type TtsModelId,
+} from "@/lib/tts-models";
 import { cn } from "@/lib/utils";
 
 const STREAM_SPEED_OPTIONS: ReadonlyArray<{
@@ -636,6 +641,95 @@ export function SettingsPanel() {
                         updateSettings({ ttsAutoPlay: checked });
                       }}
                     />
+
+                    <div className="flex flex-col gap-2 rounded-none border border-border/60 bg-background/55 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-foreground">
+                          Casting multi-voz (Fish / Drama 3)
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {"<|speaker:0..N|>"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        Narrador principal (speaker 0) y voces de respaldo por
+                        arquetipo de NPC. Los IDs por personaje se editan en{" "}
+                        <span className="font-medium text-foreground">
+                          Diario → NPCs
+                        </span>
+                        .
+                      </p>
+
+                      <label className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-muted-foreground">
+                            Narrador (speaker 0)
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!settings.ttsEnabled}
+                            onClick={() =>
+                              updateSettings({
+                                ttsVoiceCast: {
+                                  ...settings.ttsVoiceCast,
+                                  narrator: DEFAULT_FISH_NARRATOR_VOICE_ID,
+                                },
+                              })
+                            }
+                            className="font-mono text-[10px] text-primary hover:underline"
+                          >
+                            Restaurar por defecto
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={settings.ttsVoiceCast.narrator}
+                          disabled={!settings.ttsEnabled}
+                          onChange={(e) =>
+                            updateSettings({
+                              ttsVoiceCast: {
+                                ...settings.ttsVoiceCast,
+                                narrator: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder={DEFAULT_FISH_NARRATOR_VOICE_ID}
+                          className="h-8 w-full rounded-none border border-border/70 bg-background px-2 font-mono text-[11px] text-foreground outline-none focus-visible:border-ring"
+                        />
+                      </label>
+
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {VOICE_ARCHETYPES.map((arch) => (
+                          <label
+                            key={arch.id}
+                            className="flex flex-col gap-0.5"
+                            title={arch.hintEs}
+                          >
+                            <span className="truncate text-[10px] font-medium text-muted-foreground">
+                              {arch.labelEs}
+                            </span>
+                            <input
+                              type="text"
+                              value={settings.ttsVoiceCast.archetypes[arch.id]}
+                              disabled={!settings.ttsEnabled}
+                              onChange={(e) =>
+                                updateSettings({
+                                  ttsVoiceCast: {
+                                    ...settings.ttsVoiceCast,
+                                    archetypes: {
+                                      ...settings.ttsVoiceCast.archetypes,
+                                      [arch.id]: e.target.value,
+                                    },
+                                  },
+                                })
+                              }
+                              placeholder="ID Fish Audio (opcional)"
+                              className="h-7 w-full rounded-none border border-border/70 bg-background px-2 font-mono text-[10px] text-foreground outline-none focus-visible:border-ring"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}

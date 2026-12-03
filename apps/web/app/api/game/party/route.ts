@@ -3,31 +3,56 @@ import {
   addPartyMember,
   createRng,
   removePartyMember,
+  type Character,
 } from "@dungeons/rules";
 import { z } from "zod";
 
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { commitEventWithRetry } from "@/lib/game/operations";
-import { createPresetCharacter } from "@/lib/game/presets";
+import {
+  createPresetCharacter,
+  resolveCustomPartyMember,
+} from "@/lib/game/presets";
 import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 
-const AddMemberBodySchema = z.object({
-  campaignId: z.string().min(1),
-  presetId: z.enum([
-    "pc_kael",
-    "pc_brenna",
-    "pc_lira",
-    "pc_seraphina",
-    "pc_theron",
-    "pc_orfeo",
-  ]),
-  playerName: z.string().trim().max(40).optional(),
-});
+const PresetIdSchema = z.enum([
+  "pc_kael",
+  "pc_brenna",
+  "pc_lira",
+  "pc_seraphina",
+  "pc_theron",
+  "pc_orfeo",
+]);
+
+const AddMemberBodySchema = z.union([
+  z
+    .object({
+      campaignId: z.string().min(1),
+      presetId: PresetIdSchema,
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      campaignId: z.string().min(1),
+      custom: z.unknown(),
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict()
+    .refine(
+      (obj) =>
+        obj.custom !== undefined &&
+        obj.custom !== null &&
+        typeof obj.custom === "object" &&
+        !Array.isArray(obj.custom),
+      "Personaje personalizado inválido.",
+    ),
+]);
 
 const RemoveMemberBodySchema = z.object({
   campaignId: z.string().min(1),
@@ -92,9 +117,29 @@ export async function POST(req: Request) {
     const firstChar = Object.values(loaded.state.characters)[0];
     const tableMode =
       firstChar?.rollAuthority === "player-declared" ? "hybrid" : "digital";
-    const character = createPresetCharacter(parsed.data.presetId, tableMode, {
-      playerName: parsed.data.playerName,
-    });
+    let character: Character;
+    if ("presetId" in parsed.data) {
+      character = createPresetCharacter(parsed.data.presetId, tableMode, {
+        playerName: parsed.data.playerName,
+      });
+    } else {
+      const resolved = resolveCustomPartyMember(
+        parsed.data.custom,
+        tableMode,
+        parsed.data.playerName,
+      );
+      if (!resolved.ok) {
+        return Response.json(
+          {
+            ok: false,
+            code: resolved.code,
+            messageEs: resolved.messageEs,
+          },
+          { status: 400 },
+        );
+      }
+      character = resolved.character;
+    }
 
     const result = addPartyMember(
       loaded.state,

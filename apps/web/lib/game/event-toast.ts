@@ -296,6 +296,113 @@ export function formatGameEventToast(event: GameEvent): ToastInput {
       };
     }
 
+    case "NPC_UPDATED": {
+      const name = readString(payload, "name") ?? event.actor ?? "NPC";
+      const created = Boolean(payload.created);
+      const affinity = readNumber(payload, "affinity") ?? 0;
+      const affinitySign = affinity > 0 ? `+${affinity}` : `${affinity}`;
+      const addedMemory = readString(payload, "addedMemory");
+      return {
+        tone: affinity >= 2 ? "emerald" : affinity <= -2 ? "rose" : "amber",
+        title: created ? `NPC registrado · ${name}` : `Vínculo actualizado · ${name}`,
+        description: `Afinidad ${affinitySign}${addedMemory ? ` · ${addedMemory}` : ""}`,
+        meta,
+      };
+    }
+
+    case "XP_AWARDED": {
+      const amount = readNumber(payload, "amount");
+      const reason = readString(payload, "reason");
+      return {
+        title:
+          amount !== undefined
+            ? `+${amount} PX otorgados`
+            : "Experiencia otorgada",
+        description: reason ?? "Progresión del grupo actualizada.",
+        tone: "emerald",
+        meta,
+      };
+    }
+
+    case "CHARACTER_LEVELED_UP": {
+      const actorName = readString(payload, "actorName") ?? event.actor;
+      const levelAfter = readNumber(payload, "levelAfter");
+      const hpGained = readNumber(payload, "hpGained");
+      return {
+        title:
+          levelAfter !== undefined
+            ? `¡${actorName} subió a nivel ${levelAfter}!`
+            : `¡${actorName} subió de nivel!`,
+        description:
+          hpGained !== undefined ? `+${hpGained} PG máximos` : undefined,
+        tone: "amber",
+        meta,
+      };
+    }
+
+    case "CURRENCY_CHANGED": {
+      const goldDelta = readNumber(payload, "goldDelta");
+      const goldAfter = readNumber(payload, "goldAfter");
+      const reason = readString(payload, "reason");
+      const title =
+        goldDelta !== undefined
+          ? goldDelta >= 0
+            ? `+${goldDelta} po recibidas`
+            : `-${Math.abs(goldDelta)} po gastadas`
+          : "Oro actualizado";
+      const descParts = [
+        goldAfter !== undefined ? `Saldo: ${goldAfter} po` : undefined,
+        reason,
+      ].filter(Boolean);
+      return {
+        title,
+        description: descParts.length > 0 ? descParts.join(" · ") : undefined,
+        tone: goldDelta !== undefined && goldDelta < 0 ? "amber" : "emerald",
+        meta,
+      };
+    }
+
+    case "TRADE_COMPLETED": {
+      const action = readString(payload, "action");
+      const itemName = readString(payload, "itemName", "itemId") ?? "Objeto";
+      const quantity = readNumber(payload, "quantity") ?? 1;
+      const totalGold = readNumber(payload, "totalGold");
+      const goldAfter = readNumber(payload, "goldAfter");
+      const isSell = action === "sell";
+      const descParts = [
+        totalGold !== undefined
+          ? `${isSell ? "+" : "-"}${totalGold} po`
+          : undefined,
+        goldAfter !== undefined ? `Saldo ${goldAfter} po` : undefined,
+      ].filter(Boolean);
+      return {
+        title: `${isSell ? "Venta" : "Compra"}: ${quantity}× ${itemName}`,
+        description: descParts.length > 0 ? descParts.join(" · ") : undefined,
+        tone: isSell ? "emerald" : "amber",
+        meta,
+      };
+    }
+
+    case "EQUIPMENT_CHANGED": {
+      const itemName = readString(payload, "itemName", "itemId") ?? "Equipo";
+      const equipped = readBoolean(payload, "equipped");
+      const acBefore = readNumber(payload, "acBefore");
+      const acAfter = readNumber(payload, "acAfter");
+      const acDiff =
+        acBefore !== undefined && acAfter !== undefined && acAfter !== acBefore
+          ? `CA ${acBefore} → ${acAfter}`
+          : undefined;
+      return {
+        title:
+          equipped === false
+            ? `Desequipado: ${itemName}`
+            : `Equipado: ${itemName}`,
+        description: acDiff ?? readString(payload, "actorName"),
+        tone: "neutral",
+        meta,
+      };
+    }
+
     case "ROLLBACK": {
       const targetSeq = readNumber(payload, "targetSeq");
       return {

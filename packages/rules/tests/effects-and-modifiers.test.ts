@@ -335,6 +335,7 @@ describe('SourcedModifiers, declarative predicates, stacking & ActiveEffects lif
     ).toHaveLength(0);
 
     // 3. Cast Hold Person (failed WIS save d20=3) -> enemy gets linkedCondition 'paralyzed'
+    // Bypass action limit in this modifier-stacking fixture before Shield's turn-start expiry check
     const holdRes = resolveCastSpell(
       advAtk.nextState,
       {
@@ -342,6 +343,7 @@ describe('SourcedModifiers, declarative predicates, stacking & ActiveEffects lif
         casterId: 'pc_seraphina',
         spellId: 'hold-person',
         targetId: enemyId,
+        actionCost: 'free',
       },
       makeFixedCtx([3]),
     );
@@ -360,6 +362,7 @@ describe('SourcedModifiers, declarative predicates, stacking & ActiveEffects lif
         casterId: 'pc_seraphina',
         spellId: 'bless',
         targetId: 'pc_kael',
+        actionCost: 'free',
       },
       makeFixedCtx([]),
     );

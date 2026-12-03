@@ -18,6 +18,9 @@ export function createHealTool(rt: DmToolRuntime) {
         source: z.enum(["potion", "medicine_stabilize", "feature"]),
         itemId: z.string().min(1).optional(),
         diceExpression: z.string().min(1).optional(),
+        actionCost: z
+          .enum(["action", "bonus_action", "reaction", "free"])
+          .optional(),
         reason: z.string().min(1),
       })
       .strict(),

@@ -2,13 +2,17 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   AGUAS_QUIETAS_PACK,
+  canCharacterLevelUp,
   computeMacroStoryArc,
   computeTensionMeter,
   deriveTurnContext,
   getAdventureProgress,
   getCheckModifier,
   getEffectiveAc,
+  getNpcAffinityLabelEs,
   getSpellcastingStats,
+  getXpForNextLevel,
+  isNpcPresentInCurrentScene,
   selectActiveNpcMinds,
   selectLorebookEntries,
   selectMentionActivatedMemories,
@@ -20,6 +24,7 @@ import {
 } from "@dungeons/rules";
 
 import { createApplyConditionTool } from "@/agent/tools/apply-condition";
+import { createAwardXpTool } from "@/agent/tools/award-xp";
 import { createCastSpellTool } from "@/agent/tools/cast-spell";
 import { createCombatAttackTool } from "@/agent/tools/combat-attack";
 import { createCombatDispositionTool } from "@/agent/tools/combat-disposition";
@@ -28,6 +33,7 @@ import { createCombatNextTurnTool } from "@/agent/tools/combat-next-turn";
 import { createCombatStartTool } from "@/agent/tools/combat-start";
 import { createDeathSaveTool } from "@/agent/tools/death-save";
 import { declareCheckTool } from "@/agent/tools/declare-check";
+import { createEconomyTransactionTool } from "@/agent/tools/economy-transaction";
 import { createHealTool } from "@/agent/tools/heal";
 import { createInventoryTool } from "@/agent/tools/inventory";
 import { createInvestigateTool } from "@/agent/tools/investigate";
@@ -40,6 +46,7 @@ import type { DmToolRuntime } from "@/agent/tools/runtime";
 import { createSuggestActionsTool } from "@/agent/tools/suggest-actions";
 import { createTakeRestTool } from "@/agent/tools/take-rest";
 import { createTransitionSceneTool } from "@/agent/tools/transition-scene";
+import { createUpdateNpcTool } from "@/agent/tools/update-npc";
 import { sanitizeUntrustedText } from "@/lib/ai/prompt-safety";
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
 import { askUser } from "@/tools/ask_user";
@@ -218,7 +225,7 @@ export function buildDmDynamicTurnContext(
           ? char.inventory
               .map(
                 (i) =>
-                  `${sanitizeUntrustedText(i.name, 80)} [${i.itemId}] x${i.quantity}`,
+                  `${sanitizeUntrustedText(i.name, 80)} [${i.itemId}] x${i.quantity}${i.equipped ? " (equipado)" : ""}`,
               )
               .join(", ")
           : "vacío";
@@ -278,12 +285,27 @@ export function buildDmDynamicTurnContext(
           : `${char.ac}`;
       const extrasHpStr =
         extrasHp.length > 0 ? ` | ${extrasHp.join(" | ")}` : "";
+      const xpCurrent = char.xp ?? 0;
+      const nextLevelXp = getXpForNextLevel(char.level);
+      const readyToLevel = canCharacterLevelUp(char);
+      const xpSummary =
+        nextLevelXp !== null
+          ? `${xpCurrent}/${nextLevelXp} PX${readyToLevel ? " [SUBIDA DISPONIBLE]" : ""}`
+          : `${xpCurrent} PX (Nv. máx)`;
+      const goldSummary = `${char.gold ?? 0} po`;
+      const featuresSummary =
+        char.features && char.features.length > 0
+          ? char.features
+              .map((f) => sanitizeUntrustedText(f.nameEs, 60))
+              .join(", ")
+          : null;
 
       return [
-        `- **${safeName}** (actorId: \`${char.id}\`, ${char.species}, ${char.className} Nv.${char.level}${safePlayer})`,
+        `- **${safeName}** (actorId: \`${char.id}\`, ${char.species}, ${char.className} Nv.${char.level} · ${xpSummary} · ${goldSummary}${safePlayer})`,
         `  - PG: ${char.hp.current}/${char.hp.max} | CA: ${acLabel} | DG: ${hitDiceText} | Cond: ${cond}${extrasHpStr}`,
         ...(deathSavesLine ? [deathSavesLine] : []),
         ...(spellLine ? [spellLine] : []),
+        ...(featuresSummary ? [`  - Rasgos y dotes: ${featuresSummary}`] : []),
         `  - \`rollAuthority\`: \`${char.rollAuthority}\` (${char.rollAuthority === "player-declared" ? "MODO HÍBRIDO: usá `declare_check` (y `purpose: \"investigate\"` para buscar pistas)" : "MODO DIGITAL: usá `resolve_check` o `investigate`"})`,
         `  - Competencias clave: ${mods}`,
         `  - Inventario: ${inv}`,
@@ -344,13 +366,20 @@ export function buildDmDynamicTurnContext(
               effAc.effectiveAc !== c.ac
                 ? `${effAc.effectiveAc} (base ${c.ac})`
                 : `${c.ac}`;
+            if (c.reactionUsed && !isTurn) {
+              extras.push("Reacción usada");
+            }
             const extrasStr = extras.length > 0 ? ` | ${extras.join(" · ")}` : "";
             return `- ${idx + 1}. **${sanitizeUntrustedText(c.name, 80)}** (id: \`${c.id}\`, ${roleLabel})${statusTag} — Ini ${c.initiative} | PG ${c.hp.current}/${c.hp.max} | CA ${acLabel}${extrasStr}\n  - Ataques: ${attacksList || "ninguno"}`;
           })
           .join("\n");
 
+        const econLine = currentTurn
+          ? `\n- **Economía turno actual:** Acción ${currentTurn.actionUsed ? "usada" : "libre"} · Adicional ${currentTurn.bonusActionUsed ? "usada" : "libre"} · Reacción ${currentTurn.reactionUsed ? "usada" : "libre"} · Mov ${currentTurn.movementRemaining ?? currentTurn.speed ?? 30} pies`
+          : "";
+
         return `\n### Combate activo (Ronda ${activeCombat.round})
-- **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)` : "ninguno"}
+- **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)` : "ninguno"}${econLine}
 ${rows}
 `;
       })()
@@ -430,6 +459,29 @@ ${rows}
           .join("\n")}\n`
       : "";
 
+  const presentSceneNpcs = Object.values(state.npcs ?? {}).filter((npc) =>
+    isNpcPresentInCurrentScene(npc, state, pack),
+  );
+  const sceneNpcStateBlock =
+    presentSceneNpcs.length > 0
+      ? `\n### Vínculo y recuerdos de NPCs en la escena actual\n${presentSceneNpcs
+          .map((npc) => {
+            const safeName = sanitizeUntrustedText(npc.name, 80);
+            const safeRole = sanitizeUntrustedText(npc.roleEs || "NPC", 80);
+            const affinitySign =
+              npc.affinity > 0 ? `+${npc.affinity}` : `${npc.affinity}`;
+            const memoriesText =
+              npc.memories.length > 0
+                ? npc.memories
+                    .slice(-5)
+                    .map((m) => sanitizeUntrustedText(m, 140))
+                    .join(" | ")
+                : "Sin recuerdos específicos aún.";
+            return `- **${safeName}** (${safeRole}, id: \`${npc.id}\`) · Afinidad: ${affinitySign} (${getNpcAffinityLabelEs(npc.affinity)}) · Recuerdos: ${memoriesText}`;
+          })
+          .join("\n")}\n`
+      : "";
+
   const closedSessions = (memoryContext?.sessionSummaries ?? []).filter(
     (s) => s.summary.trim().length > 0,
   );
@@ -489,7 +541,7 @@ ${cluesText}
 
 ### Personajes en escena
 ${charactersText}
-${partyFocusBlock}${combatText}${npcMindsBlock}${lorebookBlock}${recapsBlock}${memoryBlock}${digestBlock}
+${partyFocusBlock}${combatText}${npcMindsBlock}${sceneNpcStateBlock}${lorebookBlock}${recapsBlock}${memoryBlock}${digestBlock}
 ### Últimos eventos activos en \`event_log\`
 ${eventsText}
 `;
@@ -616,10 +668,13 @@ export function createDmTools(rt: DmToolRuntime) {
     combat_disposition: createCombatDispositionTool(rt),
     apply_condition: createApplyConditionTool(rt),
     remember_fact: createRememberFactTool(rt),
+    update_npc: createUpdateNpcTool(rt),
     cast_spell: createCastSpellTool(rt),
     take_rest: createTakeRestTool(rt),
     death_save: createDeathSaveTool(rt),
     heal: createHealTool(rt),
+    award_xp: createAwardXpTool(rt),
+    economy_transaction: createEconomyTransactionTool(rt),
     suggest_actions: createSuggestActionsTool(),
     ask_user: askUser,
   };

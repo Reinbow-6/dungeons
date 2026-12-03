@@ -224,8 +224,48 @@ export const InventoryItemSchema = z.object({
   itemId: z.string().min(1),
   name: z.string().min(1),
   quantity: z.number().int().min(0),
+  equipped: z.boolean().optional(),
 });
 export type InventoryItem = z.infer<typeof InventoryItemSchema>;
+
+export const CharacterClassIdSchema = z.enum([
+  'fighter',
+  'ranger',
+  'rogue',
+  'cleric',
+  'wizard',
+  'bard',
+]);
+export type CharacterClassId = z.infer<typeof CharacterClassIdSchema>;
+
+export const CharacterSpeciesIdSchema = z.enum([
+  'human',
+  'wood_elf',
+  'high_elf',
+  'hill_dwarf',
+  'half_elf',
+  'halfling',
+  'dragonborn',
+  'tiefling',
+]);
+export type CharacterSpeciesId = z.infer<typeof CharacterSpeciesIdSchema>;
+
+export const CharacterFeatureSourceSchema = z.enum([
+  'class',
+  'species',
+  'feat',
+  'background',
+]);
+export type CharacterFeatureSource = z.infer<typeof CharacterFeatureSourceSchema>;
+
+export const CharacterFeatureSchema = z.object({
+  id: z.string().min(1),
+  nameEs: z.string().min(1),
+  source: CharacterFeatureSourceSchema,
+  level: z.number().int().min(1).max(20),
+  descriptionEs: z.string().min(1),
+});
+export type CharacterFeature = z.infer<typeof CharacterFeatureSchema>;
 
 export const SpellSlotPoolSchema = z.object({
   current: z.number().int().min(0),
@@ -255,8 +295,13 @@ export const CharacterSchema = z.object({
   name: z.string().min(1),
   playerName: z.string().trim().min(1).max(40).optional(),
   species: z.string().min(1),
+  speciesId: CharacterSpeciesIdSchema.optional(),
   className: z.string().min(1),
+  classId: CharacterClassIdSchema.optional(),
+  backgroundEs: z.string().min(1).optional(),
   level: z.number().int().min(1).max(20),
+  xp: z.number().int().min(0).optional(),
+  gold: z.number().int().min(0).optional(),
   abilities: AbilitiesBlockSchema,
   skillProficiencies: z.record(SkillSchema, ProficiencyTierSchema),
   savingThrowProficiencies: z.array(AbilitySchema),
@@ -270,6 +315,8 @@ export const CharacterSchema = z.object({
   conditions: z.array(Condition5eSchema),
   exhaustionLevel: z.number().int().min(0).max(6).default(0),
   inventory: z.array(InventoryItemSchema),
+  equippedArmorId: z.string().min(1).nullable().optional(),
+  shieldEquipped: z.boolean().optional(),
   spellSlots: z.record(z.string(), SpellSlotPoolSchema),
   spellcastingAbility: AbilitySchema.optional(),
   knownSpells: z.array(z.string().min(1)).optional(),
@@ -277,11 +324,25 @@ export const CharacterSchema = z.object({
   deathSaves: DeathSavesSchema.optional(),
   concentratingOn: z.string().nullable(),
   resistances: z.array(z.string().min(1)).optional(),
+  features: z.array(CharacterFeatureSchema).optional(),
   activeEffects: z.array(ActiveEffectSchema).optional(),
   authority: CharacterAuthoritySchema,
   rollAuthority: RollAuthoritySchema,
 });
 export type Character = z.infer<typeof CharacterSchema>;
+
+export const CombatActionCostSchema = z.enum([
+  'action',
+  'bonus_action',
+  'reaction',
+  'free',
+]);
+export type CombatActionCost = z.infer<typeof CombatActionCostSchema>;
+
+export type ActionEconomyErrorCode =
+  | 'ACTION_ALREADY_USED'
+  | 'BONUS_ACTION_ALREADY_USED'
+  | 'REACTION_ALREADY_USED';
 
 export const CombatantKindSchema = z.enum(['pc', 'enemy', 'ally', 'neutral']);
 export type CombatantKind = z.infer<typeof CombatantKindSchema>;
@@ -301,7 +362,14 @@ export const CombatantSchema = z.object({
   kind: CombatantKindSchema,
   actorId: z.string().min(1).optional(),
   creatureId: z.string().min(1).optional(),
+  cr: z.number().nonnegative().optional(),
+  xp: z.number().int().min(0).optional(),
   initiative: z.number().int(),
+  speed: z.number().int().min(0).optional(),
+  actionUsed: z.boolean().optional(),
+  bonusActionUsed: z.boolean().optional(),
+  reactionUsed: z.boolean().optional(),
+  movementRemaining: z.number().int().min(0).optional(),
   hp: z.object({
     current: z.number().int().min(0),
     max: z.number().int().min(1),
@@ -361,6 +429,33 @@ export const TurnPhaseSchema = z.enum([
 ]);
 export type TurnPhase = z.infer<typeof TurnPhaseSchema>;
 
+export const NpcDispositionSchema = z.enum(['friendly', 'neutral', 'hostile']);
+export type NpcDisposition = z.infer<typeof NpcDispositionSchema>;
+
+export const NpcVoiceArchetypeSchema = z.enum([
+  'authority',
+  'elder',
+  'rogue',
+  'creature',
+  'merchant',
+]);
+export type NpcVoiceArchetype = z.infer<typeof NpcVoiceArchetypeSchema>;
+
+export const NpcProfileStateSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  roleEs: z.string().default(''),
+  disposition: NpcDispositionSchema.default('neutral'),
+  affinity: z.number().int().min(-5).max(5).default(0),
+  voiceArchetype: NpcVoiceArchetypeSchema.optional(),
+  voiceId: z.string().optional(),
+  sceneIds: z.array(z.string().min(1)).default([]),
+  encountered: z.boolean().default(false),
+  memories: z.array(z.string().min(1)).default([]),
+  lastUpdatedSeq: z.number().int().nonnegative().optional(),
+});
+export type NpcProfileState = z.infer<typeof NpcProfileStateSchema>;
+
 export interface GameState {
   campaignId: string;
   sessionId: string;
@@ -375,4 +470,5 @@ export interface GameState {
   unlockedClues: Record<string, string[]>;
   scenes: Record<string, SceneDefinition>;
   combat?: CombatState | null;
+  npcs?: Record<string, NpcProfileState>;
 }

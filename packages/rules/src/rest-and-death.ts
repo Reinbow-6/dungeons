@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  consumeCombatActionEconomy,
+  validateCombatActionEconomy,
+} from './combat.js';
 import { collectRestPurge } from './effects.js';
 import {
   applyDelta,
@@ -18,8 +22,11 @@ import {
   RulesError,
 } from './rng.js';
 import {
+  CombatActionCostSchema,
   VisibilitySchema,
+  type ActionEconomyErrorCode,
   type Character,
+  type CombatActionCost,
   type DeathSaves,
   type GameState,
   type HitDieType,
@@ -830,6 +837,7 @@ export const ResolveHealInputSchema = z
     source: z.enum(['potion', 'medicine_stabilize', 'feature']),
     itemId: z.string().min(1).optional(),
     diceExpression: z.string().min(1).optional(),
+    actionCost: CombatActionCostSchema.optional(),
     reason: z.string().min(1),
     visibility: VisibilitySchema.optional(),
   })
@@ -843,7 +851,8 @@ export type HealErrorCode =
   | 'ALREADY_DEAD'
   | 'ITEM_NOT_FOUND'
   | 'NOT_DYING'
-  | 'INVALID_DICE_EXPRESSION';
+  | 'INVALID_DICE_EXPRESSION'
+  | ActionEconomyErrorCode;
 
 export type ResolveHealResult =
   | {
@@ -921,6 +930,29 @@ export function resolveHeal(
       code: 'ALREADY_DEAD',
       messageEs: `${target.name} ya murió (3 fallos de salvación contra la muerte) y no puede ser curado ni estabilizado por medios ordinarios.`,
     };
+  }
+
+  const activeCombat = state.combat?.active ? state.combat : null;
+  const actionCost: CombatActionCost =
+    input.actionCost ??
+    (input.source === 'medicine_stabilize' ? 'action' : 'bonus_action');
+  const actorCombatantIdx = activeCombat
+    ? activeCombat.combatants.findIndex(
+        (c) => c.actorId === actor.id || c.id === actor.id,
+      )
+    : -1;
+  if (activeCombat && actorCombatantIdx >= 0) {
+    const econCheck = validateCombatActionEconomy(
+      activeCombat.combatants[actorCombatantIdx]!,
+      actionCost,
+    );
+    if (!econCheck.ok) {
+      return {
+        ok: false,
+        code: econCheck.code,
+        messageEs: econCheck.messageEs,
+      };
+    }
   }
 
   const hpBefore = target.hp.current;
@@ -1069,6 +1101,42 @@ export function resolveHeal(
     }
   }
 
+  if (activeCombat && actorCombatantIdx >= 0) {
+    const nextCombat = {
+      active: activeCombat.active,
+      round: activeCombat.round,
+      turnIndex: activeCombat.turnIndex,
+      combatants: activeCombat.combatants.map((c) => ({
+        ...c,
+        hp: { ...c.hp },
+        attacks: c.attacks.map((a) => ({ ...a })),
+        vulnerabilities: [...c.vulnerabilities],
+        immunities: [...c.immunities],
+        ...(c.resistances ? { resistances: [...c.resistances] } : {}),
+        ...(c.conditions ? { conditions: [...c.conditions] } : {}),
+      })),
+    };
+    consumeCombatActionEconomy(
+      nextCombat.combatants[actorCombatantIdx]!,
+      actionCost,
+    );
+    const targetCombatant = nextCombat.combatants.find(
+      (c) => c.actorId === target.id || c.id === target.id,
+    );
+    if (targetCombatant) {
+      targetCombatant.hp.current = Math.min(targetCombatant.hp.max, hpAfter);
+      if (hpAfter > 0) {
+        targetCombatant.defeated = false;
+        if (hpBefore === 0 && targetCombatant.conditions) {
+          targetCombatant.conditions = targetCombatant.conditions.filter(
+            (cond) => cond !== 'unconscious',
+          );
+        }
+      }
+    }
+    stateDelta.combat = nextCombat;
+  }
+
   const nextSeq = state.lastSeq + 1;
   const event: GameEvent = {
     id: ctx.createId(),
@@ -1088,6 +1156,7 @@ export function resolveHeal(
       targetId: target.id,
       targetName: target.name,
       source: input.source,
+      actionCost,
       reason: input.reason,
       hpBefore,
       hpAfter,

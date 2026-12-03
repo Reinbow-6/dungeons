@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
-import { CHARACTER_PRESETS } from "@/lib/game/presets";
+import {
+  CHARACTER_PRESETS,
+  type PartyMemberSpec,
+  resolveCustomPartyMember,
+} from "@/lib/game/presets";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -171,19 +175,33 @@ const PresetIdSchema = z.enum([
   "pc_orfeo",
 ]);
 
+const PartyMemberBodySchema = z.union([
+  z
+    .object({
+      presetId: PresetIdSchema,
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      custom: z.unknown(),
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict()
+    .refine(
+      (obj) =>
+        obj.custom !== undefined &&
+        obj.custom !== null &&
+        typeof obj.custom === "object" &&
+        !Array.isArray(obj.custom),
+      "Personaje personalizado inválido.",
+    ),
+]);
+
 const CreateCampaignBodySchema = z.object({
   adventureId: z.string().trim().min(1).max(80).optional(),
   presetId: PresetIdSchema.default("pc_kael"),
-  party: z
-    .array(
-      z.object({
-        presetId: PresetIdSchema,
-        playerName: z.string().trim().max(40).optional(),
-      }),
-    )
-    .min(1)
-    .max(5)
-    .optional(),
+  party: z.array(PartyMemberBodySchema).min(1).max(5).optional(),
   mode: z.enum(["digital", "hybrid"]).default("digital"),
   ruleset: z.enum(["5e-lite", "5e-full"]).optional(),
   title: z.string().min(1).max(80).optional(),
@@ -222,17 +240,61 @@ export async function POST(req: Request) {
     );
   }
 
+  let normalizedParty: PartyMemberSpec[] | undefined;
   if (parsed.data.party) {
-    const uniqueIds = new Set(parsed.data.party.map((m) => m.presetId));
-    if (uniqueIds.size !== parsed.data.party.length) {
-      return withGuestCookie(
-        {
-          error: "No podés repetir el mismo personaje dentro de la mesa local.",
-          code: "INVALID_INPUT",
-        },
-        400,
-        guest.setCookieHeader,
-      );
+    const uniqueActorIds = new Set<string>();
+    normalizedParty = [];
+    for (const member of parsed.data.party) {
+      if ("presetId" in member) {
+        if (uniqueActorIds.has(member.presetId)) {
+          return withGuestCookie(
+            {
+              error: "No podés repetir el mismo personaje dentro de la mesa local.",
+              code: "INVALID_INPUT",
+            },
+            400,
+            guest.setCookieHeader,
+          );
+        }
+        uniqueActorIds.add(member.presetId);
+        const cleanPlayer = member.playerName?.trim().slice(0, 40);
+        normalizedParty.push({
+          presetId: member.presetId,
+          ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
+        });
+      } else {
+        const resolved = resolveCustomPartyMember(
+          member.custom,
+          parsed.data.mode,
+          member.playerName,
+        );
+        if (!resolved.ok) {
+          return withGuestCookie(
+            {
+              error: resolved.messageEs,
+              messageEs: resolved.messageEs,
+              code: resolved.code,
+            },
+            400,
+            guest.setCookieHeader,
+          );
+        }
+        if (uniqueActorIds.has(resolved.character.id)) {
+          return withGuestCookie(
+            {
+              error: "No podés repetir el mismo personaje dentro de la mesa local.",
+              code: "INVALID_INPUT",
+            },
+            400,
+            guest.setCookieHeader,
+          );
+        }
+        uniqueActorIds.add(resolved.character.id);
+        normalizedParty.push({
+          custom: resolved.custom,
+          ...(resolved.playerName ? { playerName: resolved.playerName } : {}),
+        });
+      }
     }
   }
 
@@ -260,7 +322,7 @@ export async function POST(req: Request) {
       guestId: guest.guestId,
       adventureId: parsed.data.adventureId,
       presetId: parsed.data.presetId,
-      party: parsed.data.party,
+      party: normalizedParty,
       mode: parsed.data.mode,
       ruleset: parsed.data.ruleset,
       title: parsed.data.title,

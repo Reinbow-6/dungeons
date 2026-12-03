@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { synthesizeSpeechWithOpenRouter, TtsError } from "@/lib/ai/tts";
-import { generateNarrativeTtsScript } from "@/lib/ai/tts-script";
+import { generateNarrativeTtsScriptWithTurns } from "@/lib/ai/tts-script";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
 import {
@@ -29,6 +29,7 @@ const TtsRequestSchema = z.object({
   modelId: z.string().trim().optional(),
   voice: z.string().trim().max(120).optional(),
   speed: z.number().finite().min(0.5).max(2.0).optional(),
+  speakerVoices: z.record(z.string().max(80), z.string().trim().max(64)).optional(),
 });
 
 function jsonWithGuestCookie(
@@ -203,14 +204,17 @@ export async function POST(req: Request) {
   }
 
   try {
-    const scriptText = await generateNarrativeTtsScript({
+    const prepared = await generateNarrativeTtsScriptWithTurns({
       text: parsed.data.text,
       modelId: requestedModelRaw,
+      narratorVoice: parsed.data.voice,
+      speakerVoices: parsed.data.speakerVoices,
       signal: req.signal,
     });
 
     const result = await synthesizeSpeechWithOpenRouter({
-      text: scriptText || parsed.data.text,
+      text: prepared.text || parsed.data.text,
+      turns: prepared.turns,
       modelId: requestedModelRaw,
       voice: parsed.data.voice,
       speed: parsed.data.speed,

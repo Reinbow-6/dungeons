@@ -283,10 +283,18 @@ describe('5e-lite combat engine', () => {
     expect(missRes.damageRolls).toEqual([]);
     expect(missRes.targetHpAfter).toBe(30);
 
+    // Cycle turns back to Kael for Round 2 before next Action
+    const toTank1 = advanceCombatTurn(missRes.nextState, { sceneId: 'escena_01_orilla' }, makeFixedContext([]));
+    expect(toTank1.ok).toBe(true);
+    if (!toTank1.ok) return;
+    const toKael2 = advanceCombatTurn(toTank1.nextState, { sceneId: 'escena_01_orilla' }, makeFixedContext([]));
+    expect(toKael2.ok).toBe(true);
+    if (!toKael2.ok) return;
+
     // 2. Kael rolls natural 20 (auto-hit even vs AC 25!) -> shortbow 1d6+3 becomes 2d6+3
     // Fixed rolls: d20=20, 2d6=[5, 6] => 5 + 6 + 3 = 14 damage
     const critRes = resolveCombatAttack(
-      missRes.nextState,
+      toKael2.nextState,
       {
         sceneId: 'escena_01_orilla',
         attackerId: 'pc_kael',

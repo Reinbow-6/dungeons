@@ -3,36 +3,69 @@
 import {
   AGUAS_QUIETAS_PACK,
   CORE_SPELLS_521,
+  STANDARD_ARMORS,
+  XP_THRESHOLDS_BY_LEVEL,
+  buildCustomCharacter,
+  canCharacterLevelUp,
   getAbilityModifier,
   getAdventureProgress,
   getCheckModifier,
   getEffectiveAc,
   getEffectiveSpeed,
+  getNpcAffinityLabelEs,
   getSpellcastingStats,
+  getXpForNextLevel,
+  isNpcPresentInCurrentScene,
+  isStandardArmorId,
+  resolveEquippedArmorId,
+  resolveShieldEquipped,
   type AdventurePack,
+  type CustomCharacterInput,
   type GameEvent,
   type GameState,
+  type NpcVoiceArchetype,
   type Skill,
 } from "@dungeons/rules";
 import {
+  ArrowUpCircleIcon,
   BookOpenIcon,
   CheckCircle2Icon,
+  CheckIcon,
   ChevronRightIcon,
+  CoinsIcon,
   CompassIcon,
+  DownloadIcon,
   HistoryIcon,
   LockIcon,
+  Maximize2Icon,
   MoonIcon,
+  PencilIcon,
+  PlusIcon,
   ShieldIcon,
   SkullIcon,
   SparklesIcon,
+  StoreIcon,
+  Trash2Icon,
   UserIcon,
   UserPlusIcon,
   UsersIcon,
+  Volume2Icon,
   XIcon,
 } from "lucide-react";
 import * as React from "react";
 
+import { CharacterCreatorDialog } from "@/components/game/character-creator-dialog";
+import { CharacterSheetDialog } from "@/components/game/character-sheet-dialog";
 import { CombatTracker } from "@/components/game/combat-tracker";
+import {
+  LevelUpDialog,
+  type LevelUpConfirmPayload,
+} from "@/components/game/level-up-dialog";
+import {
+  ShopDialog,
+  type ShopTradePayload,
+} from "@/components/game/shop-dialog";
+import { VOICE_ARCHETYPES } from "@/lib/tts-models";
 import { Button } from "@/components/ui/button";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import type {
@@ -43,6 +76,21 @@ import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 
 type SidebarTab = "ficha" | "diario" | "log";
+
+export interface EconomyActionPayload {
+  action: "buy" | "sell" | "equip" | "unequip" | "transfer";
+  actorId: string;
+  itemId?: string;
+  itemName?: string;
+  quantity?: number;
+  unitPriceGold?: number;
+  unitPrice?: number;
+  merchantName?: string;
+  targetActorId?: string;
+  amount?: number;
+  goldDelta?: number;
+  reason?: string;
+}
 
 const DISPLAY_SKILLS: Array<{ key: Skill; label: string }> = [
   { key: "perception", label: "Percepción" },
@@ -81,11 +129,19 @@ export function GameSidebar({
   showDevEventLog = false,
   onSelectActor,
   onAddPartyMember,
+  onAddCustomPartyMember,
   onRemovePartyMember,
+  onLevelUp,
+  onEconomyAction,
   onStartNewSession,
   onToggleMode,
   onRollback,
   onQuickAction,
+  onExportChronicle,
+  onAddMemoryFact,
+  onUpdateMemoryFact,
+  onDeleteMemoryFact,
+  onUpdateNpc,
 }: {
   open: boolean;
   onClose: () => void;
@@ -104,20 +160,83 @@ export function GameSidebar({
     presetId: CharacterPresetId,
     playerName?: string,
   ) => Promise<void>;
+  onAddCustomPartyMember?: (
+    custom: CustomCharacterInput,
+    playerName?: string,
+  ) => Promise<void>;
   onRemovePartyMember?: (actorId: string) => Promise<void>;
+  onLevelUp?: (payload: LevelUpConfirmPayload) => Promise<void>;
+  onEconomyAction?: (payload: EconomyActionPayload) => Promise<void>;
   onStartNewSession: () => Promise<void>;
   onToggleMode: (mode: "digital" | "hybrid") => Promise<void>;
   onRollback: (targetSeq: number) => Promise<void>;
   onQuickAction?: (prompt: string) => void;
+  onExportChronicle?: () => void;
+  onAddMemoryFact?: (input: {
+    category: "npc" | "promise" | "milestone" | "scene" | "item";
+    content: string;
+  }) => Promise<void>;
+  onUpdateMemoryFact?: (
+    factId: string,
+    updates: {
+      category?: "npc" | "promise" | "milestone" | "scene" | "item";
+      content?: string;
+    },
+  ) => Promise<void>;
+  onDeleteMemoryFact?: (factId: string) => Promise<void>;
+  onUpdateNpc?: (input: {
+    npcId?: string;
+    name?: string;
+    roleEs?: string;
+    affinity?: number;
+    affinityDelta?: number;
+    voiceArchetype?: NpcVoiceArchetype;
+    voiceId?: string;
+    addSceneId?: string;
+    addMemory?: string;
+    removeMemory?: string;
+  }) => Promise<void>;
 }) {
   const { playSound } = useSensoryUI();
   const [showAddMember, setShowAddMember] = React.useState(false);
+  const [addMode, setAddMode] = React.useState<"preset" | "custom">("preset");
   const [addPresetId, setAddPresetId] =
     React.useState<CharacterPresetId>("pc_brenna");
   const [addPlayerName, setAddPlayerName] = React.useState("");
   const [partyBusy, setPartyBusy] = React.useState(false);
+  const [creatorOpen, setCreatorOpen] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<SidebarTab>("ficha");
   const [sessionBusy, setSessionBusy] = React.useState(false);
+  const [sheetModalOpen, setSheetModalOpen] = React.useState(false);
+  const [levelUpOpen, setLevelUpOpen] = React.useState(false);
+  const [levelUpBusy, setLevelUpBusy] = React.useState(false);
+  const [shopOpen, setShopOpen] = React.useState(false);
+  const [economyBusy, setEconomyBusy] = React.useState(false);
+  const [showNewMemoryForm, setShowNewMemoryForm] = React.useState(false);
+  const [newMemoryCategory, setNewMemoryCategory] = React.useState<
+    "npc" | "promise" | "milestone" | "scene" | "item"
+  >("milestone");
+  const [newMemoryContent, setNewMemoryContent] = React.useState("");
+  const [editingFactId, setEditingFactId] = React.useState<string | null>(null);
+  const [editingFactCategory, setEditingFactCategory] = React.useState<
+    "npc" | "promise" | "milestone" | "scene" | "item"
+  >("milestone");
+  const [editingFactContent, setEditingFactContent] = React.useState("");
+  const [memoryBusy, setMemoryBusy] = React.useState(false);
+  const [showNewNpcForm, setShowNewNpcForm] = React.useState(false);
+  const [newNpcName, setNewNpcName] = React.useState("");
+  const [newNpcRole, setNewNpcRole] = React.useState("");
+  const [newNpcAffinity, setNewNpcAffinity] = React.useState(0);
+  const [newNpcArchetype, setNewNpcArchetype] =
+    React.useState<NpcVoiceArchetype>("merchant");
+  const [newNpcMemory, setNewNpcMemory] = React.useState("");
+  const [npcBusy, setNpcBusy] = React.useState(false);
+  const [npcVoiceDrafts, setNpcVoiceDrafts] = React.useState<
+    Record<string, string>
+  >({});
+  const [npcMemoryDrafts, setNpcMemoryDrafts] = React.useState<
+    Record<string, string>
+  >({});
   const effectiveTab: SidebarTab =
     activeTab === "log" && !showDevEventLog ? "ficha" : activeTab;
 
@@ -167,6 +286,54 @@ export function GameSidebar({
       setShowAddMember(false);
     } finally {
       setPartyBusy(false);
+    }
+  }
+
+  async function handleAddCustomMember(
+    customInput: CustomCharacterInput,
+    playerName?: string,
+  ) {
+    if (!onAddCustomPartyMember) return;
+    const takenIds = new Set(partyChars.map((c) => c.id));
+    const tableMode =
+      activeChar?.rollAuthority === "player-declared" ? "hybrid" : "digital";
+    const built = buildCustomCharacter(customInput, tableMode);
+    const baseId =
+      customInput.id ??
+      (built.ok ? built.character.id : "pc_custom");
+    let uniqueId = baseId;
+    let suffix = 2;
+    while (takenIds.has(uniqueId)) {
+      uniqueId = `${baseId}_${suffix}`;
+      suffix += 1;
+    }
+    const cleanPlayer = playerName?.trim().slice(0, 40) || undefined;
+    const finalCustom: CustomCharacterInput = {
+      ...customInput,
+      id: uniqueId,
+      ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
+    };
+    if (!cleanPlayer) {
+      delete finalCustom.playerName;
+    }
+    await onAddCustomPartyMember(finalCustom, cleanPlayer);
+    setShowAddMember(false);
+  }
+
+  async function handleQuickEquipToggle(itemId: string, equipped: boolean) {
+    if (!onEconomyAction || !activeChar || economyBusy) return;
+    setEconomyBusy(true);
+    try {
+      await onEconomyAction({
+        action: equipped ? "unequip" : "equip",
+        actorId: activeChar.id,
+        itemId,
+      });
+      playSound("interaction.toggle");
+    } catch {
+      // Error toast already shown by caller
+    } finally {
+      setEconomyBusy(false);
     }
   }
 
@@ -286,15 +453,18 @@ export function GameSidebar({
                     <UsersIcon className="size-3 text-primary" />
                     Mesa local ({partyChars.length}/5)
                   </span>
-                  {onAddPartyMember &&
+                  {(onAddPartyMember || onAddCustomPartyMember) &&
                     partyChars.length < 5 &&
-                    !combatActive &&
-                    unusedPresets.length > 0 && (
+                    !combatActive && (
                       <button
                         type="button"
                         onClick={() => {
                           playSound("interaction.subtle");
-                          setAddPresetId(unusedPresets[0]!.id);
+                          if (unusedPresets.length > 0) {
+                            setAddPresetId(unusedPresets[0]!.id);
+                          } else {
+                            setAddMode("custom");
+                          }
                           setShowAddMember((prev) => !prev);
                         }}
                         className="inline-flex items-center gap-1 rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/20"
@@ -356,59 +526,149 @@ export function GameSidebar({
                   </div>
                 )}
 
-                {showAddMember && unusedPresets.length > 0 && (
+                {showAddMember && (
                   <div className="flex flex-col gap-1.5 rounded-none border border-border bg-background/80 p-2">
-                    <select
-                      className="h-7 rounded-none border border-border bg-background px-2 text-[11px]"
-                      value={addPresetId}
-                      onChange={(e) =>
-                        setAddPresetId(e.target.value as CharacterPresetId)
-                      }
+                    <div
+                      role="group"
+                      aria-label="Tipo de personaje a sumar"
+                      className="grid grid-cols-2 rounded-none border border-border bg-muted/60 p-0.5 text-[10.5px]"
                     >
-                      {unusedPresets.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} — {p.className}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      maxLength={40}
-                      value={addPlayerName}
-                      onChange={(e) => setAddPlayerName(e.target.value)}
-                      placeholder="Nombre del jugador (opcional)"
-                      className="h-7 rounded-none border border-border bg-background px-2 text-[11px]"
-                    />
-                    <div className="flex justify-end gap-1.5">
-                      <Button
+                      <button
                         type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 rounded-none px-2 text-[10.5px]"
-                        onClick={() => setShowAddMember(false)}
+                        disabled={!onAddPartyMember || unusedPresets.length === 0}
+                        onClick={() => {
+                          playSound("interaction.toggle");
+                          setAddMode("preset");
+                        }}
+                        className={cn(
+                          "rounded-none px-2 py-1 font-medium transition-colors disabled:opacity-45",
+                          addMode === "preset" && unusedPresets.length > 0
+                            ? "bg-background text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        Cancelar
-                      </Button>
-                      <Button
+                        Elegir preset
+                      </button>
+                      <button
                         type="button"
-                        size="sm"
-                        disabled={partyBusy}
-                        className="h-6 rounded-none px-2.5 text-[10.5px]"
-                        onClick={() => void handleAddMember()}
+                        disabled={!onAddCustomPartyMember}
+                        onClick={() => {
+                          playSound("interaction.toggle");
+                          setAddMode("custom");
+                        }}
+                        className={cn(
+                          "rounded-none px-2 py-1 font-medium transition-colors disabled:opacity-45",
+                          addMode === "custom" || unusedPresets.length === 0
+                            ? "bg-primary/15 text-primary"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        {partyBusy ? "Sumando…" : "Agregar a la mesa"}
-                      </Button>
+                        Crear propio
+                      </button>
                     </div>
+
+                    {addMode === "preset" && unusedPresets.length > 0 ? (
+                      <>
+                        <select
+                          className="h-7 rounded-none border border-border bg-background px-2 text-[11px]"
+                          value={addPresetId}
+                          onChange={(e) =>
+                            setAddPresetId(e.target.value as CharacterPresetId)
+                          }
+                        >
+                          {unusedPresets.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} — {p.className}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={addPlayerName}
+                          onChange={(e) => setAddPlayerName(e.target.value)}
+                          placeholder="Nombre del jugador (opcional)"
+                          className="h-7 rounded-none border border-border bg-background px-2 text-[11px]"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 rounded-none px-2 text-[10.5px]"
+                            onClick={() => setShowAddMember(false)}
+                          >
+                            Cancelar
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={partyBusy}
+                            className="h-6 rounded-none px-2.5 text-[10.5px]"
+                            onClick={() => void handleAddMember()}
+                          >
+                            {partyBusy ? "Sumando…" : "Agregar a la mesa"}
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex flex-col gap-1.5">
+                        <p className="text-[10.5px] leading-snug text-muted-foreground">
+                          Creá un aventurero SRD 5.2.1 de nivel 1 con especie,
+                          clase, trasfondo y equipo propio.
+                        </p>
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 rounded-none px-2 text-[10.5px]"
+                            onClick={() => setShowAddMember(false)}
+                          >
+                            Cancelar
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={partyBusy || !onAddCustomPartyMember}
+                            className="h-6 gap-1 rounded-none px-2.5 text-[10.5px]"
+                            onClick={() => {
+                              playSound("overlay.open");
+                              setCreatorOpen(true);
+                            }}
+                          >
+                            <SparklesIcon className="size-3" />
+                            <span>Crear personaje propio</span>
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="mb-0.5 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-                    Ficha del personaje
-                    {activeChar.playerName ? ` · ${activeChar.playerName}` : ""}
-                  </p>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="mb-0.5 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                      Ficha del personaje
+                      {activeChar.playerName ? ` · ${activeChar.playerName}` : ""}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        playSound("interaction.tap");
+                        setSheetModalOpen(true);
+                      }}
+                      className="h-6 rounded-none px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+                      title="Abrir hoja completa de personaje (habilidades, salvaciones y grimorio)"
+                    >
+                      <Maximize2Icon className="size-3" />
+                      Expandir
+                    </Button>
+                  </div>
                   <h3 className="truncate font-serif text-base font-semibold tracking-tight text-primary">
                     {activeChar.name}
                   </h3>
@@ -846,6 +1106,112 @@ export function GameSidebar({
                 {/* Contenido de la pestaña Ficha */}
                 {effectiveTab === "ficha" && activeChar && campaignId && (
                   <section className="flex flex-col gap-3 rounded-none border border-border bg-card/85 p-3">
+                    {/* Progresión (XP / Nivel) + Oro / Mercado */}
+                    {(() => {
+                      const xp = activeChar.xp ?? 0;
+                      const nextXp = getXpForNextLevel(activeChar.level);
+                      const baseXp =
+                        XP_THRESHOLDS_BY_LEVEL[activeChar.level] ?? 0;
+                      const xpSpan =
+                        nextXp !== null ? Math.max(1, nextXp - baseXp) : 1;
+                      const xpPct =
+                        nextXp === null
+                          ? 100
+                          : Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                Math.round(((xp - baseXp) / xpSpan) * 100),
+                              ),
+                            );
+                      const canLevel = canCharacterLevelUp(activeChar);
+                      const goldPo = activeChar.gold ?? 0;
+
+                      return (
+                        <div className="flex flex-col gap-2 border-b border-border pb-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-mono text-[10.5px] font-semibold text-foreground">
+                                Nv. {activeChar.level}
+                              </span>
+                              <span className="ml-1.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                                {nextXp !== null
+                                  ? `${xp.toLocaleString("es-AR")} / ${nextXp.toLocaleString("es-AR")} PX`
+                                  : `${xp.toLocaleString("es-AR")} PX (Máx.)`}
+                              </span>
+                            </div>
+                            {canLevel && onLevelUp ? (
+                              <Button
+                                type="button"
+                                size="xs"
+                                onClick={() => {
+                                  playSound("interaction.tap");
+                                  setLevelUpOpen(true);
+                                }}
+                                className="h-6 gap-1 rounded-none px-2 text-[10.5px]"
+                              >
+                                <ArrowUpCircleIcon className="size-3" />
+                                <span>Subir a Nv. {activeChar.level + 1}</span>
+                              </Button>
+                            ) : (
+                              showDevEventLog &&
+                              onLevelUp &&
+                              activeChar.level < 20 && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  title="Subir de nivel por hito narrativo (modo desarrollador)"
+                                  onClick={() => {
+                                    playSound("interaction.tap");
+                                    setLevelUpOpen(true);
+                                  }}
+                                  className="h-6 gap-1 rounded-none px-1.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                                >
+                                  <ArrowUpCircleIcon className="size-3" />
+                                  <span>Hito</span>
+                                </Button>
+                              )
+                            )}
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-none bg-muted">
+                            <div
+                              className={cn(
+                                "h-full rounded-none transition-all",
+                                canLevel ? "bg-emerald-500" : "bg-amber-500",
+                              )}
+                              style={{ width: `${xpPct}%` }}
+                            />
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+                              <CoinsIcon className="size-3.5 text-amber-500" />
+                              <span className="text-muted-foreground">Oro:</span>
+                              <span className="font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                                {goldPo.toLocaleString("es-AR")} po
+                              </span>
+                            </span>
+                            {onEconomyAction && (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => {
+                                  playSound("overlay.open");
+                                  setShopOpen(true);
+                                }}
+                                className="h-6 gap-1 rounded-none px-2 text-[10.5px]"
+                              >
+                                <StoreIcon className="size-3" />
+                                <span>Mercado</span>
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* Grimorio y Espacios de Conjuro (si es lanzador) */}
                     {spellStats && (
                       <div className="flex flex-col gap-2 border-b border-border pb-3">
@@ -1004,19 +1370,80 @@ export function GameSidebar({
                       <span className="text-[11px] font-medium text-muted-foreground">
                         Inventario
                       </span>
-                      <ul className="mt-1.5 flex flex-col divide-y divide-border/70 border border-border text-foreground/90">
-                        {activeChar.inventory.map((item) => (
-                          <li
-                            key={item.itemId}
-                            className="flex items-center justify-between rounded-none bg-background/60 px-2 py-1"
-                          >
-                            <span className="truncate">{item.name}</span>
-                            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                              ×{item.quantity}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
+                      {(() => {
+                        const equippedArmorId =
+                          resolveEquippedArmorId(activeChar);
+                        const shieldEquipped =
+                          resolveShieldEquipped(activeChar);
+                        return (
+                          <ul className="mt-1.5 flex flex-col divide-y divide-border/70 border border-border text-foreground/90">
+                            {activeChar.inventory.map((item) => {
+                              const normalizedId = item.itemId
+                                .trim()
+                                .toLowerCase();
+                              const isEquippableArmor =
+                                isStandardArmorId(normalizedId);
+                              const armorSpec = isEquippableArmor
+                                ? STANDARD_ARMORS[normalizedId]
+                                : null;
+                              const equipped =
+                                item.quantity > 0 &&
+                                (normalizedId === "shield"
+                                  ? shieldEquipped
+                                  : isEquippableArmor
+                                    ? equippedArmorId === normalizedId
+                                    : Boolean(item.equipped));
+
+                              return (
+                                <li
+                                  key={item.itemId}
+                                  className="flex items-center justify-between gap-2 rounded-none bg-background/60 px-2 py-1"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                    <span className="truncate">{item.name}</span>
+                                    {equipped && (
+                                      <span className="shrink-0 rounded-none border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 font-mono text-[9px] font-medium text-emerald-700 dark:text-emerald-300">
+                                        [Equipado]
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                                      ×{item.quantity}
+                                    </span>
+                                    {isEquippableArmor &&
+                                      item.quantity > 0 &&
+                                      onEconomyAction && (
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant={
+                                            equipped ? "outline" : "secondary"
+                                          }
+                                          disabled={economyBusy}
+                                          title={
+                                            armorSpec
+                                              ? `${armorSpec.nameEs} · CA ${armorSpec.category === "shield" ? "+2" : armorSpec.baseAc}`
+                                              : undefined
+                                          }
+                                          onClick={() =>
+                                            void handleQuickEquipToggle(
+                                              item.itemId,
+                                              equipped,
+                                            )
+                                          }
+                                          className="h-5 rounded-none px-1.5 text-[10px]"
+                                        >
+                                          {equipped ? "Quitar" : "Equipar"}
+                                        </Button>
+                                      )}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        );
+                      })()}
                     </div>
                   </section>
                 )}
@@ -1194,6 +1621,88 @@ export function GameSidebar({
                             </span>
                           </summary>
                           <div className="flex flex-col gap-2.5 border-t border-border p-3">
+                            {onAddMemoryFact && (
+                              <div className="flex flex-col gap-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-medium text-muted-foreground">
+                                    Hechos clave
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-6 rounded-none px-2 text-[10px]"
+                                    onClick={() =>
+                                      setShowNewMemoryForm((prev) => !prev)
+                                    }
+                                  >
+                                    <PlusIcon className="size-3" />
+                                    {showNewMemoryForm
+                                      ? "Cancelar"
+                                      : "Agregar recuerdo"}
+                                  </Button>
+                                </div>
+                                {showNewMemoryForm && (
+                                  <form
+                                    className="flex flex-col gap-1.5 rounded-none border border-border bg-muted/25 p-2"
+                                    onSubmit={async (e) => {
+                                      e.preventDefault();
+                                      const trimmed = newMemoryContent.trim();
+                                      if (!trimmed || memoryBusy) return;
+                                      setMemoryBusy(true);
+                                      try {
+                                        await onAddMemoryFact({
+                                          category: newMemoryCategory,
+                                          content: trimmed,
+                                        });
+                                        setNewMemoryContent("");
+                                        setShowNewMemoryForm(false);
+                                      } finally {
+                                        setMemoryBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    <select
+                                      value={newMemoryCategory}
+                                      onChange={(e) =>
+                                        setNewMemoryCategory(
+                                          e.target.value as typeof newMemoryCategory,
+                                        )
+                                      }
+                                      className="h-7 rounded-none border border-border bg-background px-2 text-[11px] text-foreground outline-none"
+                                    >
+                                      <option value="milestone">Hito</option>
+                                      <option value="npc">NPC</option>
+                                      <option value="promise">Promesa / Pacto</option>
+                                      <option value="scene">Lugar / Escena</option>
+                                      <option value="item">Objeto / Pista</option>
+                                    </select>
+                                    <input
+                                      type="text"
+                                      value={newMemoryContent}
+                                      onChange={(e) =>
+                                        setNewMemoryContent(e.target.value)
+                                      }
+                                      placeholder="Ej. Pactamos tregua con la guardabosques..."
+                                      maxLength={280}
+                                      className="h-7 rounded-none border border-border bg-background px-2 text-[11px] text-foreground outline-none focus-visible:border-ring"
+                                    />
+                                    <Button
+                                      type="submit"
+                                      size="sm"
+                                      disabled={
+                                        memoryBusy ||
+                                        newMemoryContent.trim().length === 0
+                                      }
+                                      className="h-7 rounded-none text-[11px]"
+                                    >
+                                      Guardar recuerdo
+                                    </Button>
+                                  </form>
+                                )}
+                              </div>
+                            )}
+
                             {memoryFacts.length === 0 ? (
                               <p className="text-[11px] leading-relaxed text-muted-foreground">
                                 Los hitos, pistas y promesas clave se guardarán
@@ -1202,19 +1711,152 @@ export function GameSidebar({
                               </p>
                             ) : (
                               <ul className="flex flex-col gap-1.5">
-                                {memoryFacts.slice(0, 12).map((fact) => (
-                                  <li
-                                    key={fact.id}
-                                    className="rounded-none border border-border bg-background/60 px-2.5 py-1.5 text-[11px] leading-relaxed text-foreground/90"
-                                  >
-                                    {showDevEventLog && (
-                                      <span className="mr-1.5 font-mono text-[10px] tabular-nums text-primary">
-                                        [seq {fact.eventSeq}]
-                                      </span>
-                                    )}
-                                    {fact.content}
-                                  </li>
-                                ))}
+                                {memoryFacts.slice(0, 16).map((fact) => {
+                                  const isEditing = editingFactId === fact.id;
+                                  return (
+                                    <li
+                                      key={fact.id}
+                                      className="rounded-none border border-border bg-background/60 px-2.5 py-1.5 text-[11px] leading-relaxed text-foreground/90"
+                                    >
+                                      {isEditing && onUpdateMemoryFact ? (
+                                        <form
+                                          className="flex flex-col gap-1.5"
+                                          onSubmit={async (e) => {
+                                            e.preventDefault();
+                                            const trimmed =
+                                              editingFactContent.trim();
+                                            if (!trimmed || memoryBusy) return;
+                                            setMemoryBusy(true);
+                                            try {
+                                              await onUpdateMemoryFact(
+                                                fact.id,
+                                                {
+                                                  category: editingFactCategory,
+                                                  content: trimmed,
+                                                },
+                                              );
+                                              setEditingFactId(null);
+                                            } finally {
+                                              setMemoryBusy(false);
+                                            }
+                                          }}
+                                        >
+                                          <select
+                                            value={editingFactCategory}
+                                            onChange={(e) =>
+                                              setEditingFactCategory(
+                                                e.target
+                                                  .value as typeof editingFactCategory,
+                                              )
+                                            }
+                                            className="h-6 rounded-none border border-border bg-background px-1.5 text-[10px] text-foreground outline-none"
+                                          >
+                                            <option value="milestone">Hito</option>
+                                            <option value="npc">NPC</option>
+                                            <option value="promise">Promesa</option>
+                                            <option value="scene">Lugar</option>
+                                            <option value="item">Objeto</option>
+                                          </select>
+                                          <input
+                                            type="text"
+                                            value={editingFactContent}
+                                            onChange={(e) =>
+                                              setEditingFactContent(
+                                                e.target.value,
+                                              )
+                                            }
+                                            maxLength={280}
+                                            className="h-7 rounded-none border border-border bg-background px-2 text-[11px] text-foreground outline-none"
+                                          />
+                                          <div className="flex items-center justify-end gap-1">
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="ghost"
+                                              className="h-6 rounded-none px-2 text-[10px]"
+                                              onClick={() =>
+                                                setEditingFactId(null)
+                                              }
+                                            >
+                                              Cancelar
+                                            </Button>
+                                            <Button
+                                              type="submit"
+                                              size="sm"
+                                              disabled={
+                                                memoryBusy ||
+                                                !editingFactContent.trim()
+                                              }
+                                              className="h-6 rounded-none px-2 text-[10px]"
+                                            >
+                                              <CheckIcon className="size-3" />
+                                              Guardar
+                                            </Button>
+                                          </div>
+                                        </form>
+                                      ) : (
+                                        <div className="flex items-start justify-between gap-2">
+                                          <div className="min-w-0 flex-1">
+                                            {showDevEventLog && (
+                                              <span className="mr-1.5 font-mono text-[10px] tabular-nums text-primary">
+                                                [seq {fact.eventSeq}]
+                                              </span>
+                                            )}
+                                            <span className="mr-1.5 font-mono text-[9px] uppercase text-muted-foreground">
+                                              [{fact.category}]
+                                            </span>
+                                            <span>{fact.content}</span>
+                                          </div>
+                                          {(onUpdateMemoryFact ||
+                                            onDeleteMemoryFact) && (
+                                            <div className="flex shrink-0 items-center gap-0.5">
+                                              {onUpdateMemoryFact && (
+                                                <button
+                                                  type="button"
+                                                  title="Editar recuerdo"
+                                                  disabled={memoryBusy}
+                                                  onClick={() => {
+                                                    setEditingFactId(fact.id);
+                                                    setEditingFactCategory(
+                                                      (fact.category as typeof editingFactCategory) ||
+                                                        "milestone",
+                                                    );
+                                                    setEditingFactContent(
+                                                      fact.content,
+                                                    );
+                                                  }}
+                                                  className="inline-flex size-5 items-center justify-center rounded-none text-muted-foreground hover:bg-muted hover:text-foreground"
+                                                >
+                                                  <PencilIcon className="size-2.5" />
+                                                </button>
+                                              )}
+                                              {onDeleteMemoryFact && (
+                                                <button
+                                                  type="button"
+                                                  title="Eliminar recuerdo"
+                                                  disabled={memoryBusy}
+                                                  onClick={async () => {
+                                                    setMemoryBusy(true);
+                                                    try {
+                                                      await onDeleteMemoryFact(
+                                                        fact.id,
+                                                      );
+                                                    } finally {
+                                                      setMemoryBusy(false);
+                                                    }
+                                                  }}
+                                                  className="inline-flex size-5 items-center justify-center rounded-none text-muted-foreground hover:bg-rose-500/15 hover:text-rose-500"
+                                                >
+                                                  <Trash2Icon className="size-2.5" />
+                                                </button>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
+                                    </li>
+                                  );
+                                })}
                               </ul>
                             )}
 
@@ -1238,21 +1880,478 @@ export function GameSidebar({
                             )}
 
                             {campaignId && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 w-full rounded-none text-[11px]"
-                                onClick={handleRotateSession}
-                                disabled={sessionBusy}
-                                title="Cierra la sesión actual guardando un resumen y abre la siguiente"
-                              >
-                                {sessionBusy
-                                  ? "Cerrando…"
-                                  : `Cerrar sesión → #${sessionNumber + 1}`}
-                              </Button>
+                              <div className="flex flex-col gap-1.5">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 w-full rounded-none text-[11px]"
+                                  onClick={handleRotateSession}
+                                  disabled={sessionBusy}
+                                  title="Cierra la sesión actual guardando un resumen y abre la siguiente"
+                                >
+                                  {sessionBusy
+                                    ? "Cerrando…"
+                                    : `Cerrar sesión → #${sessionNumber + 1}`}
+                                </Button>
+                                {onExportChronicle && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 w-full rounded-none text-[11px]"
+                                    onClick={onExportChronicle}
+                                    title="Descargar la crónica de la campaña en formato Markdown (.md)"
+                                  >
+                                    <DownloadIcon className="size-3" />
+                                    Exportar crónica (.md)
+                                  </Button>
+                                )}
+                              </div>
                             )}
                           </div>
                         </details>
+
+                        {/* 3b. NPCs y afinidad */}
+                        {(() => {
+                          const npcsList = Object.values(state.npcs ?? {}).sort(
+                            (a, b) => {
+                              const aInScene = isNpcPresentInCurrentScene(
+                                a,
+                                state,
+                                adventurePack,
+                              )
+                                ? 1
+                                : 0;
+                              const bInScene = isNpcPresentInCurrentScene(
+                                b,
+                                state,
+                                adventurePack,
+                              )
+                                ? 1
+                                : 0;
+                              if (aInScene !== bInScene) {
+                                return bInScene - aInScene;
+                              }
+                              if (a.encountered !== b.encountered) {
+                                return Number(b.encountered) - Number(a.encountered);
+                              }
+                              return a.name.localeCompare(b.name, "es");
+                            },
+                          );
+
+                          return (
+                            <details
+                              open
+                              className="hud-accordion group rounded-none border border-border bg-card/85"
+                            >
+                              <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+                                  <UsersIcon className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                                  <span className="truncate font-serif text-[13px] font-semibold">
+                                    NPCs y afinidad
+                                  </span>
+                                </span>
+                                <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                                  {npcsList.length} NPC(s)
+                                </span>
+                              </summary>
+
+                              <div className="flex flex-col gap-2.5 border-t border-border p-3">
+                                {onUpdateNpc && (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-muted-foreground">
+                                      Vínculos (-5 a +5) y voces
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-6 rounded-none px-2 text-[10px]"
+                                      onClick={() =>
+                                        setShowNewNpcForm((prev) => !prev)
+                                      }
+                                    >
+                                      <PlusIcon className="size-3" />
+                                      {showNewNpcForm ? "Cancelar" : "Registrar NPC"}
+                                    </Button>
+                                  </div>
+                                )}
+
+                                {showNewNpcForm && onUpdateNpc && (
+                                  <form
+                                    className="flex flex-col gap-1.5 rounded-none border border-border bg-muted/25 p-2"
+                                    onSubmit={async (e) => {
+                                      e.preventDefault();
+                                      const cleanName = newNpcName.trim();
+                                      if (!cleanName || npcBusy) return;
+                                      setNpcBusy(true);
+                                      try {
+                                        await onUpdateNpc({
+                                          name: cleanName,
+                                          roleEs: newNpcRole.trim() || undefined,
+                                          affinity: newNpcAffinity,
+                                          voiceArchetype: newNpcArchetype,
+                                          addSceneId: state.sceneId,
+                                          addMemory:
+                                            newNpcMemory.trim() || undefined,
+                                        });
+                                        setNewNpcName("");
+                                        setNewNpcRole("");
+                                        setNewNpcAffinity(0);
+                                        setNewNpcMemory("");
+                                        setShowNewNpcForm(false);
+                                      } finally {
+                                        setNpcBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    <input
+                                      type="text"
+                                      value={newNpcName}
+                                      onChange={(e) =>
+                                        setNewNpcName(e.target.value)
+                                      }
+                                      placeholder="Nombre del NPC"
+                                      className="h-7 rounded-none border border-border bg-background px-2 text-[11px] outline-none"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={newNpcRole}
+                                      onChange={(e) =>
+                                        setNewNpcRole(e.target.value)
+                                      }
+                                      placeholder="Rol (ej. Posadero, Capitana)"
+                                      className="h-7 rounded-none border border-border bg-background px-2 text-[11px] outline-none"
+                                    />
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <select
+                                        value={newNpcAffinity}
+                                        onChange={(e) =>
+                                          setNewNpcAffinity(Number(e.target.value))
+                                        }
+                                        className="h-7 rounded-none border border-border bg-background px-2 text-[11px] outline-none"
+                                      >
+                                        {[-3, -2, -1, 0, 1, 2, 3].map((val) => (
+                                          <option key={val} value={val}>
+                                            Afinidad {val > 0 ? `+${val}` : val} (
+                                            {getNpcAffinityLabelEs(val)})
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <select
+                                        value={newNpcArchetype}
+                                        onChange={(e) =>
+                                          setNewNpcArchetype(
+                                            e.target.value as NpcVoiceArchetype,
+                                          )
+                                        }
+                                        className="h-7 rounded-none border border-border bg-background px-2 text-[11px] outline-none"
+                                      >
+                                        {VOICE_ARCHETYPES.map((arch) => (
+                                          <option key={arch.id} value={arch.id}>
+                                            Voz: {arch.labelEs}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={newNpcMemory}
+                                      onChange={(e) =>
+                                        setNewNpcMemory(e.target.value)
+                                      }
+                                      placeholder="Recuerdo inicial breve (opcional)"
+                                      className="h-7 rounded-none border border-border bg-background px-2 text-[11px] outline-none"
+                                    />
+                                    <Button
+                                      type="submit"
+                                      size="sm"
+                                      disabled={npcBusy || !newNpcName.trim()}
+                                      className="h-7 rounded-none text-[11px]"
+                                    >
+                                      Guardar NPC en escena actual
+                                    </Button>
+                                  </form>
+                                )}
+
+                                {npcsList.length === 0 ? (
+                                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                                    Aún no hay NPCs registrados en la memoria de
+                                    esta campaña.
+                                  </p>
+                                ) : (
+                                  <div className="flex flex-col gap-2">
+                                    {npcsList.map((npc) => {
+                                      const inScene = isNpcPresentInCurrentScene(
+                                        npc,
+                                        state,
+                                        adventurePack,
+                                      );
+                                      const affinitySign =
+                                        npc.affinity > 0
+                                          ? `+${npc.affinity}`
+                                          : `${npc.affinity}`;
+                                      const voiceDraft =
+                                        npcVoiceDrafts[npc.id] ??
+                                        npc.voiceId ??
+                                        "";
+                                      const voiceChanged =
+                                        voiceDraft.trim() !==
+                                        (npc.voiceId ?? "").trim();
+                                      const memoryDraft =
+                                        npcMemoryDrafts[npc.id] ?? "";
+
+                                      return (
+                                        <div
+                                          key={npc.id}
+                                          className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-2.5 text-[11px]"
+                                        >
+                                          <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="font-serif text-xs font-semibold text-foreground">
+                                                  {npc.name}
+                                                </span>
+                                                {inScene && (
+                                                  <span className="rounded-none border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase text-emerald-700 dark:text-emerald-300">
+                                                    En escena
+                                                  </span>
+                                                )}
+                                              </div>
+                                              {npc.roleEs && (
+                                                <p className="text-[10px] text-muted-foreground">
+                                                  {npc.roleEs}
+                                                </p>
+                                              )}
+                                            </div>
+
+                                            <div className="flex shrink-0 items-center gap-1">
+                                              {onUpdateNpc && (
+                                                <button
+                                                  type="button"
+                                                  disabled={
+                                                    npcBusy || npc.affinity <= -5
+                                                  }
+                                                  onClick={async () => {
+                                                    setNpcBusy(true);
+                                                    try {
+                                                      await onUpdateNpc({
+                                                        npcId: npc.id,
+                                                        affinityDelta: -1,
+                                                      });
+                                                    } finally {
+                                                      setNpcBusy(false);
+                                                    }
+                                                  }}
+                                                  title="Reducir afinidad"
+                                                  className="inline-flex h-5 w-5 items-center justify-center rounded-none border border-border bg-background font-mono text-[11px] hover:bg-muted disabled:opacity-40"
+                                                >
+                                                  -
+                                                </button>
+                                              )}
+                                              <span
+                                                className={cn(
+                                                  "rounded-none border px-1.5 py-0.5 font-mono text-[10px] tabular-nums",
+                                                  npc.affinity >= 2
+                                                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                                    : npc.affinity <= -2
+                                                      ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                                      : "border-border bg-muted/50 text-foreground",
+                                                )}
+                                                title={`Afinidad ${affinitySign} (${getNpcAffinityLabelEs(npc.affinity)})`}
+                                              >
+                                                {affinitySign} ·{" "}
+                                                {getNpcAffinityLabelEs(npc.affinity)}
+                                              </span>
+                                              {onUpdateNpc && (
+                                                <button
+                                                  type="button"
+                                                  disabled={
+                                                    npcBusy || npc.affinity >= 5
+                                                  }
+                                                  onClick={async () => {
+                                                    setNpcBusy(true);
+                                                    try {
+                                                      await onUpdateNpc({
+                                                        npcId: npc.id,
+                                                        affinityDelta: 1,
+                                                      });
+                                                    } finally {
+                                                      setNpcBusy(false);
+                                                    }
+                                                  }}
+                                                  title="Aumentar afinidad"
+                                                  className="inline-flex h-5 w-5 items-center justify-center rounded-none border border-border bg-background font-mono text-[11px] hover:bg-muted disabled:opacity-40"
+                                                >
+                                                  +
+                                                </button>
+                                              )}
+                                            </div>
+                                          </div>
+
+                                          {/* Casting de voz por NPC */}
+                                          {onUpdateNpc && (
+                                            <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-1.5">
+                                              <Volume2Icon className="size-3 shrink-0 text-muted-foreground" />
+                                              <select
+                                                value={
+                                                  npc.voiceArchetype ?? "merchant"
+                                                }
+                                                disabled={npcBusy}
+                                                onChange={async (e) => {
+                                                  setNpcBusy(true);
+                                                  try {
+                                                    await onUpdateNpc({
+                                                      npcId: npc.id,
+                                                      voiceArchetype: e.target
+                                                        .value as NpcVoiceArchetype,
+                                                    });
+                                                  } finally {
+                                                    setNpcBusy(false);
+                                                  }
+                                                }}
+                                                className="h-6 rounded-none border border-border bg-background px-1.5 text-[10px] outline-none"
+                                              >
+                                                {VOICE_ARCHETYPES.map((arch) => (
+                                                  <option
+                                                    key={arch.id}
+                                                    value={arch.id}
+                                                  >
+                                                    {arch.labelEs}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                              <input
+                                                type="text"
+                                                value={voiceDraft}
+                                                onChange={(e) =>
+                                                  setNpcVoiceDrafts((prev) => ({
+                                                    ...prev,
+                                                    [npc.id]: e.target.value,
+                                                  }))
+                                                }
+                                                placeholder="ID Fish 32 hex (opcional)"
+                                                className="h-6 min-w-[7rem] flex-1 rounded-none border border-border bg-background px-1.5 font-mono text-[10px] outline-none"
+                                              />
+                                              {voiceChanged && (
+                                                <Button
+                                                  type="button"
+                                                  size="sm"
+                                                  disabled={npcBusy}
+                                                  onClick={async () => {
+                                                    setNpcBusy(true);
+                                                    try {
+                                                      await onUpdateNpc({
+                                                        npcId: npc.id,
+                                                        voiceId:
+                                                          voiceDraft.trim(),
+                                                      });
+                                                    } finally {
+                                                      setNpcBusy(false);
+                                                    }
+                                                  }}
+                                                  className="h-6 rounded-none px-2 text-[10px]"
+                                                >
+                                                  Guardar voz
+                                                </Button>
+                                              )}
+                                            </div>
+                                          )}
+
+                                          {/* Recuerdos cortos del NPC */}
+                                          {npc.memories.length > 0 && (
+                                            <ul className="flex flex-col gap-1 border-t border-border/50 pt-1.5">
+                                              {npc.memories.map((mem) => (
+                                                <li
+                                                  key={mem}
+                                                  className="flex items-start justify-between gap-1.5 text-[10px] text-muted-foreground"
+                                                >
+                                                  <span>• {mem}</span>
+                                                  {onUpdateNpc && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={npcBusy}
+                                                      title="Quitar recuerdo"
+                                                      onClick={async () => {
+                                                        setNpcBusy(true);
+                                                        try {
+                                                          await onUpdateNpc({
+                                                            npcId: npc.id,
+                                                            removeMemory: mem,
+                                                          });
+                                                        } finally {
+                                                          setNpcBusy(false);
+                                                        }
+                                                      }}
+                                                      className="shrink-0 text-muted-foreground hover:text-rose-500"
+                                                    >
+                                                      <Trash2Icon className="size-2.5" />
+                                                    </button>
+                                                  )}
+                                                </li>
+                                              ))}
+                                            </ul>
+                                          )}
+
+                                          {onUpdateNpc && (
+                                            <form
+                                              className="flex items-center gap-1 pt-0.5"
+                                              onSubmit={async (e) => {
+                                                e.preventDefault();
+                                                const cleanMem =
+                                                  memoryDraft.trim();
+                                                if (!cleanMem || npcBusy) return;
+                                                setNpcBusy(true);
+                                                try {
+                                                  await onUpdateNpc({
+                                                    npcId: npc.id,
+                                                    addMemory: cleanMem,
+                                                  });
+                                                  setNpcMemoryDrafts((prev) => ({
+                                                    ...prev,
+                                                    [npc.id]: "",
+                                                  }));
+                                                } finally {
+                                                  setNpcBusy(false);
+                                                }
+                                              }}
+                                            >
+                                              <input
+                                                type="text"
+                                                value={memoryDraft}
+                                                onChange={(e) =>
+                                                  setNpcMemoryDrafts((prev) => ({
+                                                    ...prev,
+                                                    [npc.id]: e.target.value,
+                                                  }))
+                                                }
+                                                placeholder="Añadir recuerdo corto..."
+                                                maxLength={180}
+                                                className="h-6 flex-1 rounded-none border border-border bg-background px-1.5 text-[10px] outline-none"
+                                              />
+                                              <Button
+                                                type="submit"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={
+                                                  npcBusy || !memoryDraft.trim()
+                                                }
+                                                className="h-6 rounded-none px-1.5 text-[10px]"
+                                              >
+                                                <PlusIcon className="size-2.5" />
+                                              </Button>
+                                            </form>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </details>
+                          );
+                        })()}
 
                         {/* 4. Finales alternativos (colapsado por defecto) */}
                         {progress && altEndings.length > 0 && (
@@ -1383,6 +2482,97 @@ export function GameSidebar({
           )}
         </div>
       </aside>
+      <CharacterSheetDialog
+        open={sheetModalOpen}
+        onOpenChange={setSheetModalOpen}
+        character={activeChar ?? null}
+        characters={partyChars}
+        onSelectCharacter={onSelectActor}
+        ruleset={state?.ruleset ?? "5e-full"}
+        onOpenLevelUp={
+          onLevelUp
+            ? () => {
+                setSheetModalOpen(false);
+                setLevelUpOpen(true);
+              }
+            : undefined
+        }
+      />
+      <LevelUpDialog
+        open={levelUpOpen}
+        onOpenChange={setLevelUpOpen}
+        character={activeChar ?? null}
+        busy={levelUpBusy}
+        onConfirm={async (payload) => {
+          if (!onLevelUp) return;
+          setLevelUpBusy(true);
+          try {
+            await onLevelUp(payload);
+            playSound("hero.milestone");
+          } finally {
+            setLevelUpBusy(false);
+          }
+        }}
+      />
+      <ShopDialog
+        open={shopOpen}
+        onOpenChange={setShopOpen}
+        character={activeChar ?? null}
+        inCombat={combatActive}
+        busy={economyBusy}
+        onBuy={async (item: ShopTradePayload) => {
+          if (!onEconomyAction || !activeChar) return;
+          setEconomyBusy(true);
+          try {
+            await onEconomyAction({
+              action: "buy",
+              actorId: activeChar.id,
+              itemId: item.itemId,
+              itemName: item.itemName,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+            });
+            playSound("notification.success");
+          } finally {
+            setEconomyBusy(false);
+          }
+        }}
+        onSell={async (item: ShopTradePayload) => {
+          if (!onEconomyAction || !activeChar) return;
+          setEconomyBusy(true);
+          try {
+            await onEconomyAction({
+              action: "sell",
+              actorId: activeChar.id,
+              itemId: item.itemId,
+              itemName: item.itemName,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+            });
+            playSound("notification.success");
+          } finally {
+            setEconomyBusy(false);
+          }
+        }}
+      />
+      <CharacterCreatorDialog
+        open={creatorOpen}
+        onOpenChange={setCreatorOpen}
+        mode={
+          activeChar?.rollAuthority === "player-declared"
+            ? "hybrid"
+            : "digital"
+        }
+        busy={partyBusy}
+        onConfirm={async (customInput, playerName) => {
+          setPartyBusy(true);
+          try {
+            await handleAddCustomMember(customInput, playerName);
+          } finally {
+            setPartyBusy(false);
+          }
+        }}
+      />
     </>
   );
 }

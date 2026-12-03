@@ -210,9 +210,14 @@ export function stripTtsAudioTags(text: string): string {
     .trim();
 }
 
+export interface TtsSpeechTurn {
+  text: string;
+  voice: string;
+}
+
 function buildOpenRouterSpeechBody(params: {
   modelId: TtsModelId;
-  input: string;
+  input: string | TtsSpeechTurn[];
   voice?: string;
   speed?: number;
 }): Record<string, unknown> {
@@ -221,10 +226,22 @@ function buildOpenRouterSpeechBody(params: {
   const isDefaultPlaceholder =
     !rawVoice || rawVoice.toLowerCase() === "default";
   const isHeygen = params.modelId === "heygen/heygen-voice-1-turbo:free";
+  const isMultiTurn =
+    Array.isArray(params.input) &&
+    params.input.length > 0 &&
+    !isHeygen &&
+    Boolean(option?.supportsAudioTags);
+
+  const flattenedInput = Array.isArray(params.input)
+    ? params.input
+        .map((turn) => (isHeygen ? stripTtsAudioTags(turn.text) : turn.text).trim())
+        .filter(Boolean)
+        .join(" ")
+    : params.input;
 
   const body: Record<string, unknown> = {
     model: params.modelId,
-    input: params.input,
+    input: isMultiTurn ? params.input : flattenedInput,
     response_format: isHeygen ? "pcm" : "mp3",
   };
 
@@ -233,7 +250,7 @@ function buildOpenRouterSpeechBody(params: {
       ? (option?.defaultVoice?.trim() || (isHeygen ? "vincent" : ""))
       : rawVoice;
 
-  if (resolvedVoice && resolvedVoice.toLowerCase() !== "default") {
+  if (!isMultiTurn && resolvedVoice && resolvedVoice.toLowerCase() !== "default") {
     body.voice = resolvedVoice;
   }
 
@@ -251,6 +268,7 @@ function buildOpenRouterSpeechBody(params: {
 
 export interface SynthesizeSpeechParams {
   text: string;
+  turns?: TtsSpeechTurn[];
   modelId?: TtsModelId | string;
   voice?: string;
   speed?: number;
@@ -308,7 +326,20 @@ export async function synthesizeSpeechWithOpenRouter(
     );
   }
 
-  const sanitizedText = sanitizeTextForTts(params.text);
+  const sanitizedTurns = Array.isArray(params.turns)
+    ? params.turns
+        .map((turn) => ({
+          text: sanitizeTextForTts(turn.text),
+          voice: turn.voice.trim(),
+        }))
+        .filter((turn) => turn.text.length > 0 && turn.voice.length > 0)
+    : undefined;
+
+  const rawTextSource =
+    params.text.trim().length > 0
+      ? params.text
+      : (sanitizedTurns?.map((turn) => turn.text).join(" ") ?? "");
+  const sanitizedText = sanitizeTextForTts(rawTextSource);
   if (sanitizedText.length === 0) {
     throw new TtsError(
       "INVALID_TEXT",
@@ -347,6 +378,16 @@ export async function synthesizeSpeechWithOpenRouter(
     const modelId = candidates[i]!;
     const isFallbackAttempt = i > 0;
     const option = findTtsModelOption(modelId);
+    const distinctTurnVoices = sanitizedTurns
+      ? new Set(sanitizedTurns.map((turn) => turn.voice))
+      : null;
+    const useMultiTurn = Boolean(
+      option?.supportsAudioTags &&
+        sanitizedTurns &&
+        sanitizedTurns.length > 0 &&
+        distinctTurnVoices &&
+        distinctTurnVoices.size >= 2,
+    );
     const candidateText = option?.supportsAudioTags
       ? sanitizedText
       : stripTtsAudioTags(sanitizedText);
@@ -363,22 +404,47 @@ export async function synthesizeSpeechWithOpenRouter(
 
     const requestUrl = useDirectFish ? FISH_SPEECH_URL : OPENROUTER_SPEECH_URL;
     const requestAuth = useDirectFish ? fishKey! : apiKey;
-    const body = useDirectFish
-      ? {
-          text: candidateText,
-          reference_id:
-            params.voice?.trim() &&
-            params.voice.trim().toLowerCase() !== "default"
-              ? params.voice.trim()
-              : option?.defaultVoice,
+    const buildDirectFishBody = (): Record<string, unknown> => {
+      const prosody =
+        typeof params.speed === "number" && Number.isFinite(params.speed)
+          ? { prosody: { speed: Math.min(2.0, Math.max(0.5, params.speed)) } }
+          : {};
+      if (useMultiTurn && sanitizedTurns) {
+        const referenceIds: string[] = [];
+        const taggedText = sanitizedTurns
+          .map((turn) => {
+            let speakerIdx = referenceIds.indexOf(turn.voice);
+            if (speakerIdx < 0) {
+              speakerIdx = referenceIds.length;
+              referenceIds.push(turn.voice);
+            }
+            return `<|speaker:${speakerIdx}|> ${turn.text}`;
+          })
+          .join(" ");
+        return {
+          text: taggedText,
+          reference_id: referenceIds,
           format: "mp3",
-          ...(typeof params.speed === "number" && Number.isFinite(params.speed)
-            ? { prosody: { speed: Math.min(2.0, Math.max(0.5, params.speed)) } }
-            : {}),
-        }
+          ...prosody,
+        };
+      }
+      return {
+        text: candidateText,
+        reference_id:
+          params.voice?.trim() &&
+          params.voice.trim().toLowerCase() !== "default"
+            ? params.voice.trim()
+            : option?.defaultVoice,
+        format: "mp3",
+        ...prosody,
+      };
+    };
+
+    const body = useDirectFish
+      ? buildDirectFishBody()
       : buildOpenRouterSpeechBody({
           modelId,
-          input: candidateText,
+          input: useMultiTurn && sanitizedTurns ? sanitizedTurns : candidateText,
           voice: params.voice,
           speed: params.speed,
         });
