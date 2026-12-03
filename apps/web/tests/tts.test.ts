@@ -28,13 +28,13 @@ describe("tts-models catalog", () => {
     expect(DEFAULT_TTS_MODEL).toBe("heygen/heygen-voice-1-turbo:free");
     expect(TTS_MODELS.map((m) => m.id)).toEqual([
       "heygen/heygen-voice-1-turbo:free",
-      "fish-audio/s2.1-pro-free:free",
+      "fish-audio/s3-pro:free",
       "fish-audio/drama-3",
     ]);
     expect(TTS_MODELS.map((m) => m.name)).toEqual(["HeyGen", "Fish", "Drama"]);
     expect(TTS_MODELS.every((m) => m.provider === "openrouter")).toBe(true);
     expect(isTtsModelAllowed("heygen/heygen-voice-1-turbo:free")).toBe(true);
-    expect(isTtsModelAllowed("fish-audio/s2.1-pro-free:free")).toBe(true);
+    expect(isTtsModelAllowed("fish-audio/s3-pro:free")).toBe(true);
     expect(isTtsModelAllowed("fish-audio/drama-3")).toBe(true);
     expect(isTtsModelAllowed("openai/gpt-4o-mini-tts")).toBe(false);
     expect(isTtsModelAllowed("")).toBe(false);
@@ -208,7 +208,7 @@ describe("synthesizeSpeechWithOpenRouter", () => {
     const fetchMock: typeof fetch = async (input, init) => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       calls.push({ url: String(input), body });
-      if (body.model === "fish-audio/s2.1-pro-free:free") {
+      if (body.model === "fish-audio/s3-pro:free") {
         return new Response(JSON.stringify({ error: "rate limited" }), {
           status: 429,
           headers: { "Content-Type": "application/json" },
@@ -247,12 +247,12 @@ describe("synthesizeSpeechWithOpenRouter", () => {
 
     const fishFallback = await synthesizeSpeechWithOpenRouter({
       text: "[whispering] La bruma se eleva.",
-      modelId: "fish-audio/s2.1-pro-free:free",
+      modelId: "fish-audio/s3-pro:free",
       env: { OPENROUTER_API_KEY: "test-key" },
       fetchImpl: fetchMock,
     });
 
-    expect(calls[1]!.body.model).toBe("fish-audio/s2.1-pro-free:free");
+    expect(calls[1]!.body.model).toBe("fish-audio/s3-pro:free");
     expect(calls[1]!.body.input).toBe("[whispering] La bruma se eleva.");
     expect(calls[2]!.body.model).toBe("heygen/heygen-voice-1-turbo:free");
     expect(calls[2]!.body.input).toBe("La bruma se eleva.");

@@ -15,7 +15,7 @@ Documento vivo de decisiones funcionales y prioridades para **Dungeons**. Reempl
 - **Motor multi-campaña (`AdventurePack` v1 + Importador JSON + Compilador PDF):** Esquema estándar `AdventurePackSchema` con validación de grafo (`validateAdventurePackGraph`), tabla `adventure_packs` + API `/api/game/packs`, selector de módulo e importador `.json` en `CampaignSidebar` y compilador CLI (`pnpm compile:pdf` → `scripts/compile-adventure-pdf.mjs`) con extracción 2 columnas (`pdfjs-dist`), checkpoints `--resume` y salida local en `data/packs/` (excluida de Git).
 
 > [!NOTE]
-> **Pruebas activas de voz (OpenRouter):** `fish-audio/s2.1-pro-free:free` (`Fish`) y `fish-audio/drama-3` (`Drama`) están habilitados para pruebas con guion actuado en [tts-models.ts](apps/web/lib/tts-models.ts); cuando expire el tier gratuito de Fish, dejar `heygen/heygen-voice-1-turbo:free` como respaldo sin costo.
+> **Pruebas activas de voz (OpenRouter):** `fish-audio/s3-pro:free` (`Fish`) y `fish-audio/drama-3` (`Drama`) están habilitados para pruebas con guion actuado en [tts-models.ts](apps/web/lib/tts-models.ts); cuando expire el tier gratuito de Fish, dejar `heygen/heygen-voice-1-turbo:free` como respaldo sin costo.
 
 ---
 

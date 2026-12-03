@@ -1,6 +1,6 @@
 export type TtsModelId =
   | "heygen/heygen-voice-1-turbo:free"
-  | "fish-audio/s2.1-pro-free:free"
+  | "fish-audio/s3-pro:free"
   | "fish-audio/drama-3";
 
 export const DEFAULT_FISH_NARRATOR_VOICE_ID =
@@ -68,11 +68,11 @@ export const TTS_MODELS: TtsModelOption[] = [
     defaultVoice: "vincent",
   },
   {
-    id: "fish-audio/s2.1-pro-free:free",
+    id: "fish-audio/s3-pro:free",
     name: "Fish",
     provider: "openrouter",
     description:
-      "Voz expresiva S2.1 con [etiquetas] emocionales para pruebas (gratis temporal en OpenRouter).",
+      "Voz expresiva S3 Pro con [etiquetas] emocionales para pruebas (gratis temporal en OpenRouter).",
     supportsSpeed: true,
     supportsAudioTags: true,
     defaultVoice: DEFAULT_FISH_NARRATOR_VOICE_ID,

@@ -108,6 +108,9 @@ function normalizeStreamSpeedValue(raw: unknown): StreamSpeed {
 }
 
 function normalizeTtsModelValue(raw: unknown): TtsModelId {
+  if (raw === "fish-audio/s2.1-pro-free:free") {
+    return "fish-audio/s3-pro:free";
+  }
   if (typeof raw === "string" && TTS_MODELS.some((m) => m.id === raw)) {
     return raw as TtsModelId;
   }
