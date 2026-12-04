@@ -7,7 +7,7 @@ import { z } from "zod";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { isBuiltinAdventurePack } from "@/lib/game/adventure-packs";
 import { getDefaultGameStore } from "@/lib/game/store";
-import { serverErrorResponse } from "@/lib/http/errors";
+import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
@@ -17,18 +17,6 @@ const MAX_PACK_BYTES = 2 * 1024 * 1024; // 2 MB
 const DeletePackQuerySchema = z.object({
   slug: z.string().min(1).max(64),
 });
-
-function withGuestCookie(
-  body: Record<string, unknown>,
-  status: number,
-  setCookieHeader: string | null,
-): Response {
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  if (setCookieHeader) {
-    headers.set("Set-Cookie", setCookieHeader);
-  }
-  return Response.json(body, { status, headers });
-}
 
 export async function GET(req: Request) {
   let guest;
@@ -48,7 +36,7 @@ export async function GET(req: Request) {
   try {
     const store = getDefaultGameStore();
     const items = await store.listAdventurePacks(guest.guestId);
-    return withGuestCookie({ ok: true, items }, 200, guest.setCookieHeader);
+    return jsonWithGuestCookie({ ok: true, items }, 200, guest.setCookieHeader);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/packs",
@@ -80,7 +68,7 @@ export async function POST(req: Request) {
   try {
     rawText = await req.text();
   } catch {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       { ok: false, code: "INVALID_BODY", messageEs: "No se pudo leer el archivo." },
       400,
       guest.setCookieHeader,
@@ -88,7 +76,7 @@ export async function POST(req: Request) {
   }
 
   if (Buffer.byteLength(rawText, "utf8") > MAX_PACK_BYTES) {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: false,
         code: "PACK_TOO_LARGE",
@@ -103,7 +91,7 @@ export async function POST(req: Request) {
   try {
     body = JSON.parse(rawText);
   } catch {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       { ok: false, code: "INVALID_JSON", messageEs: "Archivo JSON inválido." },
       400,
       guest.setCookieHeader,
@@ -124,7 +112,7 @@ export async function POST(req: Request) {
     const errors = parsed.error.issues
       .slice(0, 8)
       .map((issue) => `${issue.path.join(".") || "pack"}: ${issue.message}`);
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: false,
         code: "INVALID_PACK_SCHEMA",
@@ -137,7 +125,7 @@ export async function POST(req: Request) {
   }
 
   if (isBuiltinAdventurePack(parsed.data.id)) {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: false,
         code: "BUILTIN_ID_CONFLICT",
@@ -151,7 +139,7 @@ export async function POST(req: Request) {
 
   const graphCheck = validateAdventurePackGraph(parsed.data);
   if (!graphCheck.valid) {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: false,
         code: "INVALID_PACK_GRAPH",
@@ -168,7 +156,7 @@ export async function POST(req: Request) {
   try {
     const store = getDefaultGameStore();
     const summary = await store.upsertAdventurePack(guest.guestId, parsed.data);
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: true,
         pack: summary,
@@ -210,7 +198,7 @@ export async function DELETE(req: Request) {
     slug: url.searchParams.get("slug") ?? "",
   });
   if (!parsed.success) {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: false,
         code: "INVALID_INPUT",
@@ -222,7 +210,7 @@ export async function DELETE(req: Request) {
   }
 
   if (isBuiltinAdventurePack(parsed.data.slug)) {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: false,
         code: "CANNOT_DELETE_BUILTIN",
@@ -241,7 +229,7 @@ export async function DELETE(req: Request) {
       guest.guestId,
     );
     if (!deleted) {
-      return withGuestCookie(
+      return jsonWithGuestCookie(
         {
           ok: false,
           code: "PACK_NOT_FOUND",
@@ -251,7 +239,7 @@ export async function DELETE(req: Request) {
         guest.setCookieHeader,
       );
     }
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       { ok: true, deletedSlug: parsed.data.slug },
       200,
       guest.setCookieHeader,

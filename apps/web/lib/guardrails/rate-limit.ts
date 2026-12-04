@@ -2,6 +2,7 @@ import { lt, sql } from "drizzle-orm";
 
 import { getDb, isDbConfigured } from "@/lib/db/client";
 import { rateLimitBuckets } from "@/lib/db/schema";
+import { scheduleAfter } from "@/lib/observability/logger";
 
 export interface RateLimitConfig {
   windowMs: number;
@@ -172,10 +173,15 @@ export async function checkRateLimitPersistent(
 
   const windowStart = Math.floor(now / config.windowMs);
   if (Math.random() < 0.02) {
-    void getDb()
-      .delete(rateLimitBuckets)
-      .where(lt(rateLimitBuckets.windowStart, windowStart - 5))
-      .catch(() => {});
+    scheduleAfter(async () => {
+      try {
+        await getDb()
+          .delete(rateLimitBuckets)
+          .where(lt(rateLimitBuckets.windowStart, windowStart - 5));
+      } catch {
+        // Non-fatal expired bucket cleanup
+      }
+    });
   }
   const [guestCount, ipCount] = await Promise.all([
     incrementBucket(`guest:${guestId}`, windowStart),

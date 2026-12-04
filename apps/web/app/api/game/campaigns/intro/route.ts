@@ -2,8 +2,9 @@ import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
+import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
-import { serverErrorResponse } from "@/lib/http/errors";
+import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
@@ -11,18 +12,6 @@ export const runtime = "nodejs";
 const SeedIntroBodySchema = z.object({
   campaignId: z.string().min(1),
 });
-
-function withGuestCookie(
-  body: Record<string, unknown>,
-  status: number,
-  setCookieHeader: string | null,
-): Response {
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  if (setCookieHeader) {
-    headers.set("Set-Cookie", setCookieHeader);
-  }
-  return Response.json(body, { status, headers });
-}
 
 /**
  * Seeds the deterministic opening narrative + 3 suggested actions for a newly
@@ -46,7 +35,7 @@ export async function POST(req: Request) {
   try {
     body = await req.json();
   } catch {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       { ok: false, code: "INVALID_JSON", messageEs: "Cuerpo JSON inválido." },
       400,
       guest.setCookieHeader,
@@ -55,7 +44,7 @@ export async function POST(req: Request) {
 
   const parsed = SeedIntroBodySchema.safeParse(body);
   if (!parsed.success) {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: false,
         code: "INVALID_INPUT",
@@ -69,12 +58,39 @@ export async function POST(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
+    const existing = await store.loadCampaign(
+      parsed.data.campaignId,
+      guest.guestId,
+    );
+    if (!existing) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: "CAMPAIGN_NOT_FOUND",
+          messageEs: "Campaña no encontrada para esta sesión.",
+        },
+        404,
+        guest.setCookieHeader,
+      );
+    }
+    const hostCheck = assertHostPermission(existing.room);
+    if (!hostCheck.ok) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: hostCheck.code,
+          messageEs: hostCheck.messageEs,
+        },
+        hostCheck.status,
+        guest.setCookieHeader,
+      );
+    }
     const seeded = await store.seedOpeningIntro(
       parsed.data.campaignId,
       guest.guestId,
     );
     if (!seeded) {
-      return withGuestCookie(
+      return jsonWithGuestCookie(
         {
           ok: false,
           code: "CAMPAIGN_NOT_FOUND",
@@ -85,7 +101,7 @@ export async function POST(req: Request) {
       );
     }
 
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: true,
         campaignId: seeded.campaignId,
@@ -95,6 +111,7 @@ export async function POST(req: Request) {
         state: seeded.state,
         events: seeded.events,
         messages: seeded.messages,
+        room: seeded.room,
       },
       200,
       guest.setCookieHeader,

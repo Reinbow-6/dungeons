@@ -16,6 +16,13 @@ export async function updateSupabaseSession(
     return supabaseResponse;
   }
 
+  const hasSupabaseAuthCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"));
+  if (!hasSupabaseAuthCookie) {
+    return supabaseResponse;
+  }
+
   const appliedCookies = new Map<
     string,
     { name: string; value: string; options: CookieOptions }

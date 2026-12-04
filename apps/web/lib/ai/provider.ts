@@ -1,5 +1,3 @@
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createGroq } from "@ai-sdk/groq";
 import {
   createOpenRouter,
   type OpenRouterChatSettings,
@@ -44,40 +42,25 @@ function parseProviderEnv(raw?: string): LLMProviderId {
     return "openrouter";
   }
   const normalized = raw.trim().toLowerCase();
-  if (
-    normalized === "openrouter" ||
-    normalized === "groq" ||
-    normalized === "google"
-  ) {
+  if (normalized === "openrouter") {
     return normalized;
   }
   throw new ProviderConfigError(
     "INVALID_PROVIDER",
-    `Proveedor LLM inválido "${raw}". Usá "openrouter", "groq" o "google".`,
+    `Proveedor LLM inválido "${raw}". Solo está habilitado "openrouter".`,
   );
 }
 
-function getDefaultModelIdForProvider(provider: LLMProviderId): string {
-  switch (provider) {
-    case "openrouter":
-      return "deepseek/deepseek-v4.1-flash-1017";
-    case "groq":
-      return "qwen/qwen3.8-27b";
-    case "google":
-      return "gemini-3.5-flash-lite";
-  }
-}
+const DEFAULT_OPENROUTER_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
 
 /**
- * Reads runtime LLM settings. Uses a single model by default and keeps
- * MECHANICS_MODEL / NARRATIVE_MODEL reserved for optional split routing later.
+ * Reads runtime LLM settings. Uses OpenRouter with a single model by default.
  */
 export function getModelConfig(
   env: Record<string, string | undefined> = process.env,
 ): ModelConfig {
   const provider = parseProviderEnv(env.LLM_PROVIDER);
-  const defaultModelId = getDefaultModelIdForProvider(provider);
-  const modelId = env.LLM_MODEL?.trim() || defaultModelId;
+  const modelId = env.LLM_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL_ID;
   const selectionId = `${provider}:${modelId}`;
 
   return {
@@ -134,79 +117,38 @@ export function resolveLanguageModel(
     findModelOption(`${config.provider}:${config.modelId}`)?.modelId;
   const modelId = useEnvModelId || option.modelId;
 
-  if (option.provider === "openrouter") {
-    const apiKey = env.OPENROUTER_API_KEY?.trim();
-    if (!apiKey) {
-      throw new ProviderConfigError(
-        "MISSING_API_KEY",
-        "Falta OPENROUTER_API_KEY en el entorno para usar OpenRouter.",
-      );
-    }
-    const openrouter = createOpenRouter({ apiKey });
-    const isFreeRouter = modelId === "openrouter/free";
-    const modelSupportsReasoning = option.supportsReasoning !== false;
-    const effectiveReasoningEffort: ReasoningEffort = modelSupportsReasoning
-      ? reasoningEffort
-      : "none";
-    const reasoning = !modelSupportsReasoning
-      ? undefined
-      : effectiveReasoningEffort === "none"
-        ? isFreeRouter
-          ? undefined
-          : ({ enabled: false, exclude: true, effort: "none" } as const)
-        : ({ enabled: true, effort: effectiveReasoningEffort } as const);
-    const settings: OpenRouterChatSettings = {
-      ...(reasoning ? { reasoning } : {}),
-      usage: { include: true },
-      ...(modelId === "deepseek/deepseek-v4.1-flash-1017"
-        ? { provider: { require_parameters: true } }
-        : {}),
-    };
-    return {
-      model: openrouter.chat(modelId, settings),
-      provider: "openrouter",
-      modelId,
-      selectionId: option.id,
-      reasoningEffort: effectiveReasoningEffort,
-    };
-  }
-
-  if (option.provider === "groq") {
-    const apiKey = env.GROQ_API_KEY?.trim();
-    if (!apiKey) {
-      throw new ProviderConfigError(
-        "MISSING_API_KEY",
-        "Falta GROQ_API_KEY en el entorno para usar Groq.",
-      );
-    }
-    const groq = createGroq({ apiKey });
-    // Separate Qwen reasoning tokens from narrative content & tool_calls
-    const providerOptions = modelId.startsWith("qwen/")
-      ? { groq: { reasoningFormat: "parsed" } }
-      : undefined;
-    return {
-      model: groq(modelId),
-      provider: "groq",
-      modelId,
-      selectionId: option.id,
-      reasoningEffort,
-      ...(providerOptions ? { providerOptions } : {}),
-    };
-  }
-
-  const googleKey = env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
-  if (!googleKey) {
+  const apiKey = env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) {
     throw new ProviderConfigError(
       "MISSING_API_KEY",
-      "Falta GOOGLE_GENERATIVE_AI_API_KEY en el entorno para usar Google directo.",
+      "Falta OPENROUTER_API_KEY en el entorno para usar OpenRouter.",
     );
   }
-  const google = createGoogleGenerativeAI({ apiKey: googleKey });
+  const openrouter = createOpenRouter({ apiKey });
+  const modelSupportsReasoning = option.supportsReasoning !== false;
+  const effectiveReasoningEffort: ReasoningEffort = modelSupportsReasoning
+    ? reasoningEffort
+    : "none";
+  const reasoning = !modelSupportsReasoning
+    ? undefined
+    : effectiveReasoningEffort === "none"
+      ? // También para `openrouter/free`: sin este flag el router elige
+        // modelos con thinking que consumen el presupuesto de salida y dejan
+        // turnos vacíos (solo `reasoning`, sin narración).
+        ({ enabled: false, exclude: true, effort: "none" } as const)
+      : ({ enabled: true, effort: effectiveReasoningEffort } as const);
+  const settings: OpenRouterChatSettings = {
+    ...(reasoning ? { reasoning } : {}),
+    usage: { include: true },
+    ...(modelId === "deepseek/deepseek-v4.1-flash-1017"
+      ? { provider: { require_parameters: true } }
+      : {}),
+  };
   return {
-    model: google(modelId),
-    provider: "google",
+    model: openrouter.chat(modelId, settings),
+    provider: "openrouter",
     modelId,
     selectionId: option.id,
-    reasoningEffort,
+    reasoningEffort: effectiveReasoningEffort,
   };
 }

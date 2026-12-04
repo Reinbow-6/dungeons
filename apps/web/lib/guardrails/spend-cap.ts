@@ -1,7 +1,29 @@
-import { and, eq, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { getDb, isDbConfigured } from "@/lib/db/client";
 import { guestUsage } from "@/lib/db/schema";
+
+const IP_DAILY_CAP_MULTIPLIER = 3;
+
+export function buildIpUsageKey(clientIp?: string): string | null {
+  const clean = clientIp?.trim();
+  if (!clean || clean === "local" || clean === "unknown") {
+    return null;
+  }
+  const digest = createHash("sha256").update(clean).digest("hex").slice(0, 24);
+  return `ip:${digest}`;
+}
+
+function buildIpCapConfig(config: SpendCapConfig): SpendCapConfig {
+  return {
+    ...config,
+    dailyRequestCapPerGuest:
+      config.dailyRequestCapPerGuest * IP_DAILY_CAP_MULTIPLIER,
+    dailyTokenCapPerGuest: config.dailyTokenCapPerGuest * IP_DAILY_CAP_MULTIPLIER,
+    dailySpendCapUsd: config.dailySpendCapUsd * IP_DAILY_CAP_MULTIPLIER,
+  };
+}
 
 export interface SpendCapConfig {
   dailyRequestCapPerGuest: number;
@@ -111,7 +133,8 @@ export function createSpendCapGuard(
   const checkLimit = (
     guestId: string,
     now: number = Date.now(),
-  ): SpendCapCheckResult => evaluateLimits(getOrInit(guestId, now), config);
+    customConfig: SpendCapConfig = config,
+  ): SpendCapCheckResult => evaluateLimits(getOrInit(guestId, now), customConfig);
 
   const recordUsage = (
     guestId: string,
@@ -139,47 +162,92 @@ export const chatSpendCap = createSpendCapGuard();
 /**
  * Checks daily spend cap against Postgres `guest_usage` when DB is configured,
  * falling back to in-memory `chatSpendCap` in test/local-no-DB environments.
+ * Enforces both per-session (`guestId`) and per-IP caps so clearing cookies
+ * cannot reset daily quotas.
  */
 export async function checkSpendCapPersistent(
   guestId: string,
   config: SpendCapConfig = chatSpendCap.config,
   now: number = Date.now(),
+  clientIp?: string,
 ): Promise<SpendCapCheckResult> {
+  const ipKey = buildIpUsageKey(clientIp);
+  const ipConfig = ipKey ? buildIpCapConfig(config) : null;
+
   if (!isDbConfigured()) {
-    return chatSpendCap.checkLimit(guestId, now);
+    const guestResult = chatSpendCap.checkLimit(guestId, now, config);
+    if (!guestResult.allowed || !ipKey || !ipConfig) {
+      return guestResult;
+    }
+    const ipResult = chatSpendCap.checkLimit(ipKey, now, ipConfig);
+    if (!ipResult.allowed) {
+      return {
+        ...ipResult,
+        reasonEs: "Límite diario de uso alcanzado para esta red o dirección IP.",
+      };
+    }
+    return guestResult;
   }
 
   const dayKey = utcDayKey(now);
+  const keysToCheck = ipKey ? [guestId, ipKey] : [guestId];
   const db = getDb();
-  const [row] = await db
+  const rows = await db
     .select()
     .from(guestUsage)
-    .where(and(eq(guestUsage.guestId, guestId), eq(guestUsage.dayKey, dayKey)))
-    .limit(1);
+    .where(
+      and(
+        inArray(guestUsage.guestId, keysToCheck),
+        eq(guestUsage.dayKey, dayKey),
+      ),
+    );
 
-  const usage: UsageEntry = row
-    ? {
-        dayKey,
-        requests: row.requestCount,
-        tokens: row.estimatedTokens,
-        costUsd: row.estimatedCostMicros / 1_000_000,
-      }
-    : { dayKey, requests: 0, tokens: 0, costUsd: 0 };
+  const byKey = new Map(rows.map((r) => [r.guestId, r]));
+  const toUsageEntry = (key: string): UsageEntry => {
+    const row = byKey.get(key);
+    return row
+      ? {
+          dayKey,
+          requests: row.requestCount,
+          tokens: row.estimatedTokens,
+          costUsd: row.estimatedCostMicros / 1_000_000,
+        }
+      : { dayKey, requests: 0, tokens: 0, costUsd: 0 };
+  };
 
-  return evaluateLimits(usage, config);
+  const guestResult = evaluateLimits(toUsageEntry(guestId), config);
+  if (!guestResult.allowed || !ipKey || !ipConfig) {
+    return guestResult;
+  }
+
+  const ipResult = evaluateLimits(toUsageEntry(ipKey), ipConfig);
+  if (!ipResult.allowed) {
+    return {
+      ...ipResult,
+      reasonEs: "Límite diario de uso alcanzado para esta red o dirección IP.",
+    };
+  }
+  return guestResult;
 }
 
 /**
- * Atomically increments daily usage in `guest_usage` (Postgres) when configured.
+ * Atomically increments daily usage in `guest_usage` (Postgres) when configured,
+ * tracking both session (`guestId`) and client IP bucket when present.
  */
 export async function recordSpendUsagePersistent(
   guestId: string,
   delta: { requests?: number; totalTokens?: number },
   config: SpendCapConfig = chatSpendCap.config,
   now: number = Date.now(),
+  clientIp?: string,
 ): Promise<void> {
+  const ipKey = buildIpUsageKey(clientIp);
+  const keys = ipKey ? [guestId, ipKey] : [guestId];
+
   if (!isDbConfigured()) {
-    chatSpendCap.recordUsage(guestId, delta, now);
+    for (const key of keys) {
+      chatSpendCap.recordUsage(key, delta, now);
+    }
     return;
   }
 
@@ -192,24 +260,28 @@ export async function recordSpendUsagePersistent(
 
   const db = getDb();
   try {
-    await db
-      .insert(guestUsage)
-      .values({
-        guestId,
-        dayKey,
-        requestCount: reqInc,
-        estimatedTokens: tokInc,
-        estimatedCostMicros: costMicrosInc,
-      })
-      .onConflictDoUpdate({
-        target: [guestUsage.guestId, guestUsage.dayKey],
-        set: {
-          requestCount: sql`${guestUsage.requestCount} + ${reqInc}`,
-          estimatedTokens: sql`${guestUsage.estimatedTokens} + ${tokInc}`,
-          estimatedCostMicros: sql`${guestUsage.estimatedCostMicros} + ${costMicrosInc}`,
-          updatedAt: new Date(),
-        },
-      });
+    await Promise.all(
+      keys.map((key) =>
+        db
+          .insert(guestUsage)
+          .values({
+            guestId: key,
+            dayKey,
+            requestCount: reqInc,
+            estimatedTokens: tokInc,
+            estimatedCostMicros: costMicrosInc,
+          })
+          .onConflictDoUpdate({
+            target: [guestUsage.guestId, guestUsage.dayKey],
+            set: {
+              requestCount: sql`${guestUsage.requestCount} + ${reqInc}`,
+              estimatedTokens: sql`${guestUsage.estimatedTokens} + ${tokInc}`,
+              estimatedCostMicros: sql`${guestUsage.estimatedCostMicros} + ${costMicrosInc}`,
+              updatedAt: new Date(),
+            },
+          }),
+      ),
+    );
   } catch {
     // Non-fatal usage telemetry write
   }

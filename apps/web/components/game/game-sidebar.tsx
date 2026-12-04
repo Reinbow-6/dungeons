@@ -1,4 +1,4 @@
-"use client";
+"use client"
 
 import {
   AGUAS_QUIETAS_PACK,
@@ -25,7 +25,7 @@ import {
   type GameState,
   type NpcVoiceArchetype,
   type Skill,
-} from "@dungeons/rules";
+} from "@dungeons/rules"
 import {
   ArrowUpCircleIcon,
   BookOpenIcon,
@@ -34,6 +34,7 @@ import {
   ChevronRightIcon,
   CoinsIcon,
   CompassIcon,
+  CopyIcon,
   DownloadIcon,
   HistoryIcon,
   LockIcon,
@@ -51,45 +52,42 @@ import {
   UsersIcon,
   Volume2Icon,
   XIcon,
-} from "lucide-react";
-import * as React from "react";
+} from "lucide-react"
+import * as React from "react"
 
-import { CharacterCreatorDialog } from "@/components/game/character-creator-dialog";
-import { CharacterSheetDialog } from "@/components/game/character-sheet-dialog";
-import { CombatTracker } from "@/components/game/combat-tracker";
+import { CharacterCreatorDialog } from "@/components/game/character-creator-dialog"
+import { CharacterSheetDialog } from "@/components/game/character-sheet-dialog"
+import { CombatTracker } from "@/components/game/combat-tracker"
 import {
   LevelUpDialog,
   type LevelUpConfirmPayload,
-} from "@/components/game/level-up-dialog";
+} from "@/components/game/level-up-dialog"
 import {
   ShopDialog,
   type ShopTradePayload,
-} from "@/components/game/shop-dialog";
-import { VOICE_ARCHETYPES } from "@/lib/tts-models";
-import { Button } from "@/components/ui/button";
-import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
-import type {
-  CharacterPresetId,
-  CharacterPresetInfo,
-} from "@/lib/game/presets";
-import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
-import { cn } from "@/lib/utils";
+} from "@/components/game/shop-dialog"
+import { VOICE_ARCHETYPES } from "@/lib/tts-models"
+import { Button } from "@/components/ui/button"
+import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
+import type { CharacterPresetId, CharacterPresetInfo } from "@/lib/game/presets"
+import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store"
+import { cn } from "@/lib/utils"
 
-type SidebarTab = "ficha" | "diario" | "log";
+type SidebarTab = "ficha" | "diario" | "log"
 
 export interface EconomyActionPayload {
-  action: "buy" | "sell" | "equip" | "unequip" | "transfer";
-  actorId: string;
-  itemId?: string;
-  itemName?: string;
-  quantity?: number;
-  unitPriceGold?: number;
-  unitPrice?: number;
-  merchantName?: string;
-  targetActorId?: string;
-  amount?: number;
-  goldDelta?: number;
-  reason?: string;
+  action: "buy" | "sell" | "equip" | "unequip" | "transfer"
+  actorId: string
+  itemId?: string
+  itemName?: string
+  quantity?: number
+  unitPriceGold?: number
+  unitPrice?: number
+  merchantName?: string
+  targetActorId?: string
+  amount?: number
+  goldDelta?: number
+  reason?: string
 }
 
 const DISPLAY_SKILLS: Array<{ key: Skill; label: string }> = [
@@ -104,14 +102,14 @@ const DISPLAY_SKILLS: Array<{ key: Skill; label: string }> = [
   { key: "survival", label: "Supervivencia" },
   { key: "arcana", label: "Arcano" },
   { key: "medicine", label: "Medicina" },
-];
+]
 
 function getHpBarColor(current: number, max: number): string {
-  if (current <= 0) return "bg-destructive";
-  const ratio = max > 0 ? current / max : 0;
-  if (ratio > 0.5) return "bg-emerald-500";
-  if (ratio > 0.25) return "bg-amber-500";
-  return "bg-rose-500";
+  if (current <= 0) return "bg-destructive"
+  const ratio = max > 0 ? current / max : 0
+  if (ratio > 0.5) return "bg-emerald-500"
+  if (ratio > 0.25) return "bg-amber-500"
+  return "bg-rose-500"
 }
 
 export function GameSidebar({
@@ -127,6 +125,8 @@ export function GameSidebar({
   presets,
   activeActorId,
   showDevEventLog = false,
+  isHost = true,
+  isRemoteRoom = false,
   onSelectActor,
   onAddPartyMember,
   onAddCustomPartyMember,
@@ -138,222 +138,225 @@ export function GameSidebar({
   onRollback,
   onQuickAction,
   onExportChronicle,
+  onCopyChronicle,
   onAddMemoryFact,
   onUpdateMemoryFact,
   onDeleteMemoryFact,
   onUpdateNpc,
 }: {
-  open: boolean;
-  onClose: () => void;
-  campaignId: string | null;
-  sessionNumber?: number;
-  state: GameState | null;
-  adventurePack?: AdventurePack | null;
-  events: GameEvent[];
-  sessionSummaries?: SessionSummaryItem[];
-  memoryFacts?: StoredMemoryFact[];
-  presets: CharacterPresetInfo[];
-  activeActorId?: string | null;
-  showDevEventLog?: boolean;
-  onSelectActor?: (actorId: string) => void;
+  open: boolean
+  onClose: () => void
+  campaignId: string | null
+  sessionNumber?: number
+  state: GameState | null
+  adventurePack?: AdventurePack | null
+  events: GameEvent[]
+  sessionSummaries?: SessionSummaryItem[]
+  memoryFacts?: StoredMemoryFact[]
+  presets: CharacterPresetInfo[]
+  activeActorId?: string | null
+  showDevEventLog?: boolean
+  isHost?: boolean
+  isRemoteRoom?: boolean
+  onSelectActor?: (actorId: string) => void
   onAddPartyMember?: (
     presetId: CharacterPresetId,
-    playerName?: string,
-  ) => Promise<void>;
+    playerName?: string
+  ) => Promise<void>
   onAddCustomPartyMember?: (
     custom: CustomCharacterInput,
-    playerName?: string,
-  ) => Promise<void>;
-  onRemovePartyMember?: (actorId: string) => Promise<void>;
-  onLevelUp?: (payload: LevelUpConfirmPayload) => Promise<void>;
-  onEconomyAction?: (payload: EconomyActionPayload) => Promise<void>;
-  onStartNewSession: () => Promise<void>;
-  onToggleMode: (mode: "digital" | "hybrid") => Promise<void>;
-  onRollback: (targetSeq: number) => Promise<void>;
-  onQuickAction?: (prompt: string) => void;
-  onExportChronicle?: () => void;
+    playerName?: string
+  ) => Promise<void>
+  onRemovePartyMember?: (actorId: string) => Promise<void>
+  onLevelUp?: (payload: LevelUpConfirmPayload) => Promise<void>
+  onEconomyAction?: (payload: EconomyActionPayload) => Promise<void>
+  onStartNewSession: () => Promise<void>
+  onToggleMode: (mode: "digital" | "hybrid") => Promise<void>
+  onRollback: (targetSeq: number) => Promise<void>
+  onQuickAction?: (prompt: string) => void
+  onExportChronicle?: () => void
+  onCopyChronicle?: () => Promise<boolean> | void
   onAddMemoryFact?: (input: {
-    category: "npc" | "promise" | "milestone" | "scene" | "item";
-    content: string;
-  }) => Promise<void>;
+    category: "npc" | "promise" | "milestone" | "scene" | "item"
+    content: string
+  }) => Promise<void>
   onUpdateMemoryFact?: (
     factId: string,
     updates: {
-      category?: "npc" | "promise" | "milestone" | "scene" | "item";
-      content?: string;
-    },
-  ) => Promise<void>;
-  onDeleteMemoryFact?: (factId: string) => Promise<void>;
+      category?: "npc" | "promise" | "milestone" | "scene" | "item"
+      content?: string
+    }
+  ) => Promise<void>
+  onDeleteMemoryFact?: (factId: string) => Promise<void>
   onUpdateNpc?: (input: {
-    npcId?: string;
-    name?: string;
-    roleEs?: string;
-    affinity?: number;
-    affinityDelta?: number;
-    voiceArchetype?: NpcVoiceArchetype;
-    voiceId?: string;
-    addSceneId?: string;
-    addMemory?: string;
-    removeMemory?: string;
-  }) => Promise<void>;
+    npcId?: string
+    name?: string
+    roleEs?: string
+    affinity?: number
+    affinityDelta?: number
+    voiceArchetype?: NpcVoiceArchetype
+    voiceId?: string
+    addSceneId?: string
+    addMemory?: string
+    removeMemory?: string
+  }) => Promise<void>
 }) {
-  const { playSound } = useSensoryUI();
-  const [showAddMember, setShowAddMember] = React.useState(false);
-  const [addMode, setAddMode] = React.useState<"preset" | "custom">("preset");
+  const { playSound } = useSensoryUI()
+  const [showAddMember, setShowAddMember] = React.useState(false)
+  const [addMode, setAddMode] = React.useState<"preset" | "custom">("preset")
   const [addPresetId, setAddPresetId] =
-    React.useState<CharacterPresetId>("pc_brenna");
-  const [addPlayerName, setAddPlayerName] = React.useState("");
-  const [partyBusy, setPartyBusy] = React.useState(false);
-  const [creatorOpen, setCreatorOpen] = React.useState(false);
-  const [activeTab, setActiveTab] = React.useState<SidebarTab>("ficha");
-  const [sessionBusy, setSessionBusy] = React.useState(false);
-  const [sheetModalOpen, setSheetModalOpen] = React.useState(false);
-  const [levelUpOpen, setLevelUpOpen] = React.useState(false);
-  const [levelUpBusy, setLevelUpBusy] = React.useState(false);
-  const [shopOpen, setShopOpen] = React.useState(false);
-  const [economyBusy, setEconomyBusy] = React.useState(false);
-  const [showNewMemoryForm, setShowNewMemoryForm] = React.useState(false);
+    React.useState<CharacterPresetId>("pc_brenna")
+  const [addPlayerName, setAddPlayerName] = React.useState("")
+  const [partyBusy, setPartyBusy] = React.useState(false)
+  const [creatorOpen, setCreatorOpen] = React.useState(false)
+  const [activeTab, setActiveTab] = React.useState<SidebarTab>("ficha")
+  const [sessionBusy, setSessionBusy] = React.useState(false)
+  const [sheetModalOpen, setSheetModalOpen] = React.useState(false)
+  const [levelUpOpen, setLevelUpOpen] = React.useState(false)
+  const [levelUpBusy, setLevelUpBusy] = React.useState(false)
+  const [shopOpen, setShopOpen] = React.useState(false)
+  const [economyBusy, setEconomyBusy] = React.useState(false)
+  const [showNewMemoryForm, setShowNewMemoryForm] = React.useState(false)
   const [newMemoryCategory, setNewMemoryCategory] = React.useState<
     "npc" | "promise" | "milestone" | "scene" | "item"
-  >("milestone");
-  const [newMemoryContent, setNewMemoryContent] = React.useState("");
-  const [editingFactId, setEditingFactId] = React.useState<string | null>(null);
+  >("milestone")
+  const [newMemoryContent, setNewMemoryContent] = React.useState("")
+  const [editingFactId, setEditingFactId] = React.useState<string | null>(null)
   const [editingFactCategory, setEditingFactCategory] = React.useState<
     "npc" | "promise" | "milestone" | "scene" | "item"
-  >("milestone");
-  const [editingFactContent, setEditingFactContent] = React.useState("");
-  const [memoryBusy, setMemoryBusy] = React.useState(false);
-  const [showNewNpcForm, setShowNewNpcForm] = React.useState(false);
-  const [newNpcName, setNewNpcName] = React.useState("");
-  const [newNpcRole, setNewNpcRole] = React.useState("");
-  const [newNpcAffinity, setNewNpcAffinity] = React.useState(0);
+  >("milestone")
+  const [editingFactContent, setEditingFactContent] = React.useState("")
+  const [memoryBusy, setMemoryBusy] = React.useState(false)
+  const [showNewNpcForm, setShowNewNpcForm] = React.useState(false)
+  const [newNpcName, setNewNpcName] = React.useState("")
+  const [newNpcRole, setNewNpcRole] = React.useState("")
+  const [newNpcAffinity, setNewNpcAffinity] = React.useState(0)
   const [newNpcArchetype, setNewNpcArchetype] =
-    React.useState<NpcVoiceArchetype>("merchant");
-  const [newNpcMemory, setNewNpcMemory] = React.useState("");
-  const [npcBusy, setNpcBusy] = React.useState(false);
+    React.useState<NpcVoiceArchetype>("merchant")
+  const [newNpcMemory, setNewNpcMemory] = React.useState("")
+  const [npcBusy, setNpcBusy] = React.useState(false)
   const [npcVoiceDrafts, setNpcVoiceDrafts] = React.useState<
     Record<string, string>
-  >({});
+  >({})
   const [npcMemoryDrafts, setNpcMemoryDrafts] = React.useState<
     Record<string, string>
-  >({});
+  >({})
   const effectiveTab: SidebarTab =
-    activeTab === "log" && !showDevEventLog ? "ficha" : activeTab;
+    activeTab === "log" && !showDevEventLog ? "ficha" : activeTab
 
   const partyChars = React.useMemo(
     () => (state ? Object.values(state.characters) : []),
-    [state],
-  );
+    [state]
+  )
   const activeChar =
     (activeActorId && state ? state.characters[activeActorId] : undefined) ??
-    partyChars[0];
+    partyChars[0]
   const unusedPresets = React.useMemo(() => {
-    const taken = new Set(partyChars.map((c) => c.id));
-    return presets.filter((p) => !taken.has(p.id));
-  }, [partyChars, presets]);
-  const isGroup = partyChars.length > 1;
-  const combatActive = Boolean(state?.combat?.active);
-  const currentScene = state ? state.scenes[state.sceneId] : undefined;
-  const unlockedIds = state ? (state.unlockedClues[state.sceneId] ?? []) : [];
+    const taken = new Set(partyChars.map((c) => c.id))
+    return presets.filter((p) => !taken.has(p.id))
+  }, [partyChars, presets])
+  const isGroup = partyChars.length > 1
+  const combatActive = Boolean(state?.combat?.active)
+  const currentScene = state ? state.scenes[state.sceneId] : undefined
+  const unlockedIds = state ? (state.unlockedClues[state.sceneId] ?? []) : []
   const activeEvents = events.filter(
-    (e) => e.revertedByEventId === null && e.type !== "ROLLBACK",
-  );
+    (e) => e.revertedByEventId === null && e.type !== "ROLLBACK"
+  )
   const closedRecaps = sessionSummaries.filter(
-    (s) => s.summary.trim().length > 0,
-  );
-  const spellStats = activeChar ? getSpellcastingStats(activeChar) : null;
+    (s) => s.summary.trim().length > 0
+  )
+  const spellStats = activeChar ? getSpellcastingStats(activeChar) : null
   const slotLevels = activeChar
     ? Object.entries(activeChar.spellSlots).sort(
-        ([a], [b]) => Number(a) - Number(b),
+        ([a], [b]) => Number(a) - Number(b)
       )
-    : [];
+    : []
 
   function handleClose() {
-    playSound("overlay.close");
-    onClose();
+    playSound("overlay.close")
+    onClose()
   }
 
   async function handleAddMember() {
-    if (!onAddPartyMember || partyBusy) return;
+    if (!onAddPartyMember || partyBusy) return
     const targetPreset =
       unusedPresets.find((p) => p.id === addPresetId)?.id ??
-      unusedPresets[0]?.id;
-    if (!targetPreset) return;
-    setPartyBusy(true);
+      unusedPresets[0]?.id
+    if (!targetPreset) return
+    setPartyBusy(true)
     try {
-      await onAddPartyMember(targetPreset, addPlayerName.trim() || undefined);
-      setAddPlayerName("");
-      setShowAddMember(false);
+      await onAddPartyMember(targetPreset, addPlayerName.trim() || undefined)
+      setAddPlayerName("")
+      setShowAddMember(false)
     } finally {
-      setPartyBusy(false);
+      setPartyBusy(false)
     }
   }
 
   async function handleAddCustomMember(
     customInput: CustomCharacterInput,
-    playerName?: string,
+    playerName?: string
   ) {
-    if (!onAddCustomPartyMember) return;
-    const takenIds = new Set(partyChars.map((c) => c.id));
+    if (!onAddCustomPartyMember) return
+    const takenIds = new Set(partyChars.map((c) => c.id))
     const tableMode =
-      activeChar?.rollAuthority === "player-declared" ? "hybrid" : "digital";
-    const built = buildCustomCharacter(customInput, tableMode);
+      activeChar?.rollAuthority === "player-declared" ? "hybrid" : "digital"
+    const built = buildCustomCharacter(customInput, tableMode)
     const baseId =
-      customInput.id ??
-      (built.ok ? built.character.id : "pc_custom");
-    let uniqueId = baseId;
-    let suffix = 2;
+      customInput.id ?? (built.ok ? built.character.id : "pc_custom")
+    let uniqueId = baseId
+    let suffix = 2
     while (takenIds.has(uniqueId)) {
-      uniqueId = `${baseId}_${suffix}`;
-      suffix += 1;
+      uniqueId = `${baseId}_${suffix}`
+      suffix += 1
     }
-    const cleanPlayer = playerName?.trim().slice(0, 40) || undefined;
+    const cleanPlayer = playerName?.trim().slice(0, 40) || undefined
     const finalCustom: CustomCharacterInput = {
       ...customInput,
       id: uniqueId,
       ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
-    };
-    if (!cleanPlayer) {
-      delete finalCustom.playerName;
     }
-    await onAddCustomPartyMember(finalCustom, cleanPlayer);
-    setShowAddMember(false);
+    if (!cleanPlayer) {
+      delete finalCustom.playerName
+    }
+    await onAddCustomPartyMember(finalCustom, cleanPlayer)
+    setShowAddMember(false)
   }
 
   async function handleQuickEquipToggle(itemId: string, equipped: boolean) {
-    if (!onEconomyAction || !activeChar || economyBusy) return;
-    setEconomyBusy(true);
+    if (!onEconomyAction || !activeChar || economyBusy) return
+    setEconomyBusy(true)
     try {
       await onEconomyAction({
         action: equipped ? "unequip" : "equip",
         actorId: activeChar.id,
         itemId,
-      });
-      playSound("interaction.toggle");
+      })
+      playSound("interaction.toggle")
     } catch {
       // Error toast already shown by caller
     } finally {
-      setEconomyBusy(false);
+      setEconomyBusy(false)
     }
   }
 
   async function handleRemoveMember(actorId: string) {
-    if (!onRemovePartyMember || partyBusy) return;
-    setPartyBusy(true);
+    if (!onRemovePartyMember || partyBusy) return
+    setPartyBusy(true)
     try {
-      await onRemovePartyMember(actorId);
+      await onRemovePartyMember(actorId)
     } finally {
-      setPartyBusy(false);
+      setPartyBusy(false)
     }
   }
 
   async function handleRotateSession() {
-    setSessionBusy(true);
+    setSessionBusy(true)
     try {
-      await onStartNewSession();
-      playSound("notification.success");
+      await onStartNewSession()
+      playSound("notification.success")
     } finally {
-      setSessionBusy(false);
+      setSessionBusy(false)
     }
   }
 
@@ -363,13 +366,13 @@ export function GameSidebar({
           0,
           Math.min(
             100,
-            Math.round((activeChar.hp.current / activeChar.hp.max) * 100),
-          ),
+            Math.round((activeChar.hp.current / activeChar.hp.max) * 100)
+          )
         )
       : 0
-    : 0;
-  const activeEffAc = activeChar ? getEffectiveAc(activeChar) : null;
-  const activeEffSpeed = activeChar ? getEffectiveSpeed(activeChar) : null;
+    : 0
+  const activeEffAc = activeChar ? getEffectiveAc(activeChar) : null
+  const activeEffSpeed = activeChar ? getEffectiveSpeed(activeChar) : null
 
   return (
     <>
@@ -390,7 +393,7 @@ export function GameSidebar({
           "fixed inset-y-0 right-0 z-40 flex w-[360px] max-w-[92vw] flex-col rounded-none bg-sidebar text-xs text-sidebar-foreground shadow-2xl transition-[transform,width] duration-200 ease-out lg:static lg:inset-auto lg:z-auto lg:h-full lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none",
           open
             ? "translate-x-0 border-l border-border lg:w-[360px]"
-            : "pointer-events-none translate-x-full border-l-0 lg:w-0 lg:overflow-hidden lg:border-l-0",
+            : "pointer-events-none translate-x-full border-l-0 lg:w-0 lg:overflow-hidden lg:border-l-0"
         )}
       >
         <div className="flex h-full min-h-0 w-full flex-col divide-y divide-border overflow-y-auto lg:w-[360px] lg:shrink-0">
@@ -401,7 +404,7 @@ export function GameSidebar({
                 <h2 className="truncate font-serif text-base font-semibold tracking-tight">
                   {adventurePack?.titleEs ?? "Campaña"}
                 </h2>
-                <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
                   #{sessionNumber}
                 </span>
                 {state && showDevEventLog && (
@@ -412,7 +415,7 @@ export function GameSidebar({
               </div>
               <div className="flex items-center gap-1">
                 {state && showDevEventLog && (
-                  <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-muted-foreground">
+                  <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
                     seq {state.lastSeq}
                   </span>
                 )}
@@ -435,11 +438,11 @@ export function GameSidebar({
           {state?.combat?.active && (
             <div className="p-3">
               <CombatTracker
-            combat={state.combat}
-            onNextTurn={
-              onQuickAction ? () => onQuickAction("/siguiente") : undefined
-            }
-          />
+                combat={state.combat}
+                onNextTurn={
+                  onQuickAction ? () => onQuickAction("/siguiente") : undefined
+                }
+              />
             </div>
           )}
 
@@ -449,9 +452,10 @@ export function GameSidebar({
               {/* Barra de integrantes de la mesa local + botón + Sumar PJ */}
               <div className="flex flex-col gap-1.5 border-b border-border pb-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase">
                     <UsersIcon className="size-3 text-primary" />
-                    Mesa local ({partyChars.length}/5)
+                    {isRemoteRoom ? "Mesa remota" : "Mesa local"} (
+                    {partyChars.length}/5)
                   </span>
                   {(onAddPartyMember || onAddCustomPartyMember) &&
                     partyChars.length < 5 &&
@@ -459,13 +463,13 @@ export function GameSidebar({
                       <button
                         type="button"
                         onClick={() => {
-                          playSound("interaction.subtle");
+                          playSound("interaction.subtle")
                           if (unusedPresets.length > 0) {
-                            setAddPresetId(unusedPresets[0]!.id);
+                            setAddPresetId(unusedPresets[0]!.id)
                           } else {
-                            setAddMode("custom");
+                            setAddMode("custom")
                           }
-                          setShowAddMember((prev) => !prev);
+                          setShowAddMember((prev) => !prev)
                         }}
                         className="inline-flex items-center gap-1 rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/20"
                       >
@@ -478,23 +482,23 @@ export function GameSidebar({
                 {partyChars.length > 1 && (
                   <div className="flex flex-wrap gap-1">
                     {partyChars.map((ch) => {
-                      const selected = ch.id === activeChar.id;
-                      const first = ch.name.trim().split(/\s+/)[0] ?? ch.name;
+                      const selected = ch.id === activeChar.id
+                      const first = ch.name.trim().split(/\s+/)[0] ?? ch.name
                       return (
                         <div
                           key={ch.id}
                           className={cn(
                             "inline-flex items-center rounded-none border text-[11px] transition-colors",
                             selected
-                              ? "border-primary/55 border-l-2 border-l-primary bg-primary/10 font-semibold text-foreground"
-                              : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
+                              ? "border-l-2 border-primary/55 border-l-primary bg-primary/10 font-semibold text-foreground"
+                              : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
                           )}
                         >
                           <button
                             type="button"
                             onClick={() => {
-                              playSound("interaction.subtle");
-                              onSelectActor?.(ch.id);
+                              playSound("interaction.subtle")
+                              onSelectActor?.(ch.id)
                             }}
                             className="rounded-none px-2 py-1 text-left"
                           >
@@ -521,7 +525,7 @@ export function GameSidebar({
                             </button>
                           )}
                         </div>
-                      );
+                      )
                     })}
                   </div>
                 )}
@@ -535,16 +539,18 @@ export function GameSidebar({
                     >
                       <button
                         type="button"
-                        disabled={!onAddPartyMember || unusedPresets.length === 0}
+                        disabled={
+                          !onAddPartyMember || unusedPresets.length === 0
+                        }
                         onClick={() => {
-                          playSound("interaction.toggle");
-                          setAddMode("preset");
+                          playSound("interaction.toggle")
+                          setAddMode("preset")
                         }}
                         className={cn(
                           "rounded-none px-2 py-1 font-medium transition-colors disabled:opacity-45",
                           addMode === "preset" && unusedPresets.length > 0
                             ? "bg-background text-foreground"
-                            : "text-muted-foreground hover:text-foreground",
+                            : "text-muted-foreground hover:text-foreground"
                         )}
                       >
                         Elegir preset
@@ -553,14 +559,14 @@ export function GameSidebar({
                         type="button"
                         disabled={!onAddCustomPartyMember}
                         onClick={() => {
-                          playSound("interaction.toggle");
-                          setAddMode("custom");
+                          playSound("interaction.toggle")
+                          setAddMode("custom")
                         }}
                         className={cn(
                           "rounded-none px-2 py-1 font-medium transition-colors disabled:opacity-45",
                           addMode === "custom" || unusedPresets.length === 0
                             ? "bg-primary/15 text-primary"
-                            : "text-muted-foreground hover:text-foreground",
+                            : "text-muted-foreground hover:text-foreground"
                         )}
                       >
                         Crear propio
@@ -633,8 +639,8 @@ export function GameSidebar({
                             disabled={partyBusy || !onAddCustomPartyMember}
                             className="h-6 gap-1 rounded-none px-2.5 text-[10.5px]"
                             onClick={() => {
-                              playSound("overlay.open");
-                              setCreatorOpen(true);
+                              playSound("overlay.open")
+                              setCreatorOpen(true)
                             }}
                           >
                             <SparklesIcon className="size-3" />
@@ -650,17 +656,19 @@ export function GameSidebar({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="mb-0.5 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                    <p className="mb-0.5 text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
                       Ficha del personaje
-                      {activeChar.playerName ? ` · ${activeChar.playerName}` : ""}
+                      {activeChar.playerName
+                        ? ` · ${activeChar.playerName}`
+                        : ""}
                     </p>
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        playSound("interaction.tap");
-                        setSheetModalOpen(true);
+                        playSound("interaction.tap")
+                        setSheetModalOpen(true)
                       }}
                       className="h-6 rounded-none px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
                       title="Abrir hoja completa de personaje (habilidades, salvaciones y grimorio)"
@@ -695,36 +703,58 @@ export function GameSidebar({
                 >
                   <button
                     type="button"
-                    aria-pressed={activeChar.rollAuthority !== "player-declared"}
+                    disabled={!isHost}
+                    aria-pressed={
+                      activeChar.rollAuthority !== "player-declared"
+                    }
+                    title={
+                      !isHost
+                        ? "Solo el anfitrión puede cambiar el modo de la mesa"
+                        : undefined
+                    }
                     onClick={() => {
-                      if (activeChar.rollAuthority === "player-declared") {
-                        playSound("interaction.toggle");
-                        void onToggleMode("digital");
+                      if (
+                        isHost &&
+                        activeChar.rollAuthority === "player-declared"
+                      ) {
+                        playSound("interaction.toggle")
+                        void onToggleMode("digital")
                       }
                     }}
                     className={cn(
-                      "min-h-7 rounded-none px-2 py-0.5 font-medium transition-colors",
+                      "min-h-7 rounded-none px-2 py-0.5 font-medium transition-colors disabled:opacity-60",
                       activeChar.rollAuthority !== "player-declared"
                         ? "bg-background text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
+                        : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     Digital
                   </button>
                   <button
                     type="button"
-                    aria-pressed={activeChar.rollAuthority === "player-declared"}
+                    disabled={!isHost}
+                    aria-pressed={
+                      activeChar.rollAuthority === "player-declared"
+                    }
+                    title={
+                      !isHost
+                        ? "Solo el anfitrión puede cambiar el modo de la mesa"
+                        : undefined
+                    }
                     onClick={() => {
-                      if (activeChar.rollAuthority !== "player-declared") {
-                        playSound("interaction.toggle");
-                        void onToggleMode("hybrid");
+                      if (
+                        isHost &&
+                        activeChar.rollAuthority !== "player-declared"
+                      ) {
+                        playSound("interaction.toggle")
+                        void onToggleMode("hybrid")
                       }
                     }}
                     className={cn(
-                      "min-h-7 rounded-none px-2 py-0.5 font-medium transition-colors",
+                      "min-h-7 rounded-none px-2 py-0.5 font-medium transition-colors disabled:opacity-60",
                       activeChar.rollAuthority === "player-declared"
                         ? "bg-primary/15 text-primary"
-                        : "text-muted-foreground hover:text-foreground",
+                        : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     Híbrido
@@ -736,7 +766,7 @@ export function GameSidebar({
               <div className="grid grid-cols-5 gap-px rounded-none border border-border bg-border">
                 <div className="col-span-2 flex flex-col justify-between gap-1.5 rounded-none bg-background/85 p-2">
                   <div className="flex items-baseline justify-between gap-1">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <span className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
                       PG
                     </span>
                     <div className="flex items-baseline gap-1 font-mono text-xs font-semibold tabular-nums">
@@ -754,7 +784,7 @@ export function GameSidebar({
                     <div
                       className={cn(
                         "h-full rounded-none transition-all",
-                        getHpBarColor(activeChar.hp.current, activeChar.hp.max),
+                        getHpBarColor(activeChar.hp.current, activeChar.hp.max)
                       )}
                       style={{ width: `${hpPct}%` }}
                     />
@@ -767,12 +797,15 @@ export function GameSidebar({
                     activeEffAc && activeEffAc.effectiveAc !== activeChar.ac
                       ? activeEffAc.breakdown
                           .filter((b) => !b.ignored)
-                          .map((b) => `${b.labelEs} ${b.value >= 0 ? `+${b.value}` : b.value}`)
+                          .map(
+                            (b) =>
+                              `${b.labelEs} ${b.value >= 0 ? `+${b.value}` : b.value}`
+                          )
                           .join(" · ")
                       : `Clase de Armadura ${activeChar.ac}`
                   }
                 >
-                  <span className="flex items-center gap-0.5 text-[9px] uppercase tracking-wider text-muted-foreground">
+                  <span className="flex items-center gap-0.5 text-[9px] tracking-wider text-muted-foreground uppercase">
                     <ShieldIcon className="size-2.5" />
                     CA
                   </span>
@@ -781,7 +814,7 @@ export function GameSidebar({
                       "font-mono text-sm font-semibold tabular-nums",
                       activeEffAc &&
                         activeEffAc.effectiveAc !== activeChar.ac &&
-                        "text-sky-600 dark:text-sky-400",
+                        "text-sky-600 dark:text-sky-400"
                     )}
                   >
                     {activeEffAc ? activeEffAc.effectiveAc : activeChar.ac}
@@ -795,12 +828,15 @@ export function GameSidebar({
                     activeEffSpeed.effectiveSpeed !== activeChar.speed
                       ? `Base ${activeChar.speed} · ${activeEffSpeed.breakdown
                           .filter((b) => !b.ignored && b.slug !== "speed:base")
-                          .map((b) => `${b.labelEs} ${b.value >= 0 ? `+${b.value}` : b.value}`)
+                          .map(
+                            (b) =>
+                              `${b.labelEs} ${b.value >= 0 ? `+${b.value}` : b.value}`
+                          )
                           .join(" · ")}`
                       : `Velocidad ${activeChar.speed} pies`
                   }
                 >
-                  <span className="text-[9px] uppercase tracking-wider text-muted-foreground">
+                  <span className="text-[9px] tracking-wider text-muted-foreground uppercase">
                     VEL
                   </span>
                   <span
@@ -810,7 +846,7 @@ export function GameSidebar({
                         activeEffSpeed.effectiveSpeed !== activeChar.speed &&
                         (activeEffSpeed.effectiveSpeed < activeChar.speed
                           ? "text-amber-600 dark:text-amber-400"
-                          : "text-sky-600 dark:text-sky-400"),
+                          : "text-sky-600 dark:text-sky-400")
                     )}
                   >
                     {activeEffSpeed
@@ -820,7 +856,7 @@ export function GameSidebar({
                 </div>
 
                 <div className="flex flex-col items-center justify-center rounded-none bg-background/85 p-1.5">
-                  <span className="text-[9px] uppercase tracking-wider text-muted-foreground">
+                  <span className="text-[9px] tracking-wider text-muted-foreground uppercase">
                     DG
                   </span>
                   <span className="font-mono text-xs font-semibold tabular-nums">
@@ -837,15 +873,16 @@ export function GameSidebar({
               {/* Salvaciones de muerte cuando el PJ está en 0 PG */}
               {activeChar.hp.current === 0 &&
                 (() => {
-                  const isDead = (activeChar.deathSaves?.failures ?? 0) >= 3;
-                  const isStable = Boolean(activeChar.deathSaves?.stable) && !isDead;
+                  const isDead = (activeChar.deathSaves?.failures ?? 0) >= 3
+                  const isStable =
+                    Boolean(activeChar.deathSaves?.stable) && !isDead
                   return (
                     <div
                       className={cn(
                         "flex flex-col gap-1.5 rounded-none border border-l-2 p-2.5",
                         isStable
                           ? "border-amber-500/40 border-l-amber-500 bg-amber-500/10"
-                          : "border-rose-500/45 border-l-rose-500 bg-rose-500/10",
+                          : "border-rose-500/45 border-l-rose-500 bg-rose-500/10"
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -854,7 +891,7 @@ export function GameSidebar({
                             "flex items-center gap-1.5 font-semibold",
                             isStable
                               ? "text-amber-700 dark:text-amber-300"
-                              : "text-rose-700 dark:text-rose-300",
+                              : "text-rose-700 dark:text-rose-300"
                           )}
                         >
                           <SkullIcon className="size-3.5" />
@@ -869,7 +906,7 @@ export function GameSidebar({
                             "rounded-none border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
                             isStable
                               ? "border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-200"
-                              : "border-rose-500/35 bg-rose-500/15 text-rose-700 dark:text-rose-200",
+                              : "border-rose-500/35 bg-rose-500/15 text-rose-700 dark:text-rose-200"
                           )}
                         >
                           {isDead
@@ -894,7 +931,7 @@ export function GameSidebar({
                             <span className="inline-flex items-center gap-1">
                               {[0, 1, 2].map((idx) => {
                                 const filled =
-                                  idx < (activeChar.deathSaves?.successes ?? 0);
+                                  idx < (activeChar.deathSaves?.successes ?? 0)
                                 return (
                                   <span
                                     key={idx}
@@ -903,10 +940,10 @@ export function GameSidebar({
                                       "inline-block size-2 rounded-none border",
                                       filled
                                         ? "border-emerald-500 bg-emerald-500"
-                                        : "border-emerald-500/40 bg-transparent",
+                                        : "border-emerald-500/40 bg-transparent"
                                     )}
                                   />
-                                );
+                                )
                               })}
                             </span>
                           </span>
@@ -918,7 +955,7 @@ export function GameSidebar({
                             <span className="inline-flex items-center gap-1">
                               {[0, 1, 2].map((idx) => {
                                 const filled =
-                                  idx < (activeChar.deathSaves?.failures ?? 0);
+                                  idx < (activeChar.deathSaves?.failures ?? 0)
                                 return (
                                   <span
                                     key={idx}
@@ -927,10 +964,10 @@ export function GameSidebar({
                                       "inline-block size-2 rounded-none border",
                                       filled
                                         ? "border-rose-500 bg-rose-500"
-                                        : "border-rose-500/40 bg-transparent",
+                                        : "border-rose-500/40 bg-transparent"
                                     )}
                                   />
-                                );
+                                )
                               })}
                             </span>
                           </span>
@@ -944,7 +981,7 @@ export function GameSidebar({
                           className="mt-0.5 h-7 w-full rounded-none text-[11px]"
                           onClick={() =>
                             onQuickAction(
-                              `Tiro mi salvación contra la muerte para ${activeChar.name}.`,
+                              `Tiro mi salvación contra la muerte para ${activeChar.name}.`
                             )
                           }
                         >
@@ -952,14 +989,15 @@ export function GameSidebar({
                         </Button>
                       )}
                     </div>
-                  );
+                  )
                 })()}
 
               {/* Condiciones, agotamiento, concentración o efectos activos */}
               {(activeChar.conditions.length > 0 ||
                 activeChar.exhaustionLevel > 0 ||
                 activeChar.concentratingOn ||
-                (activeChar.activeEffects && activeChar.activeEffects.length > 0)) && (
+                (activeChar.activeEffects &&
+                  activeChar.activeEffects.length > 0)) && (
                 <div className="flex flex-wrap gap-1">
                   {activeChar.activeEffects?.map((ef) => (
                     <span
@@ -986,7 +1024,7 @@ export function GameSidebar({
                     </span>
                   ))}
                   {activeChar.exhaustionLevel > 0 && (
-                    <span className="rounded-none border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-amber-700 dark:text-amber-300">
+                    <span className="rounded-none border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 tabular-nums dark:text-amber-300">
                       Agotamiento {activeChar.exhaustionLevel}
                     </span>
                   )}
@@ -1010,7 +1048,7 @@ export function GameSidebar({
                     ["CAR", activeChar.abilities.cha],
                   ] as const
                 ).map(([label, score]) => {
-                  const mod = getAbilityModifier(score);
+                  const mod = getAbilityModifier(score)
                   return (
                     <div
                       key={label}
@@ -1026,7 +1064,7 @@ export function GameSidebar({
                         {score}
                       </div>
                     </div>
-                  );
+                  )
                 })}
               </div>
             </section>
@@ -1040,7 +1078,7 @@ export function GameSidebar({
                 aria-label="Secciones de campaña"
                 className={cn(
                   "grid border-b border-border bg-muted/35",
-                  showDevEventLog ? "grid-cols-3" : "grid-cols-2",
+                  showDevEventLog ? "grid-cols-3" : "grid-cols-2"
                 )}
               >
                 {(
@@ -1063,14 +1101,14 @@ export function GameSidebar({
                         ]
                       : []),
                   ] as Array<{
-                    id: SidebarTab;
-                    label: string;
-                    count?: number;
-                    icon: typeof UserIcon;
+                    id: SidebarTab
+                    label: string
+                    count?: number
+                    icon: typeof UserIcon
                   }>
                 ).map((tab) => {
-                  const Icon = tab.icon;
-                  const selected = effectiveTab === tab.id;
+                  const Icon = tab.icon
+                  const selected = effectiveTab === tab.id
                   return (
                     <button
                       key={tab.id}
@@ -1079,26 +1117,26 @@ export function GameSidebar({
                       aria-selected={selected}
                       onClick={() => {
                         if (effectiveTab !== tab.id) {
-                          playSound("navigation.tab");
-                          setActiveTab(tab.id);
+                          playSound("navigation.tab")
+                          setActiveTab(tab.id)
                         }
                       }}
                       className={cn(
                         "flex min-h-9 items-center justify-center gap-1.5 rounded-none border-b-2 px-2 py-1.5 text-[11px] font-medium transition-colors",
                         selected
                           ? "border-primary bg-card/80 text-foreground"
-                          : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                          : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground"
                       )}
                     >
                       <Icon className="size-3.5 shrink-0" />
                       <span>{tab.label}</span>
                       {typeof tab.count === "number" && tab.count > 0 && (
-                        <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                           {tab.count}
                         </span>
                       )}
                     </button>
-                  );
+                  )
                 })}
               </div>
 
@@ -1108,12 +1146,12 @@ export function GameSidebar({
                   <section className="flex flex-col gap-3 rounded-none border border-border bg-card/85 p-3">
                     {/* Progresión (XP / Nivel) + Oro / Mercado */}
                     {(() => {
-                      const xp = activeChar.xp ?? 0;
-                      const nextXp = getXpForNextLevel(activeChar.level);
+                      const xp = activeChar.xp ?? 0
+                      const nextXp = getXpForNextLevel(activeChar.level)
                       const baseXp =
-                        XP_THRESHOLDS_BY_LEVEL[activeChar.level] ?? 0;
+                        XP_THRESHOLDS_BY_LEVEL[activeChar.level] ?? 0
                       const xpSpan =
-                        nextXp !== null ? Math.max(1, nextXp - baseXp) : 1;
+                        nextXp !== null ? Math.max(1, nextXp - baseXp) : 1
                       const xpPct =
                         nextXp === null
                           ? 100
@@ -1121,11 +1159,11 @@ export function GameSidebar({
                               0,
                               Math.min(
                                 100,
-                                Math.round(((xp - baseXp) / xpSpan) * 100),
-                              ),
-                            );
-                      const canLevel = canCharacterLevelUp(activeChar);
-                      const goldPo = activeChar.gold ?? 0;
+                                Math.round(((xp - baseXp) / xpSpan) * 100)
+                              )
+                            )
+                      const canLevel = canCharacterLevelUp(activeChar)
+                      const goldPo = activeChar.gold ?? 0
 
                       return (
                         <div className="flex flex-col gap-2 border-b border-border pb-3">
@@ -1134,7 +1172,7 @@ export function GameSidebar({
                               <span className="font-mono text-[10.5px] font-semibold text-foreground">
                                 Nv. {activeChar.level}
                               </span>
-                              <span className="ml-1.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                              <span className="ml-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
                                 {nextXp !== null
                                   ? `${xp.toLocaleString("es-AR")} / ${nextXp.toLocaleString("es-AR")} PX`
                                   : `${xp.toLocaleString("es-AR")} PX (Máx.)`}
@@ -1145,8 +1183,8 @@ export function GameSidebar({
                                 type="button"
                                 size="xs"
                                 onClick={() => {
-                                  playSound("interaction.tap");
-                                  setLevelUpOpen(true);
+                                  playSound("interaction.tap")
+                                  setLevelUpOpen(true)
                                 }}
                                 className="h-6 gap-1 rounded-none px-2 text-[10.5px]"
                               >
@@ -1163,8 +1201,8 @@ export function GameSidebar({
                                   variant="outline"
                                   title="Subir de nivel por hito narrativo (modo desarrollador)"
                                   onClick={() => {
-                                    playSound("interaction.tap");
-                                    setLevelUpOpen(true);
+                                    playSound("interaction.tap")
+                                    setLevelUpOpen(true)
                                   }}
                                   className="h-6 gap-1 rounded-none px-1.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
                                 >
@@ -1178,7 +1216,7 @@ export function GameSidebar({
                             <div
                               className={cn(
                                 "h-full rounded-none transition-all",
-                                canLevel ? "bg-emerald-500" : "bg-amber-500",
+                                canLevel ? "bg-emerald-500" : "bg-amber-500"
                               )}
                               style={{ width: `${xpPct}%` }}
                             />
@@ -1187,8 +1225,10 @@ export function GameSidebar({
                           <div className="flex items-center justify-between gap-2 pt-0.5">
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground">
                               <CoinsIcon className="size-3.5 text-amber-500" />
-                              <span className="text-muted-foreground">Oro:</span>
-                              <span className="font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                              <span className="text-muted-foreground">
+                                Oro:
+                              </span>
+                              <span className="font-mono font-semibold text-amber-700 tabular-nums dark:text-amber-300">
                                 {goldPo.toLocaleString("es-AR")} po
                               </span>
                             </span>
@@ -1198,8 +1238,8 @@ export function GameSidebar({
                                 size="xs"
                                 variant="outline"
                                 onClick={() => {
-                                  playSound("overlay.open");
-                                  setShopOpen(true);
+                                  playSound("overlay.open")
+                                  setShopOpen(true)
                                 }}
                                 className="h-6 gap-1 rounded-none px-2 text-[10.5px]"
                               >
@@ -1209,7 +1249,7 @@ export function GameSidebar({
                             )}
                           </div>
                         </div>
-                      );
+                      )
                     })()}
 
                     {/* Grimorio y Espacios de Conjuro (si es lanzador) */}
@@ -1220,7 +1260,7 @@ export function GameSidebar({
                             <SparklesIcon className="size-3" />
                             Magia ({spellStats.ability.toUpperCase()})
                           </span>
-                          <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                             CD {spellStats.spellSaveDc} · Atq +
                             {spellStats.spellAttackBonus}
                           </span>
@@ -1240,7 +1280,7 @@ export function GameSidebar({
                                   {Array.from(
                                     { length: pool.max },
                                     (_, idx) => {
-                                      const filled = idx < pool.current;
+                                      const filled = idx < pool.current
                                       return (
                                         <span
                                           key={idx}
@@ -1249,11 +1289,11 @@ export function GameSidebar({
                                             "inline-block size-2 rounded-none border",
                                             filled
                                               ? "border-violet-500 bg-violet-500"
-                                              : "border-violet-500/40 bg-transparent",
+                                              : "border-violet-500/40 bg-transparent"
                                           )}
                                         />
-                                      );
-                                    },
+                                      )
+                                    }
                                   )}
                                 </span>
                                 <span className="text-foreground/80">
@@ -1268,33 +1308,33 @@ export function GameSidebar({
                           activeChar.knownSpells.length > 0 && (
                             <div className="flex flex-wrap gap-1">
                               {activeChar.knownSpells.map((slug) => {
-                                const spec = CORE_SPELLS_521[slug];
-                                const label = spec?.nameEs ?? slug;
-                                const isCantrip = (spec?.level ?? 0) === 0;
+                                const spec = CORE_SPELLS_521[slug]
+                                const label = spec?.nameEs ?? slug
+                                const isCantrip = (spec?.level ?? 0) === 0
                                 const firstPcHandle =
                                   activeChar.name.trim().split(/\s+/)[0] ??
-                                  activeChar.id;
+                                  activeChar.id
                                 const firstEnemy = state.combat?.active
                                   ? state.combat.combatants.find(
-                                      (c) => c.kind === "enemy" && !c.defeated,
+                                      (c) => c.kind === "enemy" && !c.defeated
                                     )
-                                  : undefined;
+                                  : undefined
                                 const enemyHandle = firstEnemy
                                   ? firstEnemy.name.replace(/\s+/g, "_")
-                                  : undefined;
+                                  : undefined
                                 const targetSuffix =
                                   spec?.kind === "heal"
                                     ? ` @${firstPcHandle}`
                                     : enemyHandle
                                       ? ` @${enemyHandle}`
-                                      : "";
+                                      : ""
                                 return (
                                   <button
                                     key={slug}
                                     type="button"
                                     onClick={() =>
                                       onQuickAction?.(
-                                        `/hechizo ${slug}${targetSuffix}`,
+                                        `/hechizo ${slug}${targetSuffix}`
                                       )
                                     }
                                     title={`${spec?.summaryEs ?? `Lanzar ${label}`} · Escribe /hechizo ${slug} en el chat`}
@@ -1305,7 +1345,7 @@ export function GameSidebar({
                                       {isCantrip ? "T" : `N${spec?.level}`}
                                     </span>
                                   </button>
-                                );
+                                )
                               })}
                             </div>
                           )}
@@ -1324,7 +1364,9 @@ export function GameSidebar({
                           title="Escribe /descanso corto en el chat"
                         >
                           <MoonIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
-                          {isGroup ? "Descanso corto (grupo)" : "Descanso corto"}
+                          {isGroup
+                            ? "Descanso corto (grupo)"
+                            : "Descanso corto"}
                         </Button>
                         <Button
                           type="button"
@@ -1335,7 +1377,9 @@ export function GameSidebar({
                           title="Escribe /descanso largo en el chat"
                         >
                           <MoonIcon className="size-3 text-violet-600 dark:text-violet-400" />
-                          {isGroup ? "Descanso largo (grupo)" : "Descanso largo"}
+                          {isGroup
+                            ? "Descanso largo (grupo)"
+                            : "Descanso largo"}
                         </Button>
                       </div>
                     )}
@@ -1349,8 +1393,8 @@ export function GameSidebar({
                           const m = getCheckModifier(
                             activeChar,
                             sk.key,
-                            state.ruleset,
-                          ).totalMod;
+                            state.ruleset
+                          ).totalMod
                           return (
                             <span
                               key={sk.key}
@@ -1361,7 +1405,7 @@ export function GameSidebar({
                               </span>{" "}
                               {m >= 0 ? `+${m}` : m}
                             </span>
-                          );
+                          )
                         })}
                       </div>
                     </div>
@@ -1372,27 +1416,26 @@ export function GameSidebar({
                       </span>
                       {(() => {
                         const equippedArmorId =
-                          resolveEquippedArmorId(activeChar);
-                        const shieldEquipped =
-                          resolveShieldEquipped(activeChar);
+                          resolveEquippedArmorId(activeChar)
+                        const shieldEquipped = resolveShieldEquipped(activeChar)
                         return (
                           <ul className="mt-1.5 flex flex-col divide-y divide-border/70 border border-border text-foreground/90">
                             {activeChar.inventory.map((item) => {
                               const normalizedId = item.itemId
                                 .trim()
-                                .toLowerCase();
+                                .toLowerCase()
                               const isEquippableArmor =
-                                isStandardArmorId(normalizedId);
+                                isStandardArmorId(normalizedId)
                               const armorSpec = isEquippableArmor
                                 ? STANDARD_ARMORS[normalizedId]
-                                : null;
+                                : null
                               const equipped =
                                 item.quantity > 0 &&
                                 (normalizedId === "shield"
                                   ? shieldEquipped
                                   : isEquippableArmor
                                     ? equippedArmorId === normalizedId
-                                    : Boolean(item.equipped));
+                                    : Boolean(item.equipped))
 
                               return (
                                 <li
@@ -1400,7 +1443,9 @@ export function GameSidebar({
                                   className="flex items-center justify-between gap-2 rounded-none bg-background/60 px-2 py-1"
                                 >
                                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                    <span className="truncate">{item.name}</span>
+                                    <span className="truncate">
+                                      {item.name}
+                                    </span>
                                     {equipped && (
                                       <span className="shrink-0 rounded-none border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 font-mono text-[9px] font-medium text-emerald-700 dark:text-emerald-300">
                                         [Equipado]
@@ -1408,7 +1453,7 @@ export function GameSidebar({
                                     )}
                                   </div>
                                   <div className="flex shrink-0 items-center gap-1.5">
-                                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                       ×{item.quantity}
                                     </span>
                                     {isEquippableArmor &&
@@ -1429,7 +1474,7 @@ export function GameSidebar({
                                           onClick={() =>
                                             void handleQuickEquipToggle(
                                               item.itemId,
-                                              equipped,
+                                              equipped
                                             )
                                           }
                                           className="h-5 rounded-none px-1.5 text-[10px]"
@@ -1439,10 +1484,10 @@ export function GameSidebar({
                                       )}
                                   </div>
                                 </li>
-                              );
+                              )
                             })}
                           </ul>
-                        );
+                        )
                       })()}
                     </div>
                   </section>
@@ -1454,11 +1499,11 @@ export function GameSidebar({
                     const progress = currentScene
                       ? getAdventureProgress(
                           state,
-                          adventurePack ?? AGUAS_QUIETAS_PACK,
+                          adventurePack ?? AGUAS_QUIETAS_PACK
                         )
-                      : null;
+                      : null
                     const altEndings =
-                      progress?.endings.filter((e) => !e.isStandard) ?? [];
+                      progress?.endings.filter((e) => !e.isStandard) ?? []
 
                     return (
                       <div
@@ -1471,7 +1516,7 @@ export function GameSidebar({
                             open
                             className="hud-accordion group rounded-none border border-border bg-card/85"
                           >
-                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <ChevronRightIcon
                                   className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
@@ -1481,9 +1526,11 @@ export function GameSidebar({
                                   Escena actual
                                 </span>
                               </span>
-                              <span className="shrink-0 rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-                                {progress.sceneDiscoveredCount}/
-                                {progress.sceneTotalClues} pistas
+                              <span className="shrink-0 rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                                {showDevEventLog
+                                  ? `${progress.sceneDiscoveredCount}/${progress.sceneTotalClues}`
+                                  : progress.sceneDiscoveredCount}{" "}
+                                pistas
                               </span>
                             </summary>
                             <div className="flex flex-col gap-2 border-t border-border p-3">
@@ -1505,7 +1552,7 @@ export function GameSidebar({
                                     .map((clue) => (
                                       <div
                                         key={clue.id}
-                                        className="rounded-none border border-emerald-500/30 border-l-2 border-l-emerald-500 bg-emerald-500/10 px-2.5 py-1.5"
+                                        className="rounded-none border border-l-2 border-emerald-500/30 border-l-emerald-500 bg-emerald-500/10 px-2.5 py-1.5"
                                       >
                                         <div className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                                           [CD {clue.dc}] {clue.titleEs}
@@ -1513,7 +1560,7 @@ export function GameSidebar({
                                         <p className="mt-0.5 text-[11px] text-foreground/90">
                                           {clue.descriptionEs}
                                         </p>
-                                        <p className="mt-0.5 text-[10px] italic text-emerald-800/85 dark:text-emerald-200/80">
+                                        <p className="mt-0.5 text-[10px] text-emerald-800/85 italic dark:text-emerald-200/80">
                                           {clue.tacticalEffectEs}
                                         </p>
                                       </div>
@@ -1522,7 +1569,9 @@ export function GameSidebar({
                               ) : (
                                 <p className="border-t border-border pt-2 text-[11px] text-muted-foreground">
                                   {progress.sceneTotalClues > 0
-                                    ? `Hay ${progress.sceneTotalClues} pista(s) oculta(s) en esta escena.`
+                                    ? showDevEventLog
+                                      ? `Hay ${progress.sceneTotalClues} pista(s) oculta(s) en esta escena.`
+                                      : "Quedan pistas por descubrir: investigá la escena o indagá entre los presentes."
                                     : "No hay pistas ocultas en esta escena."}
                                 </p>
                               )}
@@ -1534,9 +1583,9 @@ export function GameSidebar({
                         {progress && (
                           <details
                             open
-                            className="hud-accordion group rounded-none border border-border border-l-2 border-l-primary bg-card/85"
+                            className="hud-accordion group rounded-none border border-l-2 border-border border-l-primary bg-card/85"
                           >
-                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <ChevronRightIcon
                                   className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
@@ -1550,7 +1599,7 @@ export function GameSidebar({
                                   Misión principal
                                 </span>
                               </span>
-                              <span className="shrink-0 rounded-none border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-primary">
+                              <span className="shrink-0 rounded-none border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary tabular-nums">
                                 Etapa {progress.currentStage.order}/
                                 {progress.quest.stages.length}
                               </span>
@@ -1567,15 +1616,15 @@ export function GameSidebar({
                                   .filter(
                                     (_st, idx) =>
                                       idx <= progress.currentStageIndex ||
-                                      progress.completed,
+                                      progress.completed
                                   )
                                   .map((st, idx) => {
                                     const isDone =
                                       idx < progress.currentStageIndex ||
-                                      progress.completed;
+                                      progress.completed
                                     const isCurrent =
                                       idx === progress.currentStageIndex &&
-                                      !progress.completed;
+                                      !progress.completed
                                     return (
                                       <div
                                         key={st.id}
@@ -1583,7 +1632,7 @@ export function GameSidebar({
                                           "flex items-start gap-1.5 text-[10.5px]",
                                           isCurrent
                                             ? "font-medium text-foreground"
-                                            : "text-emerald-700 line-through opacity-80 dark:text-emerald-400",
+                                            : "text-emerald-700 line-through opacity-80 dark:text-emerald-400"
                                         )}
                                       >
                                         <span className="mt-0.5 font-mono text-[9.5px]">
@@ -1594,7 +1643,7 @@ export function GameSidebar({
                                           {isCurrent ? ` — ${st.goalEs}` : ""}
                                         </span>
                                       </div>
-                                    );
+                                    )
                                   })}
                               </div>
                             </div>
@@ -1606,7 +1655,7 @@ export function GameSidebar({
                           open
                           className="hud-accordion group rounded-none border border-border bg-card/85"
                         >
-                          <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                             <span className="flex min-w-0 items-center gap-1.5">
                               <ChevronRightIcon
                                 className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
@@ -1616,7 +1665,7 @@ export function GameSidebar({
                                 Crónica y memoria
                               </span>
                             </span>
-                            <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
                               {memoryFacts.length} hecho(s)
                             </span>
                           </summary>
@@ -1646,19 +1695,19 @@ export function GameSidebar({
                                   <form
                                     className="flex flex-col gap-1.5 rounded-none border border-border bg-muted/25 p-2"
                                     onSubmit={async (e) => {
-                                      e.preventDefault();
-                                      const trimmed = newMemoryContent.trim();
-                                      if (!trimmed || memoryBusy) return;
-                                      setMemoryBusy(true);
+                                      e.preventDefault()
+                                      const trimmed = newMemoryContent.trim()
+                                      if (!trimmed || memoryBusy) return
+                                      setMemoryBusy(true)
                                       try {
                                         await onAddMemoryFact({
                                           category: newMemoryCategory,
                                           content: trimmed,
-                                        });
-                                        setNewMemoryContent("");
-                                        setShowNewMemoryForm(false);
+                                        })
+                                        setNewMemoryContent("")
+                                        setShowNewMemoryForm(false)
                                       } finally {
-                                        setMemoryBusy(false);
+                                        setMemoryBusy(false)
                                       }
                                     }}
                                   >
@@ -1666,16 +1715,23 @@ export function GameSidebar({
                                       value={newMemoryCategory}
                                       onChange={(e) =>
                                         setNewMemoryCategory(
-                                          e.target.value as typeof newMemoryCategory,
+                                          e.target
+                                            .value as typeof newMemoryCategory
                                         )
                                       }
                                       className="h-7 rounded-none border border-border bg-background px-2 text-[11px] text-foreground outline-none"
                                     >
                                       <option value="milestone">Hito</option>
                                       <option value="npc">NPC</option>
-                                      <option value="promise">Promesa / Pacto</option>
-                                      <option value="scene">Lugar / Escena</option>
-                                      <option value="item">Objeto / Pista</option>
+                                      <option value="promise">
+                                        Promesa / Pacto
+                                      </option>
+                                      <option value="scene">
+                                        Lugar / Escena
+                                      </option>
+                                      <option value="item">
+                                        Objeto / Pista
+                                      </option>
                                     </select>
                                     <input
                                       type="text"
@@ -1712,7 +1768,7 @@ export function GameSidebar({
                             ) : (
                               <ul className="flex flex-col gap-1.5">
                                 {memoryFacts.slice(0, 16).map((fact) => {
-                                  const isEditing = editingFactId === fact.id;
+                                  const isEditing = editingFactId === fact.id
                                   return (
                                     <li
                                       key={fact.id}
@@ -1722,22 +1778,22 @@ export function GameSidebar({
                                         <form
                                           className="flex flex-col gap-1.5"
                                           onSubmit={async (e) => {
-                                            e.preventDefault();
+                                            e.preventDefault()
                                             const trimmed =
-                                              editingFactContent.trim();
-                                            if (!trimmed || memoryBusy) return;
-                                            setMemoryBusy(true);
+                                              editingFactContent.trim()
+                                            if (!trimmed || memoryBusy) return
+                                            setMemoryBusy(true)
                                             try {
                                               await onUpdateMemoryFact(
                                                 fact.id,
                                                 {
                                                   category: editingFactCategory,
                                                   content: trimmed,
-                                                },
-                                              );
-                                              setEditingFactId(null);
+                                                }
+                                              )
+                                              setEditingFactId(null)
                                             } finally {
-                                              setMemoryBusy(false);
+                                              setMemoryBusy(false)
                                             }
                                           }}
                                         >
@@ -1746,14 +1802,18 @@ export function GameSidebar({
                                             onChange={(e) =>
                                               setEditingFactCategory(
                                                 e.target
-                                                  .value as typeof editingFactCategory,
+                                                  .value as typeof editingFactCategory
                                               )
                                             }
                                             className="h-6 rounded-none border border-border bg-background px-1.5 text-[10px] text-foreground outline-none"
                                           >
-                                            <option value="milestone">Hito</option>
+                                            <option value="milestone">
+                                              Hito
+                                            </option>
                                             <option value="npc">NPC</option>
-                                            <option value="promise">Promesa</option>
+                                            <option value="promise">
+                                              Promesa
+                                            </option>
                                             <option value="scene">Lugar</option>
                                             <option value="item">Objeto</option>
                                           </select>
@@ -1762,7 +1822,7 @@ export function GameSidebar({
                                             value={editingFactContent}
                                             onChange={(e) =>
                                               setEditingFactContent(
-                                                e.target.value,
+                                                e.target.value
                                               )
                                             }
                                             maxLength={280}
@@ -1798,11 +1858,11 @@ export function GameSidebar({
                                         <div className="flex items-start justify-between gap-2">
                                           <div className="min-w-0 flex-1">
                                             {showDevEventLog && (
-                                              <span className="mr-1.5 font-mono text-[10px] tabular-nums text-primary">
+                                              <span className="mr-1.5 font-mono text-[10px] text-primary tabular-nums">
                                                 [seq {fact.eventSeq}]
                                               </span>
                                             )}
-                                            <span className="mr-1.5 font-mono text-[9px] uppercase text-muted-foreground">
+                                            <span className="mr-1.5 font-mono text-[9px] text-muted-foreground uppercase">
                                               [{fact.category}]
                                             </span>
                                             <span>{fact.content}</span>
@@ -1816,14 +1876,14 @@ export function GameSidebar({
                                                   title="Editar recuerdo"
                                                   disabled={memoryBusy}
                                                   onClick={() => {
-                                                    setEditingFactId(fact.id);
+                                                    setEditingFactId(fact.id)
                                                     setEditingFactCategory(
                                                       (fact.category as typeof editingFactCategory) ||
-                                                        "milestone",
-                                                    );
+                                                        "milestone"
+                                                    )
                                                     setEditingFactContent(
-                                                      fact.content,
-                                                    );
+                                                      fact.content
+                                                    )
                                                   }}
                                                   className="inline-flex size-5 items-center justify-center rounded-none text-muted-foreground hover:bg-muted hover:text-foreground"
                                                 >
@@ -1836,13 +1896,13 @@ export function GameSidebar({
                                                   title="Eliminar recuerdo"
                                                   disabled={memoryBusy}
                                                   onClick={async () => {
-                                                    setMemoryBusy(true);
+                                                    setMemoryBusy(true)
                                                     try {
                                                       await onDeleteMemoryFact(
-                                                        fact.id,
-                                                      );
+                                                        fact.id
+                                                      )
                                                     } finally {
-                                                      setMemoryBusy(false);
+                                                      setMemoryBusy(false)
                                                     }
                                                   }}
                                                   className="inline-flex size-5 items-center justify-center rounded-none text-muted-foreground hover:bg-rose-500/15 hover:text-rose-500"
@@ -1855,7 +1915,7 @@ export function GameSidebar({
                                         </div>
                                       )}
                                     </li>
-                                  );
+                                  )
                                 })}
                               </ul>
                             )}
@@ -1881,18 +1941,20 @@ export function GameSidebar({
 
                             {campaignId && (
                               <div className="flex flex-col gap-1.5">
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 w-full rounded-none text-[11px]"
-                                  onClick={handleRotateSession}
-                                  disabled={sessionBusy}
-                                  title="Cierra la sesión actual guardando un resumen y abre la siguiente"
-                                >
-                                  {sessionBusy
-                                    ? "Cerrando…"
-                                    : `Cerrar sesión → #${sessionNumber + 1}`}
-                                </Button>
+                                {isHost && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 w-full rounded-none text-[11px]"
+                                    onClick={handleRotateSession}
+                                    disabled={sessionBusy}
+                                    title="Cierra la sesión actual guardando un resumen y abre la siguiente"
+                                  >
+                                    {sessionBusy
+                                      ? "Cerrando…"
+                                      : `Cerrar sesión → #${sessionNumber + 1}`}
+                                  </Button>
+                                )}
                                 {onExportChronicle && (
                                   <Button
                                     type="button"
@@ -1904,6 +1966,19 @@ export function GameSidebar({
                                   >
                                     <DownloadIcon className="size-3" />
                                     Exportar crónica (.md)
+                                  </Button>
+                                )}
+                                {onCopyChronicle && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 w-full rounded-none text-[11px]"
+                                    onClick={() => void onCopyChronicle()}
+                                    title="Copiar la crónica de la campaña en Markdown al portapapeles"
+                                  >
+                                    <CopyIcon className="size-3" />
+                                    Copiar crónica (Markdown)
                                   </Button>
                                 )}
                               </div>
@@ -1918,33 +1993,35 @@ export function GameSidebar({
                               const aInScene = isNpcPresentInCurrentScene(
                                 a,
                                 state,
-                                adventurePack,
+                                adventurePack
                               )
                                 ? 1
-                                : 0;
+                                : 0
                               const bInScene = isNpcPresentInCurrentScene(
                                 b,
                                 state,
-                                adventurePack,
+                                adventurePack
                               )
                                 ? 1
-                                : 0;
+                                : 0
                               if (aInScene !== bInScene) {
-                                return bInScene - aInScene;
+                                return bInScene - aInScene
                               }
                               if (a.encountered !== b.encountered) {
-                                return Number(b.encountered) - Number(a.encountered);
+                                return (
+                                  Number(b.encountered) - Number(a.encountered)
+                                )
                               }
-                              return a.name.localeCompare(b.name, "es");
-                            },
-                          );
+                              return a.name.localeCompare(b.name, "es")
+                            }
+                          )
 
                           return (
                             <details
                               open
                               className="hud-accordion group rounded-none border border-border bg-card/85"
                             >
-                              <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                              <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                                 <span className="flex min-w-0 items-center gap-1.5">
                                   <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
                                   <UsersIcon className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
@@ -1952,7 +2029,7 @@ export function GameSidebar({
                                     NPCs y afinidad
                                   </span>
                                 </span>
-                                <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                                <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
                                   {npcsList.length} NPC(s)
                                 </span>
                               </summary>
@@ -1973,7 +2050,9 @@ export function GameSidebar({
                                       }
                                     >
                                       <PlusIcon className="size-3" />
-                                      {showNewNpcForm ? "Cancelar" : "Registrar NPC"}
+                                      {showNewNpcForm
+                                        ? "Cancelar"
+                                        : "Registrar NPC"}
                                     </Button>
                                   </div>
                                 )}
@@ -1982,27 +2061,28 @@ export function GameSidebar({
                                   <form
                                     className="flex flex-col gap-1.5 rounded-none border border-border bg-muted/25 p-2"
                                     onSubmit={async (e) => {
-                                      e.preventDefault();
-                                      const cleanName = newNpcName.trim();
-                                      if (!cleanName || npcBusy) return;
-                                      setNpcBusy(true);
+                                      e.preventDefault()
+                                      const cleanName = newNpcName.trim()
+                                      if (!cleanName || npcBusy) return
+                                      setNpcBusy(true)
                                       try {
                                         await onUpdateNpc({
                                           name: cleanName,
-                                          roleEs: newNpcRole.trim() || undefined,
+                                          roleEs:
+                                            newNpcRole.trim() || undefined,
                                           affinity: newNpcAffinity,
                                           voiceArchetype: newNpcArchetype,
                                           addSceneId: state.sceneId,
                                           addMemory:
                                             newNpcMemory.trim() || undefined,
-                                        });
-                                        setNewNpcName("");
-                                        setNewNpcRole("");
-                                        setNewNpcAffinity(0);
-                                        setNewNpcMemory("");
-                                        setShowNewNpcForm(false);
+                                        })
+                                        setNewNpcName("")
+                                        setNewNpcRole("")
+                                        setNewNpcAffinity(0)
+                                        setNewNpcMemory("")
+                                        setShowNewNpcForm(false)
                                       } finally {
-                                        setNpcBusy(false);
+                                        setNpcBusy(false)
                                       }
                                     }}
                                   >
@@ -2028,14 +2108,16 @@ export function GameSidebar({
                                       <select
                                         value={newNpcAffinity}
                                         onChange={(e) =>
-                                          setNewNpcAffinity(Number(e.target.value))
+                                          setNewNpcAffinity(
+                                            Number(e.target.value)
+                                          )
                                         }
                                         className="h-7 rounded-none border border-border bg-background px-2 text-[11px] outline-none"
                                       >
                                         {[-3, -2, -1, 0, 1, 2, 3].map((val) => (
                                           <option key={val} value={val}>
-                                            Afinidad {val > 0 ? `+${val}` : val} (
-                                            {getNpcAffinityLabelEs(val)})
+                                            Afinidad {val > 0 ? `+${val}` : val}{" "}
+                                            ({getNpcAffinityLabelEs(val)})
                                           </option>
                                         ))}
                                       </select>
@@ -2043,7 +2125,7 @@ export function GameSidebar({
                                         value={newNpcArchetype}
                                         onChange={(e) =>
                                           setNewNpcArchetype(
-                                            e.target.value as NpcVoiceArchetype,
+                                            e.target.value as NpcVoiceArchetype
                                           )
                                         }
                                         className="h-7 rounded-none border border-border bg-background px-2 text-[11px] outline-none"
@@ -2083,24 +2165,25 @@ export function GameSidebar({
                                 ) : (
                                   <div className="flex flex-col gap-2">
                                     {npcsList.map((npc) => {
-                                      const inScene = isNpcPresentInCurrentScene(
-                                        npc,
-                                        state,
-                                        adventurePack,
-                                      );
+                                      const inScene =
+                                        isNpcPresentInCurrentScene(
+                                          npc,
+                                          state,
+                                          adventurePack
+                                        )
                                       const affinitySign =
                                         npc.affinity > 0
                                           ? `+${npc.affinity}`
-                                          : `${npc.affinity}`;
+                                          : `${npc.affinity}`
                                       const voiceDraft =
                                         npcVoiceDrafts[npc.id] ??
                                         npc.voiceId ??
-                                        "";
+                                        ""
                                       const voiceChanged =
                                         voiceDraft.trim() !==
-                                        (npc.voiceId ?? "").trim();
+                                        (npc.voiceId ?? "").trim()
                                       const memoryDraft =
-                                        npcMemoryDrafts[npc.id] ?? "";
+                                        npcMemoryDrafts[npc.id] ?? ""
 
                                       return (
                                         <div
@@ -2114,7 +2197,7 @@ export function GameSidebar({
                                                   {npc.name}
                                                 </span>
                                                 {inScene && (
-                                                  <span className="rounded-none border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase text-emerald-700 dark:text-emerald-300">
+                                                  <span className="rounded-none border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-700 uppercase dark:text-emerald-300">
                                                     En escena
                                                   </span>
                                                 )}
@@ -2131,17 +2214,18 @@ export function GameSidebar({
                                                 <button
                                                   type="button"
                                                   disabled={
-                                                    npcBusy || npc.affinity <= -5
+                                                    npcBusy ||
+                                                    npc.affinity <= -5
                                                   }
                                                   onClick={async () => {
-                                                    setNpcBusy(true);
+                                                    setNpcBusy(true)
                                                     try {
                                                       await onUpdateNpc({
                                                         npcId: npc.id,
                                                         affinityDelta: -1,
-                                                      });
+                                                      })
                                                     } finally {
-                                                      setNpcBusy(false);
+                                                      setNpcBusy(false)
                                                     }
                                                   }}
                                                   title="Reducir afinidad"
@@ -2157,12 +2241,14 @@ export function GameSidebar({
                                                     ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                                                     : npc.affinity <= -2
                                                       ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                                                      : "border-border bg-muted/50 text-foreground",
+                                                      : "border-border bg-muted/50 text-foreground"
                                                 )}
                                                 title={`Afinidad ${affinitySign} (${getNpcAffinityLabelEs(npc.affinity)})`}
                                               >
                                                 {affinitySign} ·{" "}
-                                                {getNpcAffinityLabelEs(npc.affinity)}
+                                                {getNpcAffinityLabelEs(
+                                                  npc.affinity
+                                                )}
                                               </span>
                                               {onUpdateNpc && (
                                                 <button
@@ -2171,14 +2257,14 @@ export function GameSidebar({
                                                     npcBusy || npc.affinity >= 5
                                                   }
                                                   onClick={async () => {
-                                                    setNpcBusy(true);
+                                                    setNpcBusy(true)
                                                     try {
                                                       await onUpdateNpc({
                                                         npcId: npc.id,
                                                         affinityDelta: 1,
-                                                      });
+                                                      })
                                                     } finally {
-                                                      setNpcBusy(false);
+                                                      setNpcBusy(false)
                                                     }
                                                   }}
                                                   title="Aumentar afinidad"
@@ -2196,31 +2282,34 @@ export function GameSidebar({
                                               <Volume2Icon className="size-3 shrink-0 text-muted-foreground" />
                                               <select
                                                 value={
-                                                  npc.voiceArchetype ?? "merchant"
+                                                  npc.voiceArchetype ??
+                                                  "merchant"
                                                 }
                                                 disabled={npcBusy}
                                                 onChange={async (e) => {
-                                                  setNpcBusy(true);
+                                                  setNpcBusy(true)
                                                   try {
                                                     await onUpdateNpc({
                                                       npcId: npc.id,
                                                       voiceArchetype: e.target
                                                         .value as NpcVoiceArchetype,
-                                                    });
+                                                    })
                                                   } finally {
-                                                    setNpcBusy(false);
+                                                    setNpcBusy(false)
                                                   }
                                                 }}
                                                 className="h-6 rounded-none border border-border bg-background px-1.5 text-[10px] outline-none"
                                               >
-                                                {VOICE_ARCHETYPES.map((arch) => (
-                                                  <option
-                                                    key={arch.id}
-                                                    value={arch.id}
-                                                  >
-                                                    {arch.labelEs}
-                                                  </option>
-                                                ))}
+                                                {VOICE_ARCHETYPES.map(
+                                                  (arch) => (
+                                                    <option
+                                                      key={arch.id}
+                                                      value={arch.id}
+                                                    >
+                                                      {arch.labelEs}
+                                                    </option>
+                                                  )
+                                                )}
                                               </select>
                                               <input
                                                 type="text"
@@ -2240,15 +2329,15 @@ export function GameSidebar({
                                                   size="sm"
                                                   disabled={npcBusy}
                                                   onClick={async () => {
-                                                    setNpcBusy(true);
+                                                    setNpcBusy(true)
                                                     try {
                                                       await onUpdateNpc({
                                                         npcId: npc.id,
                                                         voiceId:
                                                           voiceDraft.trim(),
-                                                      });
+                                                      })
                                                     } finally {
-                                                      setNpcBusy(false);
+                                                      setNpcBusy(false)
                                                     }
                                                   }}
                                                   className="h-6 rounded-none px-2 text-[10px]"
@@ -2274,14 +2363,14 @@ export function GameSidebar({
                                                       disabled={npcBusy}
                                                       title="Quitar recuerdo"
                                                       onClick={async () => {
-                                                        setNpcBusy(true);
+                                                        setNpcBusy(true)
                                                         try {
                                                           await onUpdateNpc({
                                                             npcId: npc.id,
                                                             removeMemory: mem,
-                                                          });
+                                                          })
                                                         } finally {
-                                                          setNpcBusy(false);
+                                                          setNpcBusy(false)
                                                         }
                                                       }}
                                                       className="shrink-0 text-muted-foreground hover:text-rose-500"
@@ -2298,22 +2387,24 @@ export function GameSidebar({
                                             <form
                                               className="flex items-center gap-1 pt-0.5"
                                               onSubmit={async (e) => {
-                                                e.preventDefault();
+                                                e.preventDefault()
                                                 const cleanMem =
-                                                  memoryDraft.trim();
-                                                if (!cleanMem || npcBusy) return;
-                                                setNpcBusy(true);
+                                                  memoryDraft.trim()
+                                                if (!cleanMem || npcBusy) return
+                                                setNpcBusy(true)
                                                 try {
                                                   await onUpdateNpc({
                                                     npcId: npc.id,
                                                     addMemory: cleanMem,
-                                                  });
-                                                  setNpcMemoryDrafts((prev) => ({
-                                                    ...prev,
-                                                    [npc.id]: "",
-                                                  }));
+                                                  })
+                                                  setNpcMemoryDrafts(
+                                                    (prev) => ({
+                                                      ...prev,
+                                                      [npc.id]: "",
+                                                    })
+                                                  )
                                                 } finally {
-                                                  setNpcBusy(false);
+                                                  setNpcBusy(false)
                                                 }
                                               }}
                                             >
@@ -2321,10 +2412,12 @@ export function GameSidebar({
                                                 type="text"
                                                 value={memoryDraft}
                                                 onChange={(e) =>
-                                                  setNpcMemoryDrafts((prev) => ({
-                                                    ...prev,
-                                                    [npc.id]: e.target.value,
-                                                  }))
+                                                  setNpcMemoryDrafts(
+                                                    (prev) => ({
+                                                      ...prev,
+                                                      [npc.id]: e.target.value,
+                                                    })
+                                                  )
                                                 }
                                                 placeholder="Añadir recuerdo corto..."
                                                 maxLength={180}
@@ -2344,19 +2437,19 @@ export function GameSidebar({
                                             </form>
                                           )}
                                         </div>
-                                      );
+                                      )
                                     })}
                                   </div>
                                 )}
                               </div>
                             </details>
-                          );
+                          )
                         })()}
 
                         {/* 4. Finales alternativos (colapsado por defecto) */}
                         {progress && altEndings.length > 0 && (
                           <details className="hud-accordion group rounded-none border border-border bg-card/85">
-                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <ChevronRightIcon
                                   className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
@@ -2366,7 +2459,7 @@ export function GameSidebar({
                                   Finales alternativos
                                 </span>
                               </span>
-                              <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                              <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
                                 {progress.discoveredCount}/{progress.totalClues}{" "}
                                 pistas
                               </span>
@@ -2378,8 +2471,8 @@ export function GameSidebar({
                                   className={cn(
                                     "rounded-none border px-2.5 py-1.5 text-[10.5px]",
                                     ending.unlocked
-                                      ? "border-emerald-500/35 border-l-2 border-l-emerald-500 bg-emerald-500/10 text-foreground"
-                                      : "border-border bg-background/50 text-muted-foreground",
+                                      ? "border-l-2 border-emerald-500/35 border-l-emerald-500 bg-emerald-500/10 text-foreground"
+                                      : "border-border bg-background/50 text-muted-foreground"
                                   )}
                                 >
                                   <div className="flex items-center justify-between gap-2 font-medium">
@@ -2408,7 +2501,7 @@ export function GameSidebar({
                           </details>
                         )}
                       </div>
-                    );
+                    )
                   })()}
 
                 {/* Contenido de la pestaña Log & Rollback (solo modo Dev) */}
@@ -2418,14 +2511,14 @@ export function GameSidebar({
                       <h3 className="text-sm font-semibold">
                         Historial (event_log)
                       </h3>
-                      {activeEvents.length > 0 && (
+                      {isHost && activeEvents.length > 0 && (
                         <Button
                           size="sm"
                           variant="outline"
                           className="h-7 rounded-none text-[11px]"
                           onClick={() => {
-                            playSound("navigation.backward");
-                            void onRollback(0);
+                            playSound("navigation.backward")
+                            void onRollback(0)
                           }}
                         >
                           Reiniciar a seq 0
@@ -2459,18 +2552,20 @@ export function GameSidebar({
                                   · {ev.actor}
                                 </div>
                               </div>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 rounded-none px-2 text-[11px]"
-                                onClick={() => {
-                                  playSound("navigation.backward");
-                                  void onRollback(ev.seq);
-                                }}
-                                title={`Volver al estado en secuencia ${ev.seq}`}
-                              >
-                                Volver
-                              </Button>
+                              {isHost && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 rounded-none px-2 text-[11px]"
+                                  onClick={() => {
+                                    playSound("navigation.backward")
+                                    void onRollback(ev.seq)
+                                  }}
+                                  title={`Volver al estado en secuencia ${ev.seq}`}
+                                >
+                                  Volver
+                                </Button>
+                              )}
                             </li>
                           ))}
                       </ul>
@@ -2492,8 +2587,8 @@ export function GameSidebar({
         onOpenLevelUp={
           onLevelUp
             ? () => {
-                setSheetModalOpen(false);
-                setLevelUpOpen(true);
+                setSheetModalOpen(false)
+                setLevelUpOpen(true)
               }
             : undefined
         }
@@ -2504,13 +2599,13 @@ export function GameSidebar({
         character={activeChar ?? null}
         busy={levelUpBusy}
         onConfirm={async (payload) => {
-          if (!onLevelUp) return;
-          setLevelUpBusy(true);
+          if (!onLevelUp) return
+          setLevelUpBusy(true)
           try {
-            await onLevelUp(payload);
-            playSound("hero.milestone");
+            await onLevelUp(payload)
+            playSound("hero.milestone")
           } finally {
-            setLevelUpBusy(false);
+            setLevelUpBusy(false)
           }
         }}
       />
@@ -2521,8 +2616,8 @@ export function GameSidebar({
         inCombat={combatActive}
         busy={economyBusy}
         onBuy={async (item: ShopTradePayload) => {
-          if (!onEconomyAction || !activeChar) return;
-          setEconomyBusy(true);
+          if (!onEconomyAction || !activeChar) return
+          setEconomyBusy(true)
           try {
             await onEconomyAction({
               action: "buy",
@@ -2531,15 +2626,15 @@ export function GameSidebar({
               itemName: item.itemName,
               quantity: item.quantity,
               unitPrice: item.unitPrice,
-            });
-            playSound("notification.success");
+            })
+            playSound("notification.success")
           } finally {
-            setEconomyBusy(false);
+            setEconomyBusy(false)
           }
         }}
         onSell={async (item: ShopTradePayload) => {
-          if (!onEconomyAction || !activeChar) return;
-          setEconomyBusy(true);
+          if (!onEconomyAction || !activeChar) return
+          setEconomyBusy(true)
           try {
             await onEconomyAction({
               action: "sell",
@@ -2548,10 +2643,10 @@ export function GameSidebar({
               itemName: item.itemName,
               quantity: item.quantity,
               unitPrice: item.unitPrice,
-            });
-            playSound("notification.success");
+            })
+            playSound("notification.success")
           } finally {
-            setEconomyBusy(false);
+            setEconomyBusy(false)
           }
         }}
       />
@@ -2559,20 +2654,18 @@ export function GameSidebar({
         open={creatorOpen}
         onOpenChange={setCreatorOpen}
         mode={
-          activeChar?.rollAuthority === "player-declared"
-            ? "hybrid"
-            : "digital"
+          activeChar?.rollAuthority === "player-declared" ? "hybrid" : "digital"
         }
         busy={partyBusy}
         onConfirm={async (customInput, playerName) => {
-          setPartyBusy(true);
+          setPartyBusy(true)
           try {
-            await handleAddCustomMember(customInput, playerName);
+            await handleAddCustomMember(customInput, playerName)
           } finally {
-            setPartyBusy(false);
+            setPartyBusy(false)
           }
         }}
       />
     </>
-  );
+  )
 }

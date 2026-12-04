@@ -11,6 +11,7 @@ import { z } from "zod";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { commitEventWithRetry } from "@/lib/game/operations";
+import { canControlActor } from "@/lib/game/permissions";
 import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -89,6 +90,22 @@ export async function POST(req: Request) {
           messageEs: "No se encontró la campaña para esta sesión.",
         },
         { status: 404 },
+      );
+    }
+
+    if (
+      !canControlActor(loaded.room, parsed.data.actorId, {
+        allowHostOverride: true,
+      })
+    ) {
+      return Response.json(
+        {
+          ok: false,
+          code: "ACTOR_NOT_OWNED",
+          messageEs:
+            "Solo el jugador dueño de este personaje (o el anfitrión) puede declarar su tirada física.",
+        },
+        { status: 403 },
       );
     }
 
@@ -259,6 +276,45 @@ export async function POST(req: Request) {
         }
       }
 
+      const attackResultPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "attack" as const,
+        checkId: checkId ?? atkRes.event.id,
+        skill: atkRes.attackNameEs,
+        dc: atkRes.targetAc,
+        declaredTotal: atkRes.attackTotal,
+        dieResults,
+        naturalRoll: atkRes.naturalRoll,
+        expectedModifier: atkRes.attackBonus,
+        ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+        ...(atkRes.attackBreakdown ? { breakdown: atkRes.attackBreakdown } : {}),
+        success: atkRes.hit,
+        margin: atkRes.attackTotal - atkRes.targetAc,
+        targetId: atkRes.targetId,
+        targetName: atkRes.targetName,
+        attackNameEs: atkRes.attackNameEs,
+        hit: atkRes.hit,
+        isCritical: atkRes.isCritical,
+        damageApplied: atkRes.damageApplied,
+        damageType: atkRes.damageType,
+        damageRolls: atkRes.damageRolls,
+        targetHpAfter: atkRes.targetHpAfter,
+        targetDefeated: atkRes.targetDefeated,
+        ...(nextActiveCombatantName ? { nextActiveCombatantName } : {}),
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(
+            loaded.campaignId,
+            checkId,
+            attackResultPayload,
+          );
+        } catch {
+          // Non-fatal shared message patch
+        }
+      }
+
       const headers = new Headers();
       if (guest.setCookieHeader) {
         headers.set("Set-Cookie", guest.setCookieHeader);
@@ -267,33 +323,7 @@ export async function POST(req: Request) {
       return Response.json(
         {
           ok: true,
-          result: {
-            ok: true,
-            code: "OK",
-            purpose: "attack" as const,
-            checkId: checkId ?? atkRes.event.id,
-            skill: atkRes.attackNameEs,
-            dc: atkRes.targetAc,
-            declaredTotal: atkRes.attackTotal,
-            dieResults,
-            naturalRoll: atkRes.naturalRoll,
-            expectedModifier: atkRes.attackBonus,
-            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-            ...(atkRes.attackBreakdown ? { breakdown: atkRes.attackBreakdown } : {}),
-            success: atkRes.hit,
-            margin: atkRes.attackTotal - atkRes.targetAc,
-            targetId: atkRes.targetId,
-            targetName: atkRes.targetName,
-            attackNameEs: atkRes.attackNameEs,
-            hit: atkRes.hit,
-            isCritical: atkRes.isCritical,
-            damageApplied: atkRes.damageApplied,
-            damageType: atkRes.damageType,
-            damageRolls: atkRes.damageRolls,
-            targetHpAfter: atkRes.targetHpAfter,
-            targetDefeated: atkRes.targetDefeated,
-            ...(nextActiveCombatantName ? { nextActiveCombatantName } : {}),
-          },
+          result: attackResultPayload,
           state: authoritativeState,
           event: atkRes.event,
         },
@@ -374,6 +404,35 @@ export async function POST(req: Request) {
         throw err;
       }
 
+      const saveResultPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "save" as const,
+        checkId: saveRes.checkId,
+        skill: normalizedAbility,
+        dc: saveRes.dc,
+        ...(dcRef ? { dcRef } : {}),
+        declaredTotal: saveRes.total,
+        dieResults,
+        naturalRoll: saveRes.naturalRoll,
+        expectedModifier: saveRes.modifier,
+        ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+        ...(saveRes.breakdown ? { breakdown: saveRes.breakdown } : {}),
+        success: saveRes.success,
+        margin: saveRes.margin,
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(
+            loaded.campaignId,
+            checkId,
+            saveResultPayload,
+          );
+        } catch {
+          // Non-fatal shared message patch
+        }
+      }
+
       const headers = new Headers();
       if (guest.setCookieHeader) {
         headers.set("Set-Cookie", guest.setCookieHeader);
@@ -382,23 +441,7 @@ export async function POST(req: Request) {
       return Response.json(
         {
           ok: true,
-          result: {
-            ok: true,
-            code: "OK",
-            purpose: "save" as const,
-            checkId: saveRes.checkId,
-            skill: normalizedAbility,
-            dc: saveRes.dc,
-            ...(dcRef ? { dcRef } : {}),
-            declaredTotal: saveRes.total,
-            dieResults,
-            naturalRoll: saveRes.naturalRoll,
-            expectedModifier: saveRes.modifier,
-            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-            ...(saveRes.breakdown ? { breakdown: saveRes.breakdown } : {}),
-            success: saveRes.success,
-            margin: saveRes.margin,
-          },
+          result: saveResultPayload,
           state: authoritativeState,
           event: saveRes.event,
         },
@@ -500,6 +543,41 @@ export async function POST(req: Request) {
         invRes.unlockedClues.length > 0 || invRes.total >= lowestPendingDc;
       const margin = invRes.total - lowestPendingDc;
 
+      const investigateResultPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "investigate" as const,
+        checkId: invRes.checkId,
+        skill,
+        dc: lowestPendingDc,
+        declaredTotal: invRes.total,
+        dieResults,
+        naturalRoll: invRes.naturalRoll,
+        expectedModifier: invRes.modifier,
+        ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+        ...(invRes.breakdown ? { breakdown: invRes.breakdown } : {}),
+        success,
+        margin,
+        unlockedClues: invRes.unlockedClues.map((c) => ({
+          id: c.id,
+          dc: c.dc,
+          titleEs: c.titleEs,
+          descriptionEs: c.descriptionEs,
+          tacticalEffectEs: c.tacticalEffectEs,
+        })),
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(
+            loaded.campaignId,
+            checkId,
+            investigateResultPayload,
+          );
+        } catch {
+          // Non-fatal shared message patch
+        }
+      }
+
       const headers = new Headers();
       if (guest.setCookieHeader) {
         headers.set("Set-Cookie", guest.setCookieHeader);
@@ -508,29 +586,7 @@ export async function POST(req: Request) {
       return Response.json(
         {
           ok: true,
-          result: {
-            ok: true,
-            code: "OK",
-            purpose: "investigate" as const,
-            checkId: invRes.checkId,
-            skill,
-            dc: lowestPendingDc,
-            declaredTotal: invRes.total,
-            dieResults,
-            naturalRoll: invRes.naturalRoll,
-            expectedModifier: invRes.modifier,
-            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-            ...(invRes.breakdown ? { breakdown: invRes.breakdown } : {}),
-            success,
-            margin,
-            unlockedClues: invRes.unlockedClues.map((c) => ({
-              id: c.id,
-              dc: c.dc,
-              titleEs: c.titleEs,
-              descriptionEs: c.descriptionEs,
-              tacticalEffectEs: c.tacticalEffectEs,
-            })),
-          },
+          result: investigateResultPayload,
           state: authoritativeState,
           event: invRes.event,
         },
@@ -615,6 +671,34 @@ export async function POST(req: Request) {
       }
     }
 
+    const checkResultPayload = {
+      ok: true,
+      code: "OK",
+      checkId: result.checkId,
+      skill: checkInput.skill,
+      dc: result.dc,
+      dcRef: checkInput.dcRef,
+      declaredTotal: result.event.declaredTotal ?? result.total,
+      dieResults: checkInput.dieResults,
+      naturalRoll: result.naturalRoll,
+      expectedModifier: result.expectedModifier,
+      ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+      ...(result.breakdown ? { breakdown: result.breakdown } : {}),
+      success: result.success,
+      margin: result.margin,
+    };
+    if (checkId) {
+      try {
+        await store.patchAssistantToolOutput(
+          loaded.campaignId,
+          checkId,
+          checkResultPayload,
+        );
+      } catch {
+        // Non-fatal shared message patch
+      }
+    }
+
     const headers = new Headers();
     if (guest.setCookieHeader) {
       headers.set("Set-Cookie", guest.setCookieHeader);
@@ -623,22 +707,7 @@ export async function POST(req: Request) {
     return Response.json(
       {
         ok: true,
-        result: {
-          ok: true,
-          code: "OK",
-          checkId: result.checkId,
-          skill: checkInput.skill,
-          dc: result.dc,
-          dcRef: checkInput.dcRef,
-          declaredTotal: result.event.declaredTotal ?? result.total,
-          dieResults: checkInput.dieResults,
-          naturalRoll: result.naturalRoll,
-          expectedModifier: result.expectedModifier,
-          ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-          ...(result.breakdown ? { breakdown: result.breakdown } : {}),
-          success: result.success,
-          margin: result.margin,
-        },
+        result: checkResultPayload,
         state: authoritativeState,
         event: result.event,
       },

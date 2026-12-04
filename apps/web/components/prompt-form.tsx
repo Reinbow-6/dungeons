@@ -67,6 +67,11 @@ export function PromptForm({
   pausedCount = 0,
   onFlushPaused,
   onClearPaused,
+  canTogglePause = true,
+  canFlushPaused = true,
+  disabledReasonEs = null,
+  hostOverrideActive = false,
+  onToggleHostOverride,
   formRef,
   onSubmit,
   onStop,
@@ -83,6 +88,11 @@ export function PromptForm({
   pausedCount?: number;
   onFlushPaused?: () => void;
   onClearPaused?: () => void;
+  canTogglePause?: boolean;
+  canFlushPaused?: boolean;
+  disabledReasonEs?: string | null;
+  hostOverrideActive?: boolean;
+  onToggleHostOverride?: () => void;
   formRef?: React.Ref<PromptFormHandle>;
   onSubmit: (text: string) => void;
   onStop: () => void;
@@ -288,7 +298,7 @@ export function PromptForm({
   function handleSubmit(event?: React.FormEvent) {
     event?.preventDefault();
     const text = input.trim();
-    if (!text || isBusy || phase !== "idle") return;
+    if (!text || isBusy || phase !== "idle" || Boolean(disabledReasonEs)) return;
     playSound("interaction.confirm");
     onSubmit(text);
     setInput("");
@@ -303,7 +313,8 @@ export function PromptForm({
     (activeActorId && gameState ? gameState.characters[activeActorId] : undefined) ??
     partyChars[0];
   const combatActive = Boolean(gameState?.combat?.active);
-  const canPauseParty = partyChars.length > 1 && Boolean(onTogglePausedMode);
+  const canPauseParty =
+    partyChars.length > 1 && Boolean(onTogglePausedMode) && canTogglePause;
   const showPausedStrip =
     partyChars.length > 1 && (pausedMode || pausedCount > 0);
   const shortActorName =
@@ -400,6 +411,26 @@ export function PromptForm({
       )}
 
       <InputGroup className="rounded-none border border-border bg-card shadow-none focus-within:border-foreground/30 focus-within:ring-1 focus-within:ring-ring/25">
+        {(disabledReasonEs || hostOverrideActive) && (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-border/60 border-l-2 border-l-primary bg-primary/[0.05] px-3 py-1.5 text-[11px]">
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              {disabledReasonEs ??
+                "Modo anfitrión activo: podés actuar por otro personaje en este turno."}
+            </span>
+            {onToggleHostOverride && (
+              <button
+                type="button"
+                onClick={() => {
+                  playSound("interaction.toggle");
+                  onToggleHostOverride();
+                }}
+                className="shrink-0 rounded-none border border-primary/45 bg-background px-2 py-0.5 text-[10.5px] font-medium text-primary transition-colors hover:bg-primary/10"
+              >
+                {hostOverrideActive ? "Volver a normal" : "Actuar como anfitrión"}
+              </button>
+            )}
+          </div>
+        )}
         {showPausedStrip && (
           <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-border/60 border-l-2 border-l-amber-500 bg-amber-500/[0.06] px-3 py-1.5 text-[11px]">
             <div className="flex min-w-0 items-center gap-2">
@@ -414,7 +445,7 @@ export function PromptForm({
               </span>
             </div>
             <div className="ml-auto flex items-center gap-1.5">
-              {pausedCount > 0 && onClearPaused && (
+              {canFlushPaused && pausedCount > 0 && onClearPaused && (
                 <button
                   type="button"
                   disabled={isBusy}
@@ -428,7 +459,7 @@ export function PromptForm({
                   Limpiar
                 </button>
               )}
-              {onFlushPaused && (
+              {canFlushPaused && onFlushPaused && (
                 <button
                   type="button"
                   disabled={isBusy || pausedCount === 0}
@@ -442,6 +473,11 @@ export function PromptForm({
                   Enviar al DM ({pausedCount})
                 </button>
               )}
+              {!canFlushPaused && (
+                <span className="font-mono text-[10px] text-amber-700/80 dark:text-amber-300/80">
+                  El anfitrión envía la ronda
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -449,10 +485,10 @@ export function PromptForm({
         <InputGroupTextarea
           ref={textareaRef}
           aria-label="Acción, comando directo o diálogo para el Dungeon Master"
-          placeholder={textareaPlaceholder}
+          placeholder={disabledReasonEs ?? textareaPlaceholder}
           className="rounded-none p-3.5 text-sm"
           value={input}
-          disabled={phase !== "idle"}
+          disabled={phase !== "idle" || Boolean(disabledReasonEs)}
           onChange={(event) => {
             setInput(event.target.value);
             setSelectedIndex(0);
@@ -658,7 +694,7 @@ export function PromptForm({
                   size="icon-sm"
                   variant="default"
                   aria-label="Enviar mensaje o comando"
-                  disabled={!input.trim()}
+                  disabled={!input.trim() || Boolean(disabledReasonEs)}
                   className="rounded-none"
                 >
                   <ArrowUpIcon />

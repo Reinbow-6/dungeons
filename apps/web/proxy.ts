@@ -8,6 +8,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wav|mp3|ogg|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/game/rooms/sync|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wav|mp3|ogg|ico)$).*)",
   ],
 };

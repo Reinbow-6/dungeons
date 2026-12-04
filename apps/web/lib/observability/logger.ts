@@ -1,9 +1,23 @@
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
+import { after } from "next/server";
 
 import type { AccessTier } from "@/lib/auth/whitelist";
 import { getDb, isDbConfigured } from "@/lib/db/client";
 import { modelUsage, providerHealth } from "@/lib/db/schema";
+
+/**
+ * Schedules non-critical background writes via Next.js `after()` so serverless
+ * functions stay alive until completion, falling back outside request scope.
+ */
+export function scheduleAfter(task: () => Promise<void>): void {
+  try {
+    after(task);
+  } catch {
+    // Fallback when executed outside Next.js request scope (e.g. unit tests)
+    void task();
+  }
+}
 
 export function hashGuestId(guestId: string): string {
   return createHash("sha256").update(guestId).digest("hex").slice(0, 12);

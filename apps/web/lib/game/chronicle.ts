@@ -7,6 +7,7 @@ import {
   type GameState,
 } from "@dungeons/rules";
 
+import { stripModelControlTokens } from "@/lib/ai/sanitize-output";
 import { parsePartyMessage } from "@/lib/game/party-messages";
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
 import type { ChatUIMessage } from "@/tools";
@@ -381,7 +382,7 @@ function formatChronicleMessage(
     ) {
       sceneHeading = `### ${part.output.titleEs}`;
     } else if (part.type === "text") {
-      const trimmed = part.text.trim();
+      const trimmed = stripModelControlTokens(part.text).trim();
       if (trimmed) {
         textChunks.push(trimmed);
       }

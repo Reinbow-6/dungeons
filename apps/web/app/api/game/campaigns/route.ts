@@ -8,22 +8,10 @@ import {
   resolveCustomPartyMember,
 } from "@/lib/game/presets";
 import { getDefaultGameStore } from "@/lib/game/store";
-import { serverErrorResponse } from "@/lib/http/errors";
+import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
-
-function withGuestCookie(
-  body: Record<string, unknown>,
-  status: number,
-  setCookieHeader: string | null,
-): Response {
-  const headers = new Headers();
-  if (setCookieHeader) {
-    headers.set("Set-Cookie", setCookieHeader);
-  }
-  return Response.json(body, { status, headers });
-}
 
 export async function GET(req: Request) {
   let guest;
@@ -59,7 +47,7 @@ export async function GET(req: Request) {
         limit: Number.isFinite(rawLimit) ? rawLimit : 20,
         offset: Number.isFinite(rawOffset) ? rawOffset : 0,
       });
-      return withGuestCookie(
+      return jsonWithGuestCookie(
         {
           ...page,
           presets: CHARACTER_PRESETS,
@@ -72,7 +60,7 @@ export async function GET(req: Request) {
     if (requestedId) {
       const loaded = await store.loadCampaign(requestedId, guest.guestId);
       if (!loaded) {
-        return withGuestCookie(
+        return jsonWithGuestCookie(
           {
             ok: false,
             code: "CAMPAIGN_NOT_FOUND",
@@ -83,7 +71,7 @@ export async function GET(req: Request) {
         );
       }
 
-      return withGuestCookie(
+      return jsonWithGuestCookie(
         {
           campaignId: loaded.campaignId,
           sessionId: loaded.sessionId,
@@ -99,6 +87,7 @@ export async function GET(req: Request) {
           messages: loaded.messages,
           sessionSummaries: loaded.sessionSummaries,
           memoryFacts: loaded.memoryFacts,
+          room: loaded.room,
           presets: CHARACTER_PRESETS,
         },
         200,
@@ -109,7 +98,7 @@ export async function GET(req: Request) {
     const latest = await store.getLatestCampaignForGuest(guest.guestId);
     if (!latest) {
       // GET es estrictamente de solo lectura: si no hay campaña previa, el cliente decide crearla vía POST.
-      return withGuestCookie(
+      return jsonWithGuestCookie(
         {
           campaignId: null,
           sessionId: null,
@@ -125,6 +114,7 @@ export async function GET(req: Request) {
           messages: [],
           sessionSummaries: [],
           memoryFacts: [],
+          room: null,
           presets: CHARACTER_PRESETS,
         },
         200,
@@ -132,7 +122,7 @@ export async function GET(req: Request) {
       );
     }
 
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         campaignId: latest.campaignId,
         sessionId: latest.sessionId,
@@ -148,6 +138,7 @@ export async function GET(req: Request) {
         messages: latest.messages,
         sessionSummaries: latest.sessionSummaries,
         memoryFacts: latest.memoryFacts,
+        room: latest.room,
         presets: CHARACTER_PRESETS,
       },
       200,
@@ -230,7 +221,7 @@ export async function POST(req: Request) {
 
   const parsed = CreateCampaignBodySchema.safeParse(body);
   if (!parsed.success) {
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         error: "Parámetros inválidos al crear campaña.",
         code: "INVALID_INPUT",
@@ -247,7 +238,7 @@ export async function POST(req: Request) {
     for (const member of parsed.data.party) {
       if ("presetId" in member) {
         if (uniqueActorIds.has(member.presetId)) {
-          return withGuestCookie(
+          return jsonWithGuestCookie(
             {
               error: "No podés repetir el mismo personaje dentro de la mesa local.",
               code: "INVALID_INPUT",
@@ -269,7 +260,7 @@ export async function POST(req: Request) {
           member.playerName,
         );
         if (!resolved.ok) {
-          return withGuestCookie(
+          return jsonWithGuestCookie(
             {
               error: resolved.messageEs,
               messageEs: resolved.messageEs,
@@ -280,7 +271,7 @@ export async function POST(req: Request) {
           );
         }
         if (uniqueActorIds.has(resolved.character.id)) {
-          return withGuestCookie(
+          return jsonWithGuestCookie(
             {
               error: "No podés repetir el mismo personaje dentro de la mesa local.",
               code: "INVALID_INPUT",
@@ -307,7 +298,7 @@ export async function POST(req: Request) {
         guest.guestId,
       );
       if (!resolvedPack) {
-        return withGuestCookie(
+        return jsonWithGuestCookie(
           {
             error: "Módulo de aventura no encontrado.",
             code: "ADVENTURE_PACK_NOT_FOUND",
@@ -328,7 +319,7 @@ export async function POST(req: Request) {
       title: parsed.data.title,
     });
 
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         campaignId: created.campaignId,
         sessionId: created.sessionId,
@@ -344,6 +335,7 @@ export async function POST(req: Request) {
         messages: created.messages,
         sessionSummaries: created.sessionSummaries,
         memoryFacts: created.memoryFacts,
+        room: created.room,
         presets: CHARACTER_PRESETS,
       },
       201,
@@ -369,7 +361,7 @@ const DeleteCampaignBodySchema = z.object({
 });
 
 function invalidDeleteResponse(setCookieHeader: string | null): Response {
-  return withGuestCookie(
+  return jsonWithGuestCookie(
     {
       ok: false,
       code: "INVALID_DELETE_REQUEST",
@@ -455,7 +447,7 @@ export async function DELETE(req: Request) {
     if (campaignId) {
       const deleted = await store.deleteCampaign(campaignId, guest.guestId);
       if (!deleted) {
-        return withGuestCookie(
+        return jsonWithGuestCookie(
           {
             ok: false,
             code: "CAMPAIGN_NOT_FOUND",
@@ -466,7 +458,7 @@ export async function DELETE(req: Request) {
         );
       }
 
-      return withGuestCookie(
+      return jsonWithGuestCookie(
         {
           ok: true,
           deletedCount: 1,
@@ -486,7 +478,7 @@ export async function DELETE(req: Request) {
       exceptCampaignId ? { exceptCampaignId } : undefined,
     );
 
-    return withGuestCookie(
+    return jsonWithGuestCookie(
       {
         ok: true,
         deletedCount,

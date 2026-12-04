@@ -1,8 +1,9 @@
 "use client";
 
-import { CheckCircle2Icon, DicesIcon, XCircleIcon } from "lucide-react";
+import { CheckCircle2Icon, XCircleIcon } from "lucide-react";
 
 import type { ModifierBreakdownItem } from "@/agent/types";
+import { DieIcon } from "@/components/game/die-icon";
 import { cn } from "@/lib/utils";
 import type { ChatMessagePart, DmToolPart } from "@/tools";
 
@@ -247,7 +248,7 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
       >
         <div className="flex items-center justify-between gap-2 border-b border-border bg-secondary/45 px-3.5 py-2">
           <div className="flex min-w-0 items-center gap-2">
-            <DicesIcon className="size-4 shrink-0 text-dice" />
+            <DieIcon die="d20" className="text-dice" />
             <span className="truncate text-xs font-medium text-card-foreground">
               {vm.title}
             </span>

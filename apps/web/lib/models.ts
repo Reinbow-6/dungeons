@@ -1,4 +1,4 @@
-export type LLMProviderId = "openrouter" | "groq" | "google";
+export type LLMProviderId = "openrouter";
 
 export type ModelAccessTier = "free" | "whitelisted";
 

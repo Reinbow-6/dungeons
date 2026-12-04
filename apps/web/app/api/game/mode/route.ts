@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -51,16 +52,37 @@ export async function PATCH(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
+    const existing = await store.loadCampaign(
+      parsed.data.campaignId,
+      guest.guestId,
+    );
+    const headers = new Headers();
+    if (guest.setCookieHeader) {
+      headers.set("Set-Cookie", guest.setCookieHeader);
+    }
+    if (!existing) {
+      return Response.json(
+        {
+          ok: false,
+          code: "NOT_FOUND",
+          messageEs: "Campaña o personaje no encontrado.",
+        },
+        { status: 404, headers },
+      );
+    }
+    const hostCheck = assertHostPermission(existing.room);
+    if (!hostCheck.ok) {
+      return Response.json(
+        { ok: false, code: hostCheck.code, messageEs: hostCheck.messageEs },
+        { status: hostCheck.status, headers },
+      );
+    }
+
     const updated = await store.updateTableMode(
       parsed.data.campaignId,
       guest.guestId,
       parsed.data.mode,
     );
-
-    const headers = new Headers();
-    if (guest.setCookieHeader) {
-      headers.set("Set-Cookie", guest.setCookieHeader);
-    }
 
     if (!updated) {
       return Response.json(
@@ -74,7 +96,7 @@ export async function PATCH(req: Request) {
     }
 
     return Response.json(
-      { ok: true, state: updated.state },
+      { ok: true, state: updated.state, room: updated.room },
       { status: 200, headers },
     );
   } catch (err) {

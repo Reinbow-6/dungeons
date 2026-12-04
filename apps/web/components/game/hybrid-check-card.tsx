@@ -40,6 +40,8 @@ export interface HybridCheckCardProps {
   promptEs?: string
   checkId?: string
   sticky?: boolean
+  readOnlyReasonEs?: string | null
+  canHostOverride?: boolean
   onVerified: (
     result: DeclareCheckToolOutput,
     nextState: GameState,
@@ -127,9 +129,12 @@ export function HybridCheckCard({
   promptEs,
   checkId,
   sticky = true,
+  readOnlyReasonEs = null,
+  canHostOverride = false,
   onVerified,
 }: HybridCheckCardProps) {
   const { playSound } = useSensoryUI()
+  const [hostOverrideUnlocked, setHostOverrideUnlocked] = React.useState(false)
   const needsTwoDice = mode !== "normal"
   const [die1, setDie1] = React.useState("")
   const [die2, setDie2] = React.useState("")
@@ -411,7 +416,35 @@ export function HybridCheckCard({
         </ol>
       </div>
 
-      {verifiedCheck ? (
+      {!verifiedCheck && readOnlyReasonEs && !hostOverrideUnlocked ? (
+        <div className="flex flex-col gap-3 p-4 sm:p-5">
+          {promptEs && (
+            <p className="text-sm leading-relaxed text-foreground/90">
+              {promptEs}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-amber-500/35 bg-amber-500/[0.06] px-3 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+            <span className="inline-flex items-center gap-2">
+              <LoaderCircleIcon className="size-3.5 animate-spin shrink-0" />
+              <span>{readOnlyReasonEs}</span>
+            </span>
+            {canHostOverride && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="rounded-none"
+                onClick={() => {
+                  playSound("interaction.toggle")
+                  setHostOverrideUnlocked(true)
+                }}
+              >
+                Resolver como anfitrión
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : verifiedCheck ? (
         <div
           aria-live="polite"
           className="flex flex-col gap-4 p-4 motion-reduce:animate-none sm:p-5"

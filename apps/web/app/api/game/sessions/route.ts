@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { buildDeterministicSessionSummary } from "@/agent/subagents/memory/agent";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -65,6 +66,14 @@ export async function POST(req: Request) {
           messageEs: "No se encontró la campaña para esta sesión.",
         },
         { status: 404 },
+      );
+    }
+
+    const hostCheck = assertHostPermission(loaded.room);
+    if (!hostCheck.ok) {
+      return Response.json(
+        { ok: false, code: hostCheck.code, messageEs: hostCheck.messageEs },
+        { status: hostCheck.status },
       );
     }
 

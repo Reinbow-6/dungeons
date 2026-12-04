@@ -33,7 +33,7 @@ Documento vivo de decisiones funcionales y prioridades para **Dungeons**. Reempl
 | **P3** | **Epílogo enriquecido + Exportar crónica** | `EpilogueCard` con métricas, ruta recorrida, decisiones clave, estado final del grupo, pistas reunidas y exportación limpia a Markdown (`.md` + copiar al portapapeles) desde el epílogo y desde `Diario → Crónica y memoria`. | **Completado** |
 | **P4** | **Simulación de Dados 3D** | Capa visual cosmética opcional sobre los `rolls[]` ya resueltos por `@dungeons/rules`, con toggle en Ajustes y respeto a `reducedMotion`. | **Opcional / Pulido** |
 | **P4** | **Visualización espacial ligera (`react-konva` + JSON `(x, y)`)** | Empezar como mapa de escenas/zonas conectadas; escalar a tablero por coordenadas `(x, y)` sobre *Dungeon Scrawl* únicamente cuando el motor v2 esté estable. | **Largo plazo / Evaluar** |
-| **P4** | **Multijugador remoto con código de sala** | Sincronización Realtime, permisos por jugador y turnos concurrentes sobre Postgres/Supabase. | **Largo plazo** |
+| **P4** | **Multijugador remoto con código de sala** | Salas con código `XXXX-XXXX` y enlace directo (`?join=`), reclamo único de PJ por jugador, permisos Host vs Jugador en servidor, lock de turno (`DM_BUSY`), cola grupal sincronizada (**DM en pausa** compartida), modo Híbrido remoto con persistencia de `declare_check` y sincronización híbrida Supabase Realtime (Broadcast + Presence) con fallback automático por polling sobre Postgres. | **Completado** |
 
 ---
 

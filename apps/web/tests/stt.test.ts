@@ -1,4 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { POST as sttPostRoute } from "@/app/api/stt/route";
+import {
+  createGuestSessionToken,
+  GUEST_COOKIE_NAME,
+} from "@/lib/auth/guest-session";
+import { chatSpendCap } from "@/lib/guardrails/spend-cap";
 import {
   STT_DEFAULT_LANGUAGE,
   STT_MAX_AUDIO_BYTES,
@@ -228,5 +234,54 @@ describe("transcribeAudioWithGroq", () => {
       language: STT_DEFAULT_LANGUAGE,
       durationMs: expect.any(Number),
     });
+  });
+});
+
+describe("POST /api/stt spend-cap accounting", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    chatSpendCap.reset();
+  });
+
+  it("counts EMPTY_TRANSCRIPT calls against guest daily spend cap", async () => {
+    const prevKey = process.env.GROQ_API_KEY;
+    process.env.GROQ_API_KEY = "gsk_test_empty_cap";
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ text: "   " }, { status: 200 })),
+    );
+
+    const guestId = "99999999-9999-4999-8999-999999999999";
+    const token = createGuestSessionToken(guestId);
+    const audioBlob = new Blob([new Uint8Array(256)], { type: "audio/webm" });
+    const req = new Request("http://localhost:3000/api/stt", {
+      method: "POST",
+      headers: {
+        cookie: `${GUEST_COOKIE_NAME}=${encodeURIComponent(token)}`,
+        "x-forwarded-for": "198.51.100.88",
+      },
+    });
+    vi.spyOn(req, "formData").mockResolvedValue({
+      get: (name: string) => (name === "audio" ? audioBlob : null),
+    } as unknown as FormData);
+
+    try {
+      const res = await sttPostRoute(req);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { ok: boolean; empty?: boolean };
+      expect(body.ok).toBe(true);
+      expect(body.empty).toBe(true);
+
+      await new Promise((r) => setTimeout(r, 0));
+      expect(chatSpendCap.checkLimit(guestId).usage.requests).toBe(1);
+    } finally {
+      if (prevKey === undefined) {
+        delete process.env.GROQ_API_KEY;
+      } else {
+        process.env.GROQ_API_KEY = prevKey;
+      }
+    }
   });
 });

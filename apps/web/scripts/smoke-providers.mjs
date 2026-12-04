@@ -1,5 +1,4 @@
 import { config } from "dotenv";
-import { createGroq } from "@ai-sdk/groq";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
@@ -39,29 +38,6 @@ const targets = [
       const apiKey = process.env.OPENROUTER_API_KEY?.trim();
       if (!apiKey) return null;
       return { model: createOpenRouter({ apiKey }).chat("openrouter/free") };
-    },
-  },
-  {
-    id: "groq:qwen/qwen3.8-27b",
-    provider: "groq",
-    modelId: "qwen/qwen3.8-27b",
-    buildModel: () => {
-      const apiKey = process.env.GROQ_API_KEY?.trim();
-      if (!apiKey) return null;
-      return {
-        model: createGroq({ apiKey })("qwen/qwen3.8-27b"),
-        providerOptions: { groq: { reasoningFormat: "parsed" } },
-      };
-    },
-  },
-  {
-    id: "groq:openai/gpt-oss-120b",
-    provider: "groq",
-    modelId: "openai/gpt-oss-120b",
-    buildModel: () => {
-      const apiKey = process.env.GROQ_API_KEY?.trim();
-      if (!apiKey) return null;
-      return { model: createGroq({ apiKey })("openai/gpt-oss-120b") };
     },
   },
 ];

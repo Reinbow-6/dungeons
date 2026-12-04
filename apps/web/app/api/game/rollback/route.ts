@@ -2,7 +2,9 @@ import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { performRollback } from "@/lib/game/operations";
-import { serverErrorResponse } from "@/lib/http/errors";
+import { assertHostPermission } from "@/lib/game/permissions";
+import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
+import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
@@ -51,11 +53,35 @@ export async function POST(req: Request) {
 
   const guestIdHash = hashGuestId(guest.guestId);
   try {
+    const store = getDefaultGameStore();
+    const existing = await store.loadCampaign(
+      parsed.data.campaignId,
+      guest.guestId,
+    );
+    if (!existing) {
+      return Response.json(
+        {
+          ok: false,
+          code: "CAMPAIGN_NOT_FOUND",
+          messageEs: "Campaña no encontrada para esta sesión.",
+        },
+        { status: 404 },
+      );
+    }
+    const hostCheck = assertHostPermission(existing.room);
+    if (!hostCheck.ok) {
+      return Response.json(
+        { ok: false, code: hostCheck.code, messageEs: hostCheck.messageEs },
+        { status: hostCheck.status },
+      );
+    }
+
     const rb = await performRollback({
       campaignId: parsed.data.campaignId,
       guestId: guest.guestId,
       targetSeq: parsed.data.targetSeq,
       reason: parsed.data.reason,
+      store,
     });
 
     const headers = new Headers();
@@ -83,6 +109,18 @@ export async function POST(req: Request) {
       { status: 200, headers },
     );
   } catch (err) {
+    if (isStaleSeqError(err)) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: "STALE_SEQ",
+          messageEs:
+            "La campaña cambió en paralelo. Recargá el estado antes de revertir.",
+        },
+        409,
+        guest.setCookieHeader,
+      );
+    }
     return serverErrorResponse({
       route: "/api/game/rollback",
       err,

@@ -1,0 +1,210 @@
+import type { AdventurePack, GameEvent, GameState } from "@dungeons/rules";
+
+import type { RoomState } from "@/lib/game/permissions";
+import type { CharacterPresetInfo } from "@/lib/game/presets";
+import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
+import type { ChatUIMessage } from "@/tools";
+
+export interface PausedQueueDraft {
+  id: string;
+  actorId: string;
+  text: string;
+  displayName?: string | null;
+  isMine?: boolean;
+}
+
+export interface CampaignApiPayload {
+  campaignId: string | null;
+  sessionId: string | null;
+  sessionNumber?: number;
+  title?: string | null;
+  adventureId?: string | null;
+  adventurePack?: AdventurePack | null;
+  worldSummary?: string;
+  state: GameState | null;
+  events: GameEvent[];
+  messages: Array<{
+    id: string;
+    role: "user" | "assistant" | "system";
+    parts: ChatUIMessage["parts"];
+    eventSeq?: number | null;
+  }>;
+  sessionSummaries?: SessionSummaryItem[];
+  memoryFacts?: StoredMemoryFact[];
+  room?: RoomState | null;
+  presets: CharacterPresetInfo[];
+}
+
+export function extractAssistantSpeechText(
+  message: ChatUIMessage | undefined,
+): string {
+  if (!message || message.role !== "assistant") {
+    return "";
+  }
+  const chunks: string[] = [];
+  let pending = "";
+  for (const part of message.parts) {
+    if (part.type === "text") {
+      pending += part.text;
+    } else if (part.type !== "source-url") {
+      if (pending.trim()) {
+        chunks.push(pending.trim());
+      }
+      pending = "";
+    }
+  }
+  if (pending.trim()) {
+    chunks.push(pending.trim());
+  }
+  return chunks.join("\n\n");
+}
+
+export function extractMaxSeqFromParts(
+  parts: readonly ChatUIMessage["parts"][number][],
+): number | null {
+  let maxSeq: number | null = null;
+  for (const part of parts) {
+    if (
+      typeof part.type === "string" &&
+      part.type.startsWith("tool-") &&
+      "state" in part &&
+      part.state === "output-available" &&
+      "output" in part &&
+      part.output &&
+      typeof part.output === "object" &&
+      "seq" in part.output &&
+      typeof part.output.seq === "number" &&
+      Number.isInteger(part.output.seq) &&
+      part.output.seq >= 0
+    ) {
+      maxSeq = maxSeq === null ? part.output.seq : Math.max(maxSeq, part.output.seq);
+    }
+  }
+  return maxSeq;
+}
+
+export function buildSeqMapFromApiMessages(
+  apiMessages: CampaignApiPayload["messages"],
+): Record<string, number> {
+  const next: Record<string, number> = {};
+  for (const msg of apiMessages) {
+    if (typeof msg.eventSeq === "number" && Number.isInteger(msg.eventSeq)) {
+      next[msg.id] = msg.eventSeq;
+    } else if (msg.role === "assistant") {
+      const partSeq = extractMaxSeqFromParts(msg.parts);
+      if (partSeq !== null) {
+        next[msg.id] = partSeq;
+      }
+    }
+  }
+  return next;
+}
+
+const SIDEBAR_PREFS_STORAGE_KEY = "dungeons:sidebar-prefs:v1";
+const SIDEBAR_PREFS_CHANGED_EVENT = "dungeons:sidebar-prefs-changed";
+
+export interface SidebarPrefs {
+  hudOpen: boolean;
+}
+
+const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = Object.freeze({
+  hudOpen: false,
+});
+
+let cachedSidebarRaw: string | null | undefined = undefined;
+let cachedSidebarPrefs: SidebarPrefs = DEFAULT_SIDEBAR_PREFS;
+let sidebarMemoryOverride = false;
+
+export function getSidebarServerSnapshot(): SidebarPrefs {
+  return DEFAULT_SIDEBAR_PREFS;
+}
+
+function normalizeSidebarPrefs(raw: unknown): SidebarPrefs {
+  if (!raw || typeof raw !== "object") {
+    return DEFAULT_SIDEBAR_PREFS;
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    hudOpen: typeof obj.hudOpen === "boolean" ? obj.hudOpen : false,
+  };
+}
+
+export function getSidebarSnapshot(): SidebarPrefs {
+  if (typeof window === "undefined") {
+    return DEFAULT_SIDEBAR_PREFS;
+  }
+  if (sidebarMemoryOverride) {
+    return cachedSidebarPrefs;
+  }
+
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(SIDEBAR_PREFS_STORAGE_KEY);
+  } catch {
+    return cachedSidebarPrefs;
+  }
+
+  if (raw === cachedSidebarRaw) {
+    return cachedSidebarPrefs;
+  }
+
+  cachedSidebarRaw = raw;
+  if (!raw) {
+    cachedSidebarPrefs = DEFAULT_SIDEBAR_PREFS;
+    return cachedSidebarPrefs;
+  }
+
+  try {
+    cachedSidebarPrefs = normalizeSidebarPrefs(JSON.parse(raw));
+  } catch {
+    cachedSidebarPrefs = DEFAULT_SIDEBAR_PREFS;
+  }
+  return cachedSidebarPrefs;
+}
+
+export function subscribeSidebarPrefs(callback: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === SIDEBAR_PREFS_STORAGE_KEY) {
+      sidebarMemoryOverride = false;
+      callback();
+    }
+  };
+
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(SIDEBAR_PREFS_CHANGED_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(SIDEBAR_PREFS_CHANGED_EVENT, callback);
+  };
+}
+
+export function writeSidebarPrefs(
+  updater: (prev: SidebarPrefs) => SidebarPrefs,
+): void {
+  const prev = getSidebarSnapshot();
+  const next = normalizeSidebarPrefs(updater(prev));
+  const serialized = JSON.stringify(next);
+
+  if (!sidebarMemoryOverride && serialized === cachedSidebarRaw) {
+    return;
+  }
+
+  cachedSidebarPrefs = next;
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  try {
+    window.localStorage.setItem(SIDEBAR_PREFS_STORAGE_KEY, serialized);
+    cachedSidebarRaw = serialized;
+    sidebarMemoryOverride = false;
+  } catch {
+    sidebarMemoryOverride = true;
+  }
+
+  window.dispatchEvent(new Event(SIDEBAR_PREFS_CHANGED_EVENT));
+}

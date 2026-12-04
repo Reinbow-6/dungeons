@@ -18,7 +18,12 @@ import {
   createRateLimiter,
   extractClientIp,
 } from "@/lib/guardrails/rate-limit";
-import { createSpendCapGuard } from "@/lib/guardrails/spend-cap";
+import {
+  chatSpendCap,
+  checkSpendCapPersistent,
+  createSpendCapGuard,
+  recordSpendUsagePersistent,
+} from "@/lib/guardrails/spend-cap";
 import { serverErrorResponse } from "@/lib/http/errors";
 import {
   DEFAULT_MODEL,
@@ -143,6 +148,36 @@ describe("rate limiter, IP extraction & daily spend cap guardrails", () => {
     usdGuard.recordUsage("g3", { requests: 1, totalTokens: 600_000 }, now);
     expect(usdGuard.checkLimit("g3", now).allowed).toBe(false);
   });
+
+  it("enforces per-IP daily spend cap even when guests clear cookies and rotate guestId", async () => {
+    chatSpendCap.reset();
+    try {
+      const cfg = {
+        dailyRequestCapPerGuest: 2,
+        dailyTokenCapPerGuest: 100_000,
+        dailySpendCapUsd: 5,
+        maxAgentSteps: 5,
+        maxOutputTokens: 2048,
+        estimatedCostPer1MTokensUsd: 1,
+      };
+      const now = Date.UTC(2026, 10, 18, 12, 0, 0);
+      const clientIp = "198.51.100.77";
+
+      // 3x multiplier => 6 requests max across different cookies on the same IP
+      for (let i = 0; i < 6; i += 1) {
+        const freshGuestId = `rotated-guest-${i}`;
+        const before = await checkSpendCapPersistent(freshGuestId, cfg, now, clientIp);
+        expect(before.allowed).toBe(true);
+        await recordSpendUsagePersistent(freshGuestId, { requests: 1 }, cfg, now, clientIp);
+      }
+
+      const seventhGuest = await checkSpendCapPersistent("rotated-guest-7", cfg, now, clientIp);
+      expect(seventhGuest.allowed).toBe(false);
+      expect(seventhGuest.reasonEs).toContain("IP");
+    } finally {
+      chatSpendCap.reset();
+    }
+  });
 });
 
 describe("provider config, error sanitization & Drizzle schema", () => {
@@ -154,7 +189,7 @@ describe("provider config, error sanitization & Drizzle schema", () => {
       "openrouter:openrouter/free",
     ]);
     expect(MODELS.map((m) => m.name)).toEqual(["Whale", "Free"]);
-    expect(MODELS.some((m) => m.provider === "groq")).toBe(false);
+    expect(MODELS.every((m) => m.provider === "openrouter")).toBe(true);
 
     const cfg = getModelConfig({});
     expect(cfg.provider).toBe("openrouter");
@@ -272,14 +307,21 @@ describe("provider config, error sanitization & Drizzle schema", () => {
       effort: "high",
     });
 
-    // OpenRouter Free Router with reasoning none omits reasoning override to avoid 400 on reasoning-only endpoints
+    // OpenRouter Free Router with reasoning none: el override explícito evita
+    // que el router elija endpoints "reasoning-only" que gastan el presupuesto
+    // de salida y devuelven texto vacío (verificado contra OpenRouter: con el
+    // flag responde texto; sin el flag devolvía 0 caracteres con 32 tokens).
     const freeNone = resolveLanguageModel("openrouter:openrouter/free", env, {
       reasoningEffort: "none",
     });
     const freeNoneSettings = (
       freeNone.model as { settings?: OpenRouterChatSettings }
     ).settings;
-    expect(freeNoneSettings?.reasoning).toBeUndefined();
+    expect(freeNoneSettings?.reasoning).toEqual({
+      enabled: false,
+      exclude: true,
+      effort: "none",
+    });
     expect(freeNoneSettings?.usage).toEqual({ include: true });
 
     // OpenRouter Free Router with reasoning medium (no require_parameters)

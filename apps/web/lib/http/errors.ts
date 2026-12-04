@@ -7,6 +7,26 @@ export function createCorrelationId(): string {
 }
 
 /**
+ * Builds a JSON `Response` with `Cache-Control: no-store` and attaches the
+ * newly issued guest cookie when present.
+ */
+export function jsonWithGuestCookie(
+  body: Record<string, unknown>,
+  status: number,
+  setCookieHeader: string | null,
+  extraHeaders?: Record<string, string>,
+): Response {
+  const headers = new Headers({
+    "Cache-Control": "no-store",
+    ...extraHeaders,
+  });
+  if (setCookieHeader) {
+    headers.set("Set-Cookie", setCookieHeader);
+  }
+  return Response.json(body, { status, headers });
+}
+
+/**
  * Logs full error details server-side with `correlationId` and returns a safe
  * generic Spanish message to the client (never leaking raw `err.message`).
  */
@@ -38,7 +58,7 @@ export function serverErrorResponse(params: {
     detail,
   });
 
-  const headers = new Headers();
+  const headers = new Headers({ "Cache-Control": "no-store" });
   if (params.setCookieHeader) {
     headers.set("Set-Cookie", params.setCookieHeader);
   }

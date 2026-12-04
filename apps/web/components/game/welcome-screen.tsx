@@ -64,6 +64,7 @@ export function WelcomeScreen({
   onImportPack,
   onResumeCampaign,
   onOpenCampaignsDrawer,
+  onOpenJoinRoom,
   onLaunchCampaign,
   disabled = false,
   errorMessage = null,
@@ -78,6 +79,7 @@ export function WelcomeScreen({
   ) => Promise<{ ok: boolean; errorEs?: string }>;
   onResumeCampaign?: (campaignId: string) => Promise<void>;
   onOpenCampaignsDrawer?: () => void;
+  onOpenJoinRoom?: () => void;
   onLaunchCampaign: (
     party: PartyMemberSpec[],
     mode: "digital" | "hybrid",
@@ -451,6 +453,31 @@ export function WelcomeScreen({
                 </span>
                 <ArrowRightIcon className="size-4 shrink-0 text-primary/80 transition-transform group-hover:translate-x-0.5" />
               </button>
+
+              {onOpenJoinRoom && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    playSound("overlay.open");
+                    onOpenJoinRoom();
+                  }}
+                  className="group flex min-h-13 w-full items-center gap-3.5 rounded-none border-b border-border bg-background/40 px-4 py-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60 sm:px-5"
+                >
+                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-border bg-card text-foreground/80">
+                    <UsersIcon className="size-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-semibold text-foreground">
+                      Unirse con código de sala
+                    </span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      Entrá a una mesa remota compartida en tiempo real
+                    </span>
+                  </span>
+                  <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                </button>
+              )}
 
               <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                 <button

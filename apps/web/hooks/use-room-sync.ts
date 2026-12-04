@@ -1,0 +1,319 @@
+"use client";
+
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import * as React from "react";
+
+import {
+  isRemoteRoomActive,
+  type RoomState,
+} from "@/lib/game/permissions";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+
+export interface RoomPeerSignal {
+  reason: string;
+  version?: number;
+  dmBusy?: boolean;
+  actorId?: string | null;
+}
+
+interface RoomSyncResponse<TCampaign> {
+  ok?: boolean;
+  changed?: boolean;
+  stateVersion?: number;
+  dmBusy?: boolean;
+  dmBusyActorId?: string | null;
+  campaign?: TCampaign;
+}
+
+export interface UseRoomSyncResult {
+  onlineMemberIds: ReadonlySet<string>;
+  realtimeConnected: boolean;
+  remoteDmBusy: boolean;
+  remoteDmBusyActorId: string | null;
+  syncNow: (force?: boolean) => Promise<void>;
+  notifyPeers: (signal: RoomPeerSignal) => void;
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
+export function useRoomSync<TCampaign>(params: {
+  campaignId: string | null;
+  room: RoomState | null;
+  isLocalBusy: boolean;
+  onSyncedCampaign: (campaign: TCampaign) => void;
+  onRoomRemoved: () => void;
+}): UseRoomSyncResult {
+  const { campaignId, room, isLocalBusy, onSyncedCampaign, onRoomRemoved } =
+    params;
+
+  const active = Boolean(campaignId && room && isRemoteRoomActive(room));
+  const channelSecret = active ? (room?.roomChannelSecret ?? null) : null;
+  const myMemberId = room?.myMemberId ?? "";
+  const myActorId = room?.myActorId ?? null;
+  const currentVersion = room?.stateVersion ?? 0;
+
+  const [presenceState, setPresenceState] = React.useState<{
+    topic: string | null;
+    online: ReadonlySet<string>;
+    connected: boolean;
+  }>({
+    topic: null,
+    online: EMPTY_SET,
+    connected: false,
+  });
+
+  const [busyOverride, setBusyOverride] = React.useState<{
+    campaignId: string | null;
+    busy: boolean;
+    actorId: string | null;
+  } | null>(null);
+
+  const channelRef = React.useRef<RealtimeChannel | null>(null);
+  const syncingRef = React.useRef(false);
+  const pendingSyncRef = React.useRef(false);
+  const isLocalBusyRef = React.useRef(isLocalBusy);
+  const versionRef = React.useRef(currentVersion);
+  const campaignIdRef = React.useRef(campaignId);
+  const onSyncedRef = React.useRef(onSyncedCampaign);
+  const onRemovedRef = React.useRef(onRoomRemoved);
+
+  React.useEffect(() => {
+    isLocalBusyRef.current = isLocalBusy;
+    versionRef.current = currentVersion;
+    campaignIdRef.current = campaignId;
+    onSyncedRef.current = onSyncedCampaign;
+    onRemovedRef.current = onRoomRemoved;
+  }, [
+    campaignId,
+    currentVersion,
+    isLocalBusy,
+    onRoomRemoved,
+    onSyncedCampaign,
+  ]);
+
+  const syncNow = React.useCallback(async (force = false) => {
+    let shouldForce = force;
+    for (;;) {
+      const cid = campaignIdRef.current;
+      if (!cid) return;
+      if (isLocalBusyRef.current && !shouldForce) {
+        pendingSyncRef.current = true;
+        return;
+      }
+      if (syncingRef.current) {
+        pendingSyncRef.current = true;
+        return;
+      }
+
+      syncingRef.current = true;
+      try {
+        const sinceParam = shouldForce
+          ? ""
+          : `&sinceVersion=${versionRef.current}`;
+        const res = await fetch(
+          `/api/game/rooms/sync?campaignId=${encodeURIComponent(cid)}${sinceParam}`,
+          { cache: "no-store" },
+        );
+
+        if (res.status === 404) {
+          if (campaignIdRef.current === cid) {
+            onRemovedRef.current();
+          }
+          return;
+        }
+        if (!res.ok) return;
+
+        const data = (await res.json()) as RoomSyncResponse<TCampaign>;
+        if (campaignIdRef.current !== cid) return;
+
+        if (typeof data.dmBusy === "boolean") {
+          setBusyOverride({
+            campaignId: cid,
+            busy: data.dmBusy,
+            actorId: data.dmBusyActorId ?? null,
+          });
+        }
+
+        if (data.changed && data.campaign) {
+          if (typeof data.stateVersion === "number") {
+            versionRef.current = data.stateVersion;
+          }
+          if (!isLocalBusyRef.current || shouldForce) {
+            onSyncedRef.current(data.campaign);
+          } else {
+            pendingSyncRef.current = true;
+          }
+        }
+      } catch {
+        // Transient network hiccup; next poll/broadcast will recover
+      } finally {
+        syncingRef.current = false;
+      }
+
+      if (pendingSyncRef.current && !isLocalBusyRef.current) {
+        pendingSyncRef.current = false;
+        shouldForce = false;
+        continue;
+      }
+      return;
+    }
+  }, []);
+
+  const prevLocalBusyRef = React.useRef(isLocalBusy);
+  React.useEffect(() => {
+    const wasBusy = prevLocalBusyRef.current;
+    prevLocalBusyRef.current = isLocalBusy;
+    if (wasBusy && !isLocalBusy && pendingSyncRef.current && active) {
+      pendingSyncRef.current = false;
+      void syncNow(false);
+    }
+  }, [active, isLocalBusy, syncNow]);
+
+  const activeTopic =
+    active && channelSecret ? `dungeons:room:${channelSecret}` : null;
+
+  React.useEffect(() => {
+    if (!activeTopic || !campaignId || !myMemberId) {
+      channelRef.current = null;
+      return;
+    }
+
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) {
+      channelRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    const channel = supabase.channel(activeTopic, {
+      config: {
+        broadcast: { self: false },
+        presence: { key: myMemberId },
+      },
+    });
+    channelRef.current = channel;
+
+    channel
+      .on("presence", { event: "sync" }, () => {
+        if (cancelled) return;
+        const raw = channel.presenceState();
+        setPresenceState({
+          topic: activeTopic,
+          online: new Set(Object.keys(raw)),
+          connected: true,
+        });
+      })
+      .on("broadcast", { event: "room_sync" }, (msg) => {
+        if (cancelled) return;
+        const payload = (msg.payload ?? {}) as RoomPeerSignal;
+        if (typeof payload.dmBusy === "boolean") {
+          setBusyOverride({
+            campaignId,
+            busy: payload.dmBusy,
+            actorId: payload.actorId ?? null,
+          });
+        }
+        if (payload.reason !== "dm_busy_only") {
+          if (
+            typeof payload.version !== "number" ||
+            payload.version > versionRef.current
+          ) {
+            void syncNow(false);
+          }
+        }
+      })
+      .subscribe((status) => {
+        if (cancelled) return;
+        if (status === "SUBSCRIBED") {
+          setPresenceState((prev) => ({
+            topic: activeTopic,
+            online: prev.topic === activeTopic ? prev.online : EMPTY_SET,
+            connected: true,
+          }));
+          void channel.track({
+            memberId: myMemberId,
+            actorId: myActorId,
+          });
+        } else if (
+          status === "CLOSED" ||
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT"
+        ) {
+          setPresenceState((prev) => ({
+            topic: activeTopic,
+            online: prev.topic === activeTopic ? prev.online : EMPTY_SET,
+            connected: false,
+          }));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      channelRef.current = null;
+      void supabase.removeChannel(channel);
+    };
+  }, [activeTopic, campaignId, myMemberId, myActorId, syncNow]);
+
+  const realtimeConnected =
+    Boolean(activeTopic) &&
+    presenceState.topic === activeTopic &&
+    presenceState.connected;
+
+  const onlineMemberIds =
+    activeTopic && presenceState.topic === activeTopic
+      ? presenceState.online
+      : EMPTY_SET;
+
+  // Fallback polling (3s without Realtime, 15s safety net with Realtime) + focus sync.
+  React.useEffect(() => {
+    if (!active || !campaignId) return;
+
+    const intervalMs = realtimeConnected ? 15_000 : 3_000;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      void syncNow(false);
+    }, intervalMs);
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void syncNow(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [active, campaignId, realtimeConnected, syncNow]);
+
+  const notifyPeers = React.useCallback((signal: RoomPeerSignal) => {
+    const channel = channelRef.current;
+    if (!channel) return;
+    void channel.send({
+      type: "broadcast",
+      event: "room_sync",
+      payload: signal,
+    });
+  }, []);
+
+  const effectiveBusy =
+    active && busyOverride?.campaignId === campaignId
+      ? busyOverride.busy
+      : Boolean(active && room?.dmBusy);
+  const effectiveBusyActorId =
+    active && busyOverride?.campaignId === campaignId
+      ? busyOverride.actorId
+      : active
+        ? (room?.dmBusyActorId ?? null)
+        : null;
+
+  return {
+    onlineMemberIds,
+    realtimeConnected,
+    remoteDmBusy: effectiveBusy && !isLocalBusy,
+    remoteDmBusyActorId: effectiveBusy && !isLocalBusy ? effectiveBusyActorId : null,
+    syncNow,
+    notifyPeers,
+  };
+}

@@ -5,10 +5,11 @@ import {
   transitionScene,
 } from "@dungeons/rules";
 import type { ToolExecutionOptions } from "ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createDmTools, type DmToolRuntime } from "@/agent/agent";
 import { DELETE, GET, POST } from "@/app/api/game/campaigns/route";
+import { POST as rollbackPostRoute } from "@/app/api/game/rollback/route";
 import {
   createGuestSessionToken,
   GUEST_COOKIE_NAME,
@@ -796,5 +797,34 @@ describe("API DELETE /api/game/campaigns", () => {
 
     const afterLoad = await store.loadCampaign(loaded.campaignId, GUEST);
     expect(afterLoad?.events).toHaveLength(0);
+  });
+
+  it("POST /api/game/rollback devuelve 409 STALE_SEQ si rollbackCampaign detecta secuencia concurrente", async () => {
+    const store = getDefaultGameStore();
+    const loaded = await store.createCampaign({ guestId: GUEST });
+    const spy = vi
+      .spyOn(store, "rollbackCampaign")
+      .mockRejectedValueOnce(new StaleSeqError(1, 2));
+
+    try {
+      const token = createGuestSessionToken(GUEST);
+      const res = await rollbackPostRoute(
+        new Request("http://localhost/api/game/rollback", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            cookie: `${GUEST_COOKIE_NAME}=${encodeURIComponent(token)}`,
+          },
+          body: JSON.stringify({
+            campaignId: loaded.campaignId,
+            targetSeq: 0,
+          }),
+        }),
+      );
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("STALE_SEQ");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { commitEventWithRetry } from "@/lib/game/operations";
+import { canControlActor } from "@/lib/game/permissions";
 import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -108,6 +109,22 @@ export async function POST(req: Request) {
           messageEs: "Campaña no encontrada para esta sesión.",
         },
         { status: 404 },
+      );
+    }
+
+    if (
+      !canControlActor(loaded.room, parsed.data.actorId, {
+        allowHostOverride: true,
+      })
+    ) {
+      return Response.json(
+        {
+          ok: false,
+          code: "ACTOR_NOT_OWNED",
+          messageEs:
+            "Solo el jugador dueño de este personaje (o el anfitrión) puede subirlo de nivel.",
+        },
+        { status: 403 },
       );
     }
 

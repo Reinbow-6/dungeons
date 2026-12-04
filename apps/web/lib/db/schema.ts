@@ -4,8 +4,10 @@ import type {
   GameState,
   GameStateDelta,
 } from "@dungeons/rules";
+import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   index,
   integer,
   jsonb,
@@ -49,6 +51,15 @@ export const campaigns = pgTable(
     adventureId: text("adventure_id").notNull().default("aguas-quietas"),
     ruleset: rulesetProfileEnum("ruleset").notNull().default("5e-lite"),
     worldSummary: text("world_summary").notNull().default(""),
+    roomCode: text("room_code"),
+    roomChannelSecret: text("room_channel_secret"),
+    roomPaused: boolean("room_paused").notNull().default(false),
+    turnLockOwnerGuestId: text("turn_lock_owner_guest_id"),
+    turnLockActorId: text("turn_lock_actor_id"),
+    turnLockExpiresAt: timestamp("turn_lock_expires_at", {
+      withTimezone: true,
+    }),
+    stateVersion: integer("state_version").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -61,6 +72,9 @@ export const campaigns = pgTable(
       table.ownerGuestId,
       table.updatedAt,
     ),
+    uniqueIndex("campaigns_room_code_uidx")
+      .on(table.roomCode)
+      .where(sql`${table.roomCode} IS NOT NULL`),
   ],
 );
 
@@ -119,6 +133,8 @@ export const campaignMembers = pgTable(
     characterId: uuid("character_id").references(() => characters.id, {
       onDelete: "set null",
     }),
+    actorId: text("actor_id"),
+    displayName: text("display_name"),
     role: text("role").notNull().default("player"),
     joinedAt: timestamp("joined_at", { withTimezone: true })
       .defaultNow()
@@ -129,7 +145,32 @@ export const campaignMembers = pgTable(
       table.campaignId,
       table.guestId,
     ),
+    uniqueIndex("campaign_members_campaign_actor_uidx")
+      .on(table.campaignId, table.actorId)
+      .where(sql`${table.actorId} IS NOT NULL`),
     index("campaign_members_guest_idx").on(table.guestId),
+  ],
+);
+
+export const roomActionQueue = pgTable(
+  "room_action_queue",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    campaignId: uuid("campaign_id")
+      .notNull()
+      .references(() => campaigns.id, { onDelete: "cascade" }),
+    guestId: text("guest_id").notNull(),
+    actorId: text("actor_id").notNull(),
+    text: text("text").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("room_action_queue_campaign_created_idx").on(
+      table.campaignId,
+      table.createdAt,
+    ),
   ],
 );
 
@@ -342,6 +383,7 @@ export const rateLimitBuckets = pgTable(
       table.bucketKey,
       table.windowStart,
     ),
+    index("rate_limit_buckets_window_idx").on(table.windowStart),
   ],
 );
 

@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Message, MessageContent } from "@/components/ui/message";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import { Trace } from "@/components/ui/trace";
+import { stripModelControlTokens } from "@/lib/ai/sanitize-output";
 import { parsePartyMessage } from "@/lib/game/party-messages";
 import type { StreamSpeed } from "@/lib/settings/app-settings";
 import { cn } from "@/lib/utils";
@@ -386,9 +387,9 @@ export const ChatMessage = React.memo(function ChatMessage({
   const reasoningParts = message.parts.filter(
     (part) => part.type === "reasoning",
   );
-  const text = blocks
-    .flatMap((block) => (Array.isArray(block) ? [] : block.text))
-    .join("\n\n");
+  const text = stripModelControlTokens(
+    blocks.flatMap((block) => (Array.isArray(block) ? [] : block.text)).join("\n\n"),
+  );
 
   const suggestPart = [...message.parts]
     .reverse()

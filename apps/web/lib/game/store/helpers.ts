@@ -1,0 +1,252 @@
+import { MAX_LOCAL_PARTY_SIZE, type GameEvent } from "@dungeons/rules";
+
+import {
+  type CharacterPresetId,
+  isPresetId,
+  type PartyMemberSpec,
+  resolveCustomPartyMember,
+} from "@/lib/game/presets";
+import type {
+  CreateCampaignInput,
+  RoomMemberRole,
+  RoomMemberSummary,
+  RoomQueueEntry,
+  RoomState,
+  StoredMemoryFact,
+} from "./types";
+
+export const MAX_ROOM_MEMBERS = 8;
+export const DEFAULT_TURN_LOCK_TTL_MS = 90_000;
+
+export const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function computeLogHeadSeq(events: GameEvent[]): number {
+  return events.reduce((max, e) => (e.seq > max ? e.seq : max), 0);
+}
+
+export function sortMemoryFacts(
+  facts: StoredMemoryFact[],
+): StoredMemoryFact[] {
+  return facts.slice().sort((a, b) => {
+    if (b.importance !== a.importance) return b.importance - a.importance;
+    return b.eventSeq - a.eventSeq;
+  });
+}
+
+export function normalizePartyInput(
+  input: CreateCampaignInput,
+  mode: "digital" | "hybrid",
+): PartyMemberSpec[] {
+  const rawParty = input.party ?? [];
+  if (rawParty.length > MAX_LOCAL_PARTY_SIZE) {
+    throw new Error(
+      `PARTY_MAX_SIZE_EXCEEDED:La mesa local admite hasta ${MAX_LOCAL_PARTY_SIZE} personajes.`,
+    );
+  }
+
+  const seenActorIds = new Set<string>();
+  const out: PartyMemberSpec[] = [];
+
+  for (const item of rawParty) {
+    if ("presetId" in item && typeof item.presetId === "string") {
+      if (!isPresetId(item.presetId)) {
+        throw new Error(`INVALID_PRESET_ID:${item.presetId}`);
+      }
+      if (seenActorIds.has(item.presetId)) {
+        throw new Error(`DUPLICATE_ACTOR_ID:${item.presetId}`);
+      }
+      seenActorIds.add(item.presetId);
+      const cleanName = item.playerName?.trim().slice(0, 40);
+      out.push({
+        presetId: item.presetId,
+        ...(cleanName ? { playerName: cleanName } : {}),
+      });
+    } else if ("custom" in item && item.custom !== undefined) {
+      const resolved = resolveCustomPartyMember(
+        item.custom,
+        mode,
+        item.playerName,
+      );
+      if (!resolved.ok) {
+        throw new Error(`INVALID_CUSTOM_CHARACTER:${resolved.messageEs}`);
+      }
+      if (seenActorIds.has(resolved.character.id)) {
+        throw new Error(`DUPLICATE_ACTOR_ID:${resolved.character.id}`);
+      }
+      seenActorIds.add(resolved.character.id);
+      out.push({
+        custom: resolved.custom,
+        ...(resolved.playerName ? { playerName: resolved.playerName } : {}),
+      });
+    }
+  }
+
+  if (out.length === 0) {
+    const fallbackPreset: CharacterPresetId =
+      input.presetId && isPresetId(input.presetId) ? input.presetId : "pc_kael";
+    out.push({ presetId: fallbackPreset });
+  }
+  return out;
+}
+
+export function extractMessageConcatenatedText(parts: unknown[]): string {
+  return parts
+    .filter(
+      (p): p is { type: "text"; text: string } =>
+        Boolean(p) &&
+        typeof p === "object" &&
+        (p as { type?: unknown }).type === "text" &&
+        typeof (p as { text?: unknown }).text === "string",
+    )
+    .map((p) => p.text)
+    .join("")
+    .trim();
+}
+
+export function replaceMessagePartsText(
+  parts: unknown[],
+  text: string,
+): unknown[] {
+  const nextParts: unknown[] = [];
+  let inserted = false;
+  for (const part of parts) {
+    const isText =
+      Boolean(part) &&
+      typeof part === "object" &&
+      (part as { type?: unknown }).type === "text";
+    if (isText) {
+      if (!inserted) {
+        nextParts.push({ type: "text", text });
+        inserted = true;
+      }
+    } else {
+      nextParts.push(part);
+    }
+  }
+  if (!inserted) {
+    nextParts.push({ type: "text", text });
+  }
+  return nextParts;
+}
+
+export function patchToolOutputInParts(
+  parts: unknown[],
+  toolCallId: string,
+  output: unknown,
+): { updated: boolean; parts: unknown[] } {
+  let updated = false;
+  const nextParts = parts.map((part) => {
+    if (
+      part &&
+      typeof part === "object" &&
+      (part as { toolCallId?: unknown }).toolCallId === toolCallId
+    ) {
+      updated = true;
+      return {
+        ...(part as Record<string, unknown>),
+        state: "output-available",
+        output,
+      };
+    }
+    return part;
+  });
+  return { updated, parts: nextParts };
+}
+
+export interface RawMemberRow {
+  id: string;
+  guestId: string;
+  actorId: string | null;
+  displayName: string | null;
+  role: string;
+  joinedAt: string;
+}
+
+export interface RawQueueRow {
+  id: string;
+  guestId: string;
+  actorId: string;
+  text: string;
+  createdAt: string;
+}
+
+export function buildRoomState(params: {
+  ownerGuestId: string;
+  viewerGuestId: string;
+  roomCode: string | null;
+  roomChannelSecret: string | null;
+  roomPaused: boolean;
+  stateVersion: number;
+  turnLockOwnerGuestId: string | null;
+  turnLockActorId: string | null;
+  turnLockExpiresAtMs: number | null;
+  members: readonly RawMemberRow[];
+  queue: readonly RawQueueRow[];
+  nowMs?: number;
+}): RoomState {
+  const nowMs = params.nowMs ?? Date.now();
+  const dmBusy = Boolean(
+    params.turnLockOwnerGuestId &&
+      params.turnLockExpiresAtMs !== null &&
+      params.turnLockExpiresAtMs > nowMs,
+  );
+  const dmBusyActorId = dmBusy ? params.turnLockActorId : null;
+
+  const memberByGuest = new Map<string, RawMemberRow>();
+  for (const row of params.members) {
+    memberByGuest.set(row.guestId, row);
+  }
+  const normalizedRows: RawMemberRow[] = [...params.members];
+  if (!memberByGuest.has(params.ownerGuestId)) {
+    const syntheticOwner: RawMemberRow = {
+      id: `owner:${params.ownerGuestId}`,
+      guestId: params.ownerGuestId,
+      actorId: null,
+      displayName: null,
+      role: "owner",
+      joinedAt: new Date(nowMs).toISOString(),
+    };
+    normalizedRows.unshift(syntheticOwner);
+    memberByGuest.set(params.ownerGuestId, syntheticOwner);
+  }
+
+  const members: RoomMemberSummary[] = normalizedRows.map((m) => ({
+    memberId: m.id,
+    role:
+      m.guestId === params.ownerGuestId || m.role === "owner"
+        ? "owner"
+        : "player",
+    actorId: m.actorId,
+    displayName: m.displayName,
+    joinedAt: m.joinedAt,
+    isSelf: m.guestId === params.viewerGuestId,
+  }));
+
+  const selfMember = members.find((m) => m.isSelf);
+  const myRole: RoomMemberRole =
+    params.viewerGuestId === params.ownerGuestId ? "owner" : "player";
+
+  const queue: RoomQueueEntry[] = params.queue.map((q) => ({
+    id: q.id,
+    actorId: q.actorId,
+    displayName: memberByGuest.get(q.guestId)?.displayName ?? null,
+    text: q.text,
+    createdAt: q.createdAt,
+    isMine: q.guestId === params.viewerGuestId,
+  }));
+
+  return {
+    roomCode: params.roomCode,
+    roomChannelSecret: params.roomChannelSecret,
+    paused: params.roomPaused,
+    stateVersion: params.stateVersion,
+    dmBusy,
+    dmBusyActorId,
+    myRole,
+    myMemberId: selfMember?.memberId ?? `member:${params.viewerGuestId}`,
+    myActorId: selfMember?.actorId ?? null,
+    members,
+    queue,
+  };
+}

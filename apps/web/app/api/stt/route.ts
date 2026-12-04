@@ -16,28 +16,20 @@ import {
   checkSpendCapPersistent,
   recordSpendUsagePersistent,
 } from "@/lib/guardrails/spend-cap";
-import { createCorrelationId, serverErrorResponse } from "@/lib/http/errors";
+import {
+  createCorrelationId,
+  jsonWithGuestCookie,
+  serverErrorResponse,
+} from "@/lib/http/errors";
 import {
   hashGuestId,
   logServerEvent,
   recordProviderHealth,
+  scheduleAfter,
 } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
-
-function jsonWithGuestCookie(
-  body: Record<string, unknown>,
-  status: number,
-  setCookieHeader: string | null,
-  extraHeaders?: Record<string, string>,
-): Response {
-  const headers = new Headers(extraHeaders);
-  if (setCookieHeader) {
-    headers.set("Set-Cookie", setCookieHeader);
-  }
-  return Response.json(body, { status, headers });
-}
 
 function mapSttErrorStatus(code: SttError["code"]): number {
   switch (code) {
@@ -73,7 +65,22 @@ export async function POST(req: Request) {
 
   const guestIdHash = hashGuestId(guest.guestId);
   const clientIp = extractClientIp(req);
-  const access = await resolveRequestAccess();
+
+  let access;
+  try {
+    access = await resolveRequestAccess(req);
+  } catch (err) {
+    return serverErrorResponse({
+      route: "/api/stt",
+      err,
+      publicMessageEs: "Error interno al verificar permisos de acceso.",
+      status: 500,
+      errorCode: "ACCESS_CHECK_ERROR",
+      setCookieHeader: guest.setCookieHeader,
+      correlationId: requestId,
+      guestIdHash,
+    });
+  }
 
   let rateCheck;
   try {
@@ -116,7 +123,12 @@ export async function POST(req: Request) {
   if (access.tier !== "whitelisted") {
     let capCheck;
     try {
-      capCheck = await checkSpendCapPersistent(guest.guestId);
+      capCheck = await checkSpendCapPersistent(
+        guest.guestId,
+        undefined,
+        undefined,
+        clientIp,
+      );
     } catch (err) {
       return serverErrorResponse({
         route: "/api/stt",
@@ -227,15 +239,27 @@ export async function POST(req: Request) {
       latencyMs,
       guestIdHash,
     });
-    void recordProviderHealth({
-      provider: STT_PROVIDER,
-      modelId: STT_MODEL_ID,
-      ok: true,
-      latencyMs,
+    scheduleAfter(async () => {
+      await Promise.allSettled([
+        recordProviderHealth({
+          provider: STT_PROVIDER,
+          modelId: STT_MODEL_ID,
+          ok: true,
+          latencyMs,
+        }),
+        ...(access.tier !== "whitelisted"
+          ? [
+              recordSpendUsagePersistent(
+                guest.guestId,
+                { requests: 1 },
+                undefined,
+                undefined,
+                clientIp,
+              ),
+            ]
+          : []),
+      ]);
     });
-    if (access.tier !== "whitelisted") {
-      void recordSpendUsagePersistent(guest.guestId, { requests: 1 });
-    }
 
     return jsonWithGuestCookie(
       {
@@ -265,11 +289,26 @@ export async function POST(req: Request) {
           latencyMs,
           guestIdHash,
         });
-        void recordProviderHealth({
-          provider: STT_PROVIDER,
-          modelId: STT_MODEL_ID,
-          ok: true,
-          latencyMs,
+        scheduleAfter(async () => {
+          await Promise.allSettled([
+            recordProviderHealth({
+              provider: STT_PROVIDER,
+              modelId: STT_MODEL_ID,
+              ok: true,
+              latencyMs,
+            }),
+            ...(access.tier !== "whitelisted"
+              ? [
+                  recordSpendUsagePersistent(
+                    guest.guestId,
+                    { requests: 1 },
+                    undefined,
+                    undefined,
+                    clientIp,
+                  ),
+                ]
+              : []),
+          ]);
         });
         return jsonWithGuestCookie(
           {
@@ -302,13 +341,15 @@ export async function POST(req: Request) {
       });
 
       if (isProviderErr) {
-        void recordProviderHealth({
-          provider: STT_PROVIDER,
-          modelId: STT_MODEL_ID,
-          ok: false,
-          latencyMs,
-          errorCode: err.code,
-        });
+        scheduleAfter(() =>
+          recordProviderHealth({
+            provider: STT_PROVIDER,
+            modelId: STT_MODEL_ID,
+            ok: false,
+            latencyMs,
+            errorCode: err.code,
+          }),
+        );
       }
 
       return jsonWithGuestCookie(
@@ -322,13 +363,15 @@ export async function POST(req: Request) {
       );
     }
 
-    void recordProviderHealth({
-      provider: STT_PROVIDER,
-      modelId: STT_MODEL_ID,
-      ok: false,
-      latencyMs,
-      errorCode: "STT_INTERNAL_ERROR",
-    });
+    scheduleAfter(() =>
+      recordProviderHealth({
+        provider: STT_PROVIDER,
+        modelId: STT_MODEL_ID,
+        ok: false,
+        latencyMs,
+        errorCode: "STT_INTERNAL_ERROR",
+      }),
+    );
 
     return serverErrorResponse({
       route: "/api/stt",

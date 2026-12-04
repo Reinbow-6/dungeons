@@ -1,0 +1,167 @@
+import { z } from "zod";
+
+import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { assertHostPermission } from "@/lib/game/permissions";
+import { getDefaultGameStore } from "@/lib/game/store";
+import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
+import { hashGuestId } from "@/lib/observability/logger";
+
+export const runtime = "nodejs";
+
+const RoomAdminActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.enum(["open", "close", "regenerate"]),
+    campaignId: z.string().trim().min(1),
+  }),
+  z.object({
+    action: z.literal("set_paused"),
+    campaignId: z.string().trim().min(1),
+    paused: z.boolean(),
+  }),
+  z.object({
+    action: z.literal("kick"),
+    campaignId: z.string().trim().min(1),
+    memberId: z.string().trim().min(1),
+  }),
+]);
+
+export async function POST(req: Request) {
+  let guest;
+  try {
+    guest = resolveGuestSessionFromRequest(req);
+  } catch (err) {
+    return serverErrorResponse({
+      route: "/api/game/rooms",
+      err,
+      publicMessageEs: "Error interno al verificar la sesión.",
+      status: 500,
+      errorCode: "SESSION_ERROR",
+    });
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonWithGuestCookie(
+      { ok: false, code: "INVALID_JSON", messageEs: "JSON inválido." },
+      400,
+      guest.setCookieHeader,
+    );
+  }
+
+  const parsed = RoomAdminActionSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonWithGuestCookie(
+      {
+        ok: false,
+        code: "INVALID_INPUT",
+        messageEs: "Parámetros inválidos para administrar la sala.",
+      },
+      400,
+      guest.setCookieHeader,
+    );
+  }
+
+  const guestIdHash = hashGuestId(guest.guestId);
+  try {
+    const store = getDefaultGameStore();
+    const loaded = await store.loadCampaign(
+      parsed.data.campaignId,
+      guest.guestId,
+    );
+    if (!loaded) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: "CAMPAIGN_NOT_FOUND",
+          messageEs: "Campaña no encontrada para esta sesión.",
+        },
+        404,
+        guest.setCookieHeader,
+      );
+    }
+
+    const hostCheck = assertHostPermission(loaded.room);
+    if (!hostCheck.ok) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: hostCheck.code,
+          messageEs: hostCheck.messageEs,
+        },
+        hostCheck.status,
+        guest.setCookieHeader,
+      );
+    }
+
+    if (parsed.data.action === "kick") {
+      const removed = await store.removeRoomMember(
+        loaded.campaignId,
+        guest.guestId,
+        parsed.data.memberId,
+      );
+      if (!removed.ok) {
+        const status =
+          removed.code === "FORBIDDEN"
+            ? 403
+            : removed.code === "INVALID_ACTION"
+              ? 400
+              : 404;
+        return jsonWithGuestCookie(
+          {
+            ok: false,
+            code: removed.code,
+            messageEs: removed.messageEs,
+          },
+          status,
+          guest.setCookieHeader,
+        );
+      }
+      return jsonWithGuestCookie(
+        { ok: true, room: removed.room },
+        200,
+        guest.setCookieHeader,
+      );
+    }
+
+    let room = null;
+    if (parsed.data.action === "open") {
+      room = await store.openRoom(loaded.campaignId, guest.guestId);
+    } else if (parsed.data.action === "regenerate") {
+      room = await store.regenerateRoomCode(loaded.campaignId, guest.guestId);
+    } else if (parsed.data.action === "close") {
+      room = await store.closeRoom(loaded.campaignId, guest.guestId);
+    } else if (parsed.data.action === "set_paused") {
+      room = await store.setRoomPaused(
+        loaded.campaignId,
+        guest.guestId,
+        parsed.data.paused,
+      );
+    }
+
+    if (!room) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: "ROOM_UPDATE_FAILED",
+          messageEs: "No se pudo actualizar la sala.",
+        },
+        404,
+        guest.setCookieHeader,
+      );
+    }
+
+    return jsonWithGuestCookie({ ok: true, room }, 200, guest.setCookieHeader);
+  } catch (err) {
+    return serverErrorResponse({
+      route: "/api/game/rooms",
+      err,
+      publicMessageEs: "Error interno al administrar la sala remota.",
+      status: 500,
+      errorCode: "ROOM_ADMIN_ERROR",
+      setCookieHeader: guest.setCookieHeader,
+      guestIdHash,
+    });
+  }
+}

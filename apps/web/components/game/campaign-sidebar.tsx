@@ -8,6 +8,7 @@ import {
   SwordIcon,
   Trash2Icon,
   UploadIcon,
+  UsersIcon,
   XIcon,
 } from "lucide-react";
 import * as React from "react";
@@ -58,6 +59,7 @@ export function CampaignSidebar({
   onNewCampaign,
   onDeleteCampaign,
   onDeleteAllCampaigns,
+  onOpenJoinRoom,
 }: {
   open: boolean;
   onClose: () => void;
@@ -82,6 +84,7 @@ export function CampaignSidebar({
   ) => Promise<string | null>;
   onDeleteCampaign: (campaignId: string) => Promise<void>;
   onDeleteAllCampaigns: () => Promise<void>;
+  onOpenJoinRoom?: () => void;
 }) {
   const { playSound } = useSensoryUI();
   const [showNewForm, setShowNewForm] = React.useState(false);
@@ -269,7 +272,7 @@ export function CampaignSidebar({
               />
             </div>
 
-          <div className="border-b border-sidebar-border p-2.5">
+          <div className="flex flex-col gap-1.5 border-b border-sidebar-border p-2.5">
             <Button
               type="button"
               size="sm"
@@ -282,6 +285,22 @@ export function CampaignSidebar({
               <PlusCircleIcon className="size-4" />
               <span>{showNewForm ? "Cerrar formulario" : "Nueva campaña"}</span>
             </Button>
+            {onOpenJoinRoom && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="w-full justify-start gap-2 rounded-none"
+                onClick={() => {
+                  playSound("overlay.open");
+                  onClose();
+                  onOpenJoinRoom();
+                }}
+              >
+                <UsersIcon className="size-3.5" />
+                <span>Unirse con código de sala</span>
+              </Button>
+            )}
           </div>
 
           {showNewForm && (
@@ -570,6 +589,11 @@ export function CampaignSidebar({
                           <span className="min-w-0 flex-1 truncate font-medium">
                             {camp.title}
                           </span>
+                          {(camp.roomCode || (camp.memberCount ?? 1) > 1) && (
+                            <span className="shrink-0 rounded-none border border-primary/40 bg-primary/10 px-1 py-0.5 font-mono text-[9px] uppercase text-primary">
+                              {isOwner ? "Sala" : "Invitado"}
+                            </span>
+                          )}
                           {showDevMeta && (
                             <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
                               #{camp.lastSeq}

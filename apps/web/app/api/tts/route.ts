@@ -8,11 +8,16 @@ import {
   checkRateLimitPersistent,
   extractClientIp,
 } from "@/lib/guardrails/rate-limit";
-import { createCorrelationId, serverErrorResponse } from "@/lib/http/errors";
+import {
+  createCorrelationId,
+  jsonWithGuestCookie,
+  serverErrorResponse,
+} from "@/lib/http/errors";
 import {
   hashGuestId,
   logServerEvent,
   recordProviderHealth,
+  scheduleAfter,
 } from "@/lib/observability/logger";
 import { DEFAULT_TTS_MODEL, isTtsModelAllowed } from "@/lib/tts-models";
 
@@ -31,19 +36,6 @@ const TtsRequestSchema = z.object({
   speed: z.number().finite().min(0.5).max(2.0).optional(),
   speakerVoices: z.record(z.string().max(80), z.string().trim().max(64)).optional(),
 });
-
-function jsonWithGuestCookie(
-  body: Record<string, unknown>,
-  status: number,
-  setCookieHeader: string | null,
-  extraHeaders?: Record<string, string>,
-): Response {
-  const headers = new Headers(extraHeaders);
-  if (setCookieHeader) {
-    headers.set("Set-Cookie", setCookieHeader);
-  }
-  return Response.json(body, { status, headers });
-}
 
 function mapTtsErrorStatus(code: TtsError["code"]): number {
   switch (code) {
@@ -235,12 +227,14 @@ export async function POST(req: Request) {
       guestIdHash,
       ...(result.fallbackUsed ? { detail: "fallback_used" } : {}),
     });
-    void recordProviderHealth({
-      provider: "openrouter",
-      modelId: result.modelUsed,
-      ok: true,
-      latencyMs,
-    });
+    scheduleAfter(() =>
+      recordProviderHealth({
+        provider: "openrouter",
+        modelId: result.modelUsed,
+        ok: true,
+        latencyMs,
+      }),
+    );
 
     const headers = new Headers({
       "Content-Type": result.contentType,
@@ -286,13 +280,15 @@ export async function POST(req: Request) {
       });
 
       if (isProviderErr) {
-        void recordProviderHealth({
-          provider: "openrouter",
-          modelId: requestedModelRaw,
-          ok: false,
-          latencyMs,
-          errorCode: err.code,
-        });
+        scheduleAfter(() =>
+          recordProviderHealth({
+            provider: "openrouter",
+            modelId: requestedModelRaw,
+            ok: false,
+            latencyMs,
+            errorCode: err.code,
+          }),
+        );
       }
 
       return jsonWithGuestCookie(
@@ -306,13 +302,15 @@ export async function POST(req: Request) {
       );
     }
 
-    void recordProviderHealth({
-      provider: "openrouter",
-      modelId: requestedModelRaw,
-      ok: false,
-      latencyMs,
-      errorCode: "TTS_INTERNAL_ERROR",
-    });
+    scheduleAfter(() =>
+      recordProviderHealth({
+        provider: "openrouter",
+        modelId: requestedModelRaw,
+        ok: false,
+        latencyMs,
+        errorCode: "TTS_INTERNAL_ERROR",
+      }),
+    );
 
     return serverErrorResponse({
       route: "/api/tts",

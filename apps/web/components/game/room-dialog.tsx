@@ -1,0 +1,746 @@
+"use client"
+
+import { Dialog } from "@base-ui/react/dialog"
+import type { Character } from "@dungeons/rules"
+import {
+  CheckIcon,
+  CopyIcon,
+  CrownIcon,
+  Link2Icon,
+  LogOutIcon,
+  RefreshCwIcon,
+  ShieldCheckIcon,
+  UserCheckIcon,
+  UserMinusIcon,
+  UsersIcon,
+  WifiIcon,
+  XIcon,
+} from "lucide-react"
+import * as React from "react"
+
+import { Button } from "@/components/ui/button"
+import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
+import {
+  formatRoomCodeInput,
+  isCampaignHost,
+  type RoomState,
+} from "@/lib/game/permissions"
+import { cn } from "@/lib/utils"
+
+export function RoomManageDialog({
+  open,
+  onClose,
+  campaignTitle,
+  room,
+  characters,
+  onlineMemberIds,
+  realtimeConnected,
+  onOpenRoom,
+  onRegenerateCode,
+  onCloseRoom,
+  onClaimActor,
+  onKickMember,
+  onLeaveRoom,
+  onRemoveQueuedEntry,
+}: {
+  open: boolean
+  onClose: () => void
+  campaignTitle: string
+  room: RoomState | null
+  characters: Record<string, Character>
+  onlineMemberIds: ReadonlySet<string>
+  realtimeConnected: boolean
+  onOpenRoom: () => Promise<void>
+  onRegenerateCode: () => Promise<void>
+  onCloseRoom: () => Promise<void>
+  onClaimActor: (
+    actorId: string | null,
+    options?: { memberId?: string; displayName?: string }
+  ) => Promise<void>
+  onKickMember: (memberId: string) => Promise<void>
+  onLeaveRoom: () => Promise<void>
+  onRemoveQueuedEntry?: (entryId: string) => Promise<void>
+}) {
+  const { playSound } = useSensoryUI()
+  const [busyAction, setBusyAction] = React.useState<string | null>(null)
+  const [copiedKind, setCopiedKind] = React.useState<"code" | "link" | null>(
+    null
+  )
+
+  const isHost = isCampaignHost(room)
+  const partyList = Object.values(characters)
+  const members = room?.members ?? []
+  const roomCode = room?.roomCode ?? null
+
+  async function runBusy(key: string, fn: () => Promise<void>) {
+    if (busyAction) return
+    setBusyAction(key)
+    try {
+      await fn()
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function copyText(kind: "code" | "link") {
+    if (!roomCode || typeof window === "undefined" || !navigator.clipboard) {
+      return
+    }
+    const value =
+      kind === "code"
+        ? roomCode
+        : `${window.location.origin}/?join=${encodeURIComponent(roomCode)}`
+    try {
+      await navigator.clipboard.writeText(value)
+      playSound("notification.success")
+      setCopiedKind(kind)
+      window.setTimeout(() => {
+        setCopiedKind((prev) => (prev === kind ? null : prev))
+      }, 1800)
+    } catch {
+      playSound("notification.warning")
+    }
+  }
+
+  const spectatorMembers = members.filter((m) => !m.actorId)
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          playSound("overlay.close")
+          onClose()
+        }
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
+        <Dialog.Popup
+          role="dialog"
+          aria-modal="true"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[88svh] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-card text-xs text-foreground shadow-2xl outline-none"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <UsersIcon className="size-4 shrink-0 text-primary" />
+              <div className="min-w-0">
+                <Dialog.Title className="truncate font-serif text-sm font-semibold">
+                  Sala remota · {campaignTitle}
+                </Dialog.Title>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      roomCode
+                        ? realtimeConnected
+                          ? "bg-emerald-500"
+                          : "bg-amber-500"
+                        : "bg-muted-foreground/40"
+                    )}
+                  />
+                  <span>
+                    {roomCode
+                      ? realtimeConnected
+                        ? "Realtime conectado"
+                        : "Sincronización automática (polling)"
+                      : "Sala cerrada (mesa privada)"}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <Dialog.Close
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Cerrar diálogo de sala"
+                  className="size-7 rounded-none"
+                >
+                  <XIcon className="size-4" />
+                </Button>
+              }
+            />
+          </div>
+
+          <div className="flex flex-col gap-4 overflow-y-auto p-4">
+            {/* Código de sala */}
+            <section className="flex flex-col gap-2.5 rounded-none border border-border bg-background/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                  Código de invitación
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-none border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <WifiIcon className="size-2.5" />
+                  {members.length} en mesa
+                </span>
+              </div>
+
+              {roomCode ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-primary/40 bg-primary/[0.06] px-3 py-2">
+                    <span className="font-mono text-lg font-bold tracking-[0.18em] text-foreground">
+                      {roomCode}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        className="rounded-none"
+                        onClick={() => void copyText("code")}
+                      >
+                        {copiedKind === "code" ? (
+                          <CheckIcon className="size-3 text-emerald-500" />
+                        ) : (
+                          <CopyIcon className="size-3" />
+                        )}
+                        <span>
+                          {copiedKind === "code" ? "Copiado" : "Código"}
+                        </span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        className="rounded-none"
+                        onClick={() => void copyText("link")}
+                      >
+                        {copiedKind === "link" ? (
+                          <CheckIcon className="size-3 text-emerald-500" />
+                        ) : (
+                          <Link2Icon className="size-3" />
+                        )}
+                        <span>
+                          {copiedKind === "link" ? "Copiado" : "Enlace"}
+                        </span>
+                      </Button>
+                    </div>
+                  </div>
+                  {isHost && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={Boolean(busyAction)}
+                        className="rounded-none"
+                        onClick={() => void runBusy("regen", onRegenerateCode)}
+                      >
+                        <RefreshCwIcon className="size-3" />
+                        <span>
+                          {busyAction === "regen"
+                            ? "Regenerando…"
+                            : "Nuevo código"}
+                        </span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={Boolean(busyAction)}
+                        className="rounded-none text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => void runBusy("close", onCloseRoom)}
+                      >
+                        {busyAction === "close"
+                          ? "Cerrando…"
+                          : "Cerrar código de sala"}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                    {isHost
+                      ? "Abrí un código de sala para invitar jugadores remotos. Cada uno podrá reclamar un personaje del grupo y jugar sincronizado en tiempo real."
+                      : "El anfitrión cerró temporalmente el código para nuevos ingresos."}
+                  </p>
+                  {isHost && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={Boolean(busyAction)}
+                      className="w-fit rounded-none"
+                      onClick={() => void runBusy("open", onOpenRoom)}
+                    >
+                      <UsersIcon className="size-3.5" />
+                      <span>
+                        {busyAction === "open"
+                          ? "Abriendo sala…"
+                          : "Abrir sala remota"}
+                      </span>
+                    </Button>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Asientos / Personajes */}
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                  Personajes en la mesa ({partyList.length})
+                </span>
+                {!room?.myActorId && !isHost && (
+                  <span className="text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+                    Reclamá un PJ libre para actuar
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-col divide-y divide-border border border-border bg-background/50">
+                {partyList.map((char) => {
+                  const holder = members.find((m) => m.actorId === char.id)
+                  const isMine = Boolean(holder?.isSelf)
+                  const isOnline =
+                    Boolean(holder?.isSelf) ||
+                    Boolean(holder && onlineMemberIds.has(holder.memberId))
+                  const holderLabel = holder
+                    ? holder.displayName ||
+                      (holder.role === "owner" ? "Anfitrión" : "Jugador")
+                    : "Libre"
+
+                  return (
+                    <div
+                      key={char.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              holder
+                                ? isOnline
+                                  ? "bg-emerald-500"
+                                  : "bg-muted-foreground/45"
+                                : "bg-border"
+                            )}
+                          />
+                          <span className="truncate font-medium text-foreground">
+                            {char.name}
+                          </span>
+                          <span className="shrink-0 text-[10.5px] text-muted-foreground">
+                            · {char.className}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 pl-3 text-[10.5px] text-muted-foreground">
+                          {holder?.role === "owner" && (
+                            <CrownIcon className="size-2.5 text-amber-500" />
+                          )}
+                          <span>
+                            {holderLabel}
+                            {isMine ? " (vos)" : ""}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {!holder && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={Boolean(busyAction)}
+                            className="rounded-none"
+                            onClick={() =>
+                              void runBusy(`claim:${char.id}`, () =>
+                                onClaimActor(char.id)
+                              )
+                            }
+                          >
+                            <UserCheckIcon className="size-3" />
+                            <span>Reclamar</span>
+                          </Button>
+                        )}
+                        {isMine && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={Boolean(busyAction)}
+                            className="rounded-none text-muted-foreground hover:text-foreground"
+                            onClick={() =>
+                              void runBusy(`release:${char.id}`, () =>
+                                onClaimActor(null)
+                              )
+                            }
+                          >
+                            Liberar
+                          </Button>
+                        )}
+                        {holder && !isMine && isHost && (
+                          <>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              disabled={Boolean(busyAction)}
+                              className="rounded-none text-muted-foreground hover:text-foreground"
+                              onClick={() =>
+                                void runBusy(`host-release:${char.id}`, () =>
+                                  onClaimActor(null, {
+                                    memberId: holder.memberId,
+                                  })
+                                )
+                              }
+                            >
+                              Liberar
+                            </Button>
+                            {holder.role !== "owner" && (
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                title="Expulsar jugador de la sala"
+                                aria-label={`Expulsar a ${holderLabel}`}
+                                disabled={Boolean(busyAction)}
+                                className="rounded-none text-muted-foreground hover:text-destructive"
+                                onClick={() =>
+                                  void runBusy(`kick:${holder.memberId}`, () =>
+                                    onKickMember(holder.memberId)
+                                  )
+                                }
+                              >
+                                <UserMinusIcon className="size-3" />
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+
+            {/* Cola grupal compartida */}
+            {room && (room.queue.length > 0 || room.paused) && (
+              <section className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                    Cola grupal ({room.queue.length})
+                  </span>
+                  <span
+                    className={cn(
+                      "text-[10.5px] font-medium",
+                      room.paused
+                        ? "text-amber-600 dark:text-amber-400"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {room.paused
+                      ? "DM en pausa · se envía todo junto"
+                      : "Se envía con el próximo turno"}
+                  </span>
+                </div>
+
+                {room.queue.length === 0 ? (
+                  <p className="border border-dashed border-border px-3 py-2 text-[11px] text-muted-foreground">
+                    Todavía no hay acciones en la cola.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col divide-y divide-border border border-border bg-background/50">
+                    {room.queue.map((entry) => {
+                      const actor = characters[entry.actorId]
+                      const who = entry.displayName ?? actor?.name ?? "Jugador"
+                      return (
+                        <li
+                          key={entry.id}
+                          className="flex items-start justify-between gap-2 px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                              <span className="truncate font-medium text-foreground">
+                                {actor?.name ?? entry.actorId}
+                              </span>
+                              <span className="truncate">
+                                · {who}
+                                {entry.isMine ? " (vos)" : ""}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] leading-snug text-foreground/90">
+                              {entry.text}
+                            </p>
+                          </div>
+                          {(entry.isMine || isHost) && onRemoveQueuedEntry && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              disabled={Boolean(busyAction)}
+                              className="shrink-0 rounded-none text-muted-foreground hover:text-destructive"
+                              onClick={() =>
+                                void runBusy(`queue:${entry.id}`, () =>
+                                  onRemoveQueuedEntry(entry.id)
+                                )
+                              }
+                            >
+                              {busyAction === `queue:${entry.id}`
+                                ? "Quitando…"
+                                : "Quitar"}
+                            </Button>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {/* Integrantes sin PJ */}
+            {spectatorMembers.length > 0 && (
+              <section className="flex flex-col gap-1.5">
+                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                  Sin personaje asignado ({spectatorMembers.length})
+                </span>
+                <div className="flex flex-col divide-y divide-border border border-border bg-background/40">
+                  {spectatorMembers.map((member) => {
+                    const isOnline =
+                      member.isSelf || onlineMemberIds.has(member.memberId)
+                    const label =
+                      member.displayName ||
+                      (member.role === "owner" ? "Anfitrión" : "Invitado")
+                    return (
+                      <div
+                        key={member.memberId}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "size-1.5 rounded-full",
+                              isOnline
+                                ? "bg-emerald-500"
+                                : "bg-muted-foreground/40"
+                            )}
+                          />
+                          <span>
+                            {label}
+                            {member.isSelf ? " (vos)" : ""}
+                          </span>
+                        </span>
+                        {isHost && member.role !== "owner" && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={Boolean(busyAction)}
+                            className="rounded-none text-muted-foreground hover:text-destructive"
+                            onClick={() =>
+                              void runBusy(`kick:${member.memberId}`, () =>
+                                onKickMember(member.memberId)
+                              )
+                            }
+                          >
+                            Expulsar
+                          </Button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Resumen de permisos + acción de salida */}
+            <div className="flex items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheckIcon className="size-3.5 shrink-0 text-primary/80" />
+                <span>
+                  El anfitrión controla rollback, modo y sesión; cada jugador
+                  actúa con su PJ.
+                </span>
+              </span>
+              {!isHost && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={Boolean(busyAction)}
+                  className="shrink-0 rounded-none border-destructive/40 text-destructive hover:bg-destructive/10"
+                  onClick={() => void runBusy("leave", onLeaveRoom)}
+                >
+                  <LogOutIcon className="size-3" />
+                  <span>{busyAction === "leave" ? "Saliendo…" : "Salir"}</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+export function JoinRoomDialog({
+  open,
+  onClose,
+  initialCode = "",
+  onJoin,
+}: {
+  open: boolean
+  onClose: () => void
+  initialCode?: string
+  onJoin: (
+    roomCode: string,
+    displayName?: string
+  ) => Promise<{ ok: boolean; errorEs?: string }>
+}) {
+  const { playSound } = useSensoryUI()
+  const [codeDraft, setCodeDraft] = React.useState<string | null>(null)
+  const [displayName, setDisplayName] = React.useState("")
+  const [submitting, setSubmitting] = React.useState(false)
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
+
+  const code = codeDraft ?? formatRoomCodeInput(initialCode)
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (submitting) return
+    const formatted = formatRoomCodeInput(code)
+    if (formatted.replace("-", "").length !== 8) {
+      playSound("notification.warning")
+      setErrorMsg("El código debe tener 8 caracteres (ej. K7M2-P9QX).")
+      return
+    }
+
+    setSubmitting(true)
+    setErrorMsg(null)
+    try {
+      const res = await onJoin(formatted, displayName.trim() || undefined)
+      if (res.ok) {
+        playSound("notification.success")
+        setCodeDraft("")
+        setDisplayName("")
+        onClose()
+      } else {
+        playSound("notification.warning")
+        setErrorMsg(res.errorEs ?? "No se pudo ingresar a la sala.")
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          playSound("overlay.close")
+          setCodeDraft(null)
+          setErrorMsg(null)
+          onClose()
+        }
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
+        <Dialog.Popup
+          role="dialog"
+          aria-modal="true"
+          className="fixed top-1/2 left-1/2 z-50 flex w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-card text-xs text-foreground shadow-2xl outline-none"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div className="flex items-center gap-2">
+              <UsersIcon className="size-4 text-primary" />
+              <Dialog.Title className="font-serif text-sm font-semibold">
+                Unirse a una sala remota
+              </Dialog.Title>
+            </div>
+            <Dialog.Close
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Cerrar diálogo de ingreso"
+                  className="size-7 rounded-none"
+                >
+                  <XIcon className="size-4" />
+                </Button>
+              }
+            />
+          </div>
+
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            className="flex flex-col gap-3 p-4"
+          >
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="join-room-code-input"
+                className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase"
+              >
+                Código de sala
+              </label>
+              <input
+                id="join-room-code-input"
+                type="text"
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={9}
+                value={code}
+                onChange={(e) => {
+                  setCodeDraft(formatRoomCodeInput(e.target.value))
+                  setErrorMsg(null)
+                }}
+                placeholder="K7M2-P9QX"
+                className="h-10 w-full rounded-none border border-border bg-background px-3 font-mono text-base font-semibold tracking-[0.18em] text-foreground placeholder:tracking-[0.14em] placeholder:text-muted-foreground/45 focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="join-room-alias-input"
+                className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase"
+              >
+                Tu nombre o alias (opcional)
+              </label>
+              <input
+                id="join-room-alias-input"
+                type="text"
+                maxLength={40}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Ej. Sofía"
+                className="h-9 w-full rounded-none border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground/55 focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            {errorMsg && (
+              <p className="rounded-none border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                {errorMsg}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none"
+                onClick={onClose}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={submitting}
+                className="rounded-none"
+              >
+                {submitting ? "Ingresando…" : "Unirse a la sala"}
+              </Button>
+            </div>
+          </form>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}

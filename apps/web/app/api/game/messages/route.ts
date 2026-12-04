@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -53,6 +54,28 @@ export async function PATCH(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
+    const existing = await store.loadCampaign(
+      parsed.data.campaignId,
+      guest.guestId,
+    );
+    if (!existing) {
+      return Response.json(
+        {
+          ok: false,
+          code: "CAMPAIGN_NOT_FOUND",
+          messageEs: "Campaña no encontrada para esta sesión.",
+        },
+        { status: 404 },
+      );
+    }
+    const hostCheck = assertHostPermission(existing.room);
+    if (!hostCheck.ok) {
+      return Response.json(
+        { ok: false, code: hostCheck.code, messageEs: hostCheck.messageEs },
+        { status: hostCheck.status },
+      );
+    }
+
     const updated = await store.updateMessageText(
       parsed.data.campaignId,
       guest.guestId,
