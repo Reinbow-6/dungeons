@@ -1,6 +1,7 @@
 "use client";
 
 import { CORE_SPELLS_521, type GameState } from "@dungeons/rules";
+import { getSpell, spellDisplayName } from "@dungeons/srd";
 import {
   ArrowUpIcon,
   AtSignIcon,
@@ -215,28 +216,40 @@ export function PromptForm({
     }
 
     // 2. Check `/hechizo <query>` spell suggestions
-    const spellMatch = input.match(/^\/(?:hechizo|conjuro|cast)\s+([^\s@]*)$/i);
+    const spellMatch = input.match(/^\/(?:hechizo|conjuro|cast)\s+([^@]*)$/i);
     if (spellMatch && gameState) {
-      const query = (spellMatch[1] ?? "").toLowerCase();
+      const stripAccents = (v: string) =>
+        v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+      const query = stripAccents(spellMatch[1] ?? "");
       const activeChar =
         (activeActorId ? gameState.characters[activeActorId] : undefined) ??
         Object.values(gameState.characters)[0];
       const known = activeChar?.knownSpells ?? [];
       return known
         .filter((slug) => {
-          const nameEs = CORE_SPELLS_521[slug]?.nameEs.toLowerCase() ?? "";
-          return !query || slug.includes(query) || nameEs.includes(query);
+          const nameEs = stripAccents(spellDisplayName(slug));
+          const nameEn = stripAccents(getSpell(slug)?.name ?? "");
+          return (
+            !query ||
+            stripAccents(slug).includes(query) ||
+            nameEs.includes(query) ||
+            nameEn.includes(query)
+          );
         })
         .slice(0, 6)
         .map((slug) => {
           const spec = CORE_SPELLS_521[slug];
+          const srdSpell = getSpell(slug);
+          const displayName = spellDisplayName(slug);
+          const level = spec?.level ?? srdSpell?.level;
           return {
             id: `spell:${slug}`,
-            label: `/hechizo ${slug}`,
-            detail: spec
-              ? `${spec.nameEs} · ${spec.level === 0 ? "Truco" : `Nivel ${spec.level}`}`
-              : slug,
-            badge: spec?.level === 0 ? "Truco" : spec ? `Nv.${spec.level}` : undefined,
+            label: `/hechizo ${displayName}`,
+            detail:
+              level !== undefined
+                ? `${displayName} · ${level === 0 ? "Truco" : `Nivel ${level}`}`
+                : displayName,
+            badge: level === 0 ? "Truco" : level !== undefined ? `Nv.${level}` : undefined,
             kind: "command" as const,
             apply: () => `/hechizo ${slug} `,
           };

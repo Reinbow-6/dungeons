@@ -1,3 +1,5 @@
+import { spellDisplayName } from "@dungeons/srd";
+
 import type { DmChatMessagePart, DmChatUIMessage } from "@/agent/types";
 
 type GenericToolPart = {
@@ -182,10 +184,11 @@ export function summarizeToolPartForHistory(
     }
 
     case "cast_spell": {
+      const rawSpellId =
+        readStr(output, "spellId") ?? readStr(input, "spellId");
       const spell =
-        readStr(output, "spellNameEs", "spellName", "spellId") ??
-        readStr(input, "spellId") ??
-        "conjuro";
+        readStr(output, "spellNameEs", "spellName") ??
+        (rawSpellId ? spellDisplayName(rawSpellId) : "conjuro");
       const dmg = readNum(output, "damageApplied");
       const heal = readNum(output, "healingApplied");
       if (dmg !== undefined && dmg > 0) {

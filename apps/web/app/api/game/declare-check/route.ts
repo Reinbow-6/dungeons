@@ -10,15 +10,52 @@ import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
+import { buildCancelledDeclareCheckOutput } from "@/lib/game/chat-helpers";
 import { commitEventWithRetry } from "@/lib/game/operations";
-import { canControlActor } from "@/lib/game/permissions";
-import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
+import { canControlActor, isCampaignHost } from "@/lib/game/permissions";
+import {
+  getDefaultGameStore,
+  isStaleSeqError,
+  type StoredMessage,
+} from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 
 const VALID_ABILITIES = new Set(["str", "dex", "con", "int", "wis", "cha"]);
+
+const CancelCheckHttpSchema = z.object({
+  action: z.literal("cancel"),
+  campaignId: z.string().min(1),
+  checkId: z.string().min(1),
+  actorId: z.string().min(1).optional(),
+  reason: z.enum(["cancelled", "timeout"]).default("cancelled"),
+});
+
+function findDeclareCheckPart(
+  messages: readonly StoredMessage[],
+  checkId: string,
+): { state?: string; input?: Record<string, unknown> } | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg || msg.role !== "assistant" || !Array.isArray(msg.parts)) continue;
+    for (const part of msg.parts) {
+      if (!part || typeof part !== "object") continue;
+      const rec = part as unknown as Record<string, unknown>;
+      if (rec.type === "tool-declare_check" && rec.toolCallId === checkId) {
+        return {
+          state: typeof rec.state === "string" ? rec.state : undefined,
+          input:
+            rec.input && typeof rec.input === "object"
+              ? (rec.input as Record<string, unknown>)
+              : undefined,
+        };
+      }
+    }
+  }
+  return null;
+}
 
 const DeclareCheckHttpSchema = z.object({
   campaignId: z.string().min(1),
@@ -61,6 +98,102 @@ export async function POST(req: Request) {
       { ok: false, code: "INVALID_JSON", messageEs: "JSON inválido." },
       { status: 400 },
     );
+  }
+
+  const cancelParsed = CancelCheckHttpSchema.safeParse(body);
+  if (cancelParsed.success) {
+    const guestIdHash = hashGuestId(guest.guestId);
+    const headers = new Headers();
+    if (guest.setCookieHeader) {
+      headers.set("Set-Cookie", guest.setCookieHeader);
+    }
+    try {
+      const store = getDefaultGameStore();
+      const loaded = await store.loadCampaign(
+        cancelParsed.data.campaignId,
+        guest.guestId,
+      );
+      if (!loaded) {
+        return Response.json(
+          {
+            ok: false,
+            code: "CAMPAIGN_NOT_FOUND",
+            messageEs: "No se encontró la campaña para esta sesión.",
+          },
+          { status: 404, headers },
+        );
+      }
+
+      const actorToCheck = cancelParsed.data.actorId;
+      if (
+        actorToCheck
+          ? !canControlActor(loaded.room, actorToCheck, {
+              allowHostOverride: true,
+            })
+          : !isCampaignHost(loaded.room)
+      ) {
+        return Response.json(
+          {
+            ok: false,
+            code: "ACTOR_NOT_OWNED",
+            messageEs:
+              "Solo el dueño del personaje o el anfitrión puede cancelar esta tirada.",
+          },
+          { status: 403, headers },
+        );
+      }
+
+      const part = findDeclareCheckPart(
+        loaded.messages,
+        cancelParsed.data.checkId,
+      );
+      if (!part || part.state === "output-available") {
+        return Response.json(
+          {
+            ok: false,
+            code: "CHECK_EXPIRED",
+            messageEs: "Esa tirada pendiente ya se cerró o venció.",
+          },
+          { status: 409, headers },
+        );
+      }
+
+      const inp = part.input ?? {};
+      const cancelledPayload = buildCancelledDeclareCheckOutput({
+        checkId: cancelParsed.data.checkId,
+        skill: typeof inp.skill === "string" ? inp.skill : undefined,
+        dc: typeof inp.dc === "number" ? inp.dc : undefined,
+        purpose:
+          inp.purpose === "check" ||
+          inp.purpose === "investigate" ||
+          inp.purpose === "save" ||
+          inp.purpose === "attack"
+            ? inp.purpose
+            : undefined,
+        reason: cancelParsed.data.reason,
+      });
+
+      await store.patchAssistantToolOutput(
+        loaded.campaignId,
+        cancelParsed.data.checkId,
+        cancelledPayload,
+      );
+
+      return Response.json(
+        { ok: true, result: cancelledPayload },
+        { status: 200, headers },
+      );
+    } catch (err) {
+      return serverErrorResponse({
+        route: "/api/game/declare-check",
+        err,
+        publicMessageEs: "Error interno al cancelar la tirada física.",
+        status: 500,
+        errorCode: "DECLARE_CHECK_CANCEL_ERROR",
+        setCookieHeader: guest.setCookieHeader,
+        guestIdHash,
+      });
+    }
   }
 
   const parsed = DeclareCheckHttpSchema.safeParse(body);
@@ -149,6 +282,21 @@ export async function POST(req: Request) {
         },
         { status: 400 },
       );
+    }
+
+    if (checkId && loaded.messages.length > 0) {
+      const pendingPart = findDeclareCheckPart(loaded.messages, checkId);
+      if (!pendingPart || pendingPart.state === "output-available") {
+        return Response.json(
+          {
+            ok: false,
+            code: "CHECK_EXPIRED",
+            messageEs:
+              "Esa tirada pendiente ya venció o fue cancelada; el resultado se descartó.",
+          },
+          { status: 409 },
+        );
+      }
     }
 
     const resolverCtx = {

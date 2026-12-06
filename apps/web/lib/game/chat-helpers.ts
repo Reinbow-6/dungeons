@@ -1,5 +1,6 @@
 import type { AdventurePack, GameEvent, GameState } from "@dungeons/rules";
 
+import type { DeclareCheckToolOutput } from "@/agent/types";
 import type { RoomState } from "@/lib/game/permissions";
 import type { CharacterPresetInfo } from "@/lib/game/presets";
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
@@ -207,4 +208,67 @@ export function writeSidebarPrefs(
   }
 
   window.dispatchEvent(new Event(SIDEBAR_PREFS_CHANGED_EVENT));
+}
+
+export type DeclareCheckCancelReason =
+  | "cancelled"
+  | "timeout"
+  | "aborted_on_error";
+
+export function buildCancelledDeclareCheckOutput(params: {
+  checkId: string;
+  skill?: string;
+  dc?: number;
+  purpose?: "check" | "investigate" | "save" | "attack";
+  reason: DeclareCheckCancelReason;
+  messageEs?: string;
+}): DeclareCheckToolOutput {
+  const { checkId, skill = "check", dc = 0, purpose, reason, messageEs } = params;
+  const code =
+    reason === "timeout"
+      ? "TIMEOUT"
+      : reason === "aborted_on_error"
+        ? "ABORTED_ON_TOOL_ERROR"
+        : "CANCELLED";
+  const defaultMsg =
+    reason === "timeout"
+      ? "El pedido de tirada física venció tras 2 minutos sin respuesta."
+      : reason === "aborted_on_error"
+        ? "Pedido de tirada descartado porque una resolución previa falló."
+        : "Tirada física cancelada por el jugador.";
+  return {
+    ok: false,
+    code,
+    cancelled: true,
+    cancelReason: reason,
+    messageEs: messageEs ?? defaultMsg,
+    ...(purpose ? { purpose } : {}),
+    checkId,
+    skill,
+    dc,
+    declaredTotal: 0,
+    dieResults: [],
+    naturalRoll: 0,
+    expectedModifier: 0,
+    success: false,
+    margin: 0,
+  };
+}
+
+export function hasFailedResolutionInParts(
+  parts: readonly { type?: unknown; state?: unknown; output?: unknown }[],
+): boolean {
+  return parts.some((part) => {
+    if (
+      typeof part.type !== "string" ||
+      !part.type.startsWith("tool-") ||
+      part.type === "tool-declare_check" ||
+      part.state !== "output-available" ||
+      !part.output ||
+      typeof part.output !== "object"
+    ) {
+      return false;
+    }
+    return (part.output as { ok?: unknown }).ok === false;
+  });
 }

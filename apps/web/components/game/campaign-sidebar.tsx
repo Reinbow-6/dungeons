@@ -57,6 +57,7 @@ export function CampaignSidebar({
   onDeletePack,
   onSelectCampaign,
   onNewCampaign,
+  onGoToWelcome,
   onDeleteCampaign,
   onDeleteAllCampaigns,
   onOpenJoinRoom,
@@ -82,6 +83,7 @@ export function CampaignSidebar({
     ruleset: RulesetProfile,
     adventureId?: string,
   ) => Promise<string | null>;
+  onGoToWelcome?: () => void;
   onDeleteCampaign: (campaignId: string) => Promise<void>;
   onDeleteAllCampaigns: () => Promise<void>;
   onOpenJoinRoom?: () => void;
@@ -279,11 +281,23 @@ export function CampaignSidebar({
               className="w-full justify-start gap-2 rounded-none bg-primary text-primary-foreground hover:bg-primary/90"
               onClick={() => {
                 playSound("interaction.subtle");
+                if (onGoToWelcome) {
+                  setShowNewForm(false);
+                  onClose();
+                  onGoToWelcome();
+                  return;
+                }
                 setShowNewForm((prev) => !prev);
               }}
             >
               <PlusCircleIcon className="size-4" />
-              <span>{showNewForm ? "Cerrar formulario" : "Nueva campaña"}</span>
+              <span>
+                {onGoToWelcome
+                  ? "Partida nueva"
+                  : showNewForm
+                    ? "Cerrar formulario"
+                    : "Partida nueva"}
+              </span>
             </Button>
             {onOpenJoinRoom && (
               <Button
@@ -415,6 +429,12 @@ export function CampaignSidebar({
                             onClick={() => {
                               playSound("interaction.tap");
                               onSelectAdventure?.(pack.id);
+                              if (onGoToWelcome) {
+                                setShowNewForm(false);
+                                onClose();
+                                onGoToWelcome();
+                                return;
+                              }
                               setShowNewForm(true);
                             }}
                             className="min-w-0 flex-1 text-left"

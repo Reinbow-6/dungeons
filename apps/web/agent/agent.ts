@@ -22,6 +22,7 @@ import {
   type LorebookSelectionResult,
   type Skill,
 } from "@dungeons/rules";
+import { getSpell, spellDisplayName } from "@dungeons/srd";
 
 import { createApplyConditionTool } from "@/agent/tools/apply-condition";
 import { createAwardXpTool } from "@/agent/tools/award-xp";
@@ -235,7 +236,12 @@ export function buildDmDynamicTurnContext(
       const isDead =
         char.hp.current === 0 && (char.deathSaves?.failures ?? 0) >= 3;
       const safeConc = char.concentratingOn
-        ? sanitizeUntrustedText(char.concentratingOn, 80)
+        ? sanitizeUntrustedText(
+            getSpell(char.concentratingOn)
+              ? spellDisplayName(char.concentratingOn)
+              : char.concentratingOn,
+            80,
+          )
         : null;
       const spellStats = getSpellcastingStats(char);
       const slotEntries = Object.entries(char.spellSlots)
@@ -251,7 +257,7 @@ export function buildDmDynamicTurnContext(
             : `  - Salvaciones de muerte: éxitos ${char.deathSaves?.successes ?? 0}/3, fallos ${char.deathSaves?.failures ?? 0}/3${char.deathSaves?.stable ? " (ESTABLE — inconsciente a 0 PG, no tira salvaciones; necesita 1+ PG para despertar)" : " (MORIBUNDO — usar death_save o curación)"}`
           : null;
       const spellLine = spellStats
-        ? `  - Magia (${spellStats.ability.toUpperCase()}): CD ${spellStats.spellSaveDc} | Ataque +${spellStats.spellAttackBonus} | Espacios: ${slotEntries || "ninguno"}${char.knownSpells && char.knownSpells.length > 0 ? ` | Conjuros: ${char.knownSpells.join(", ")}` : ""}`
+        ? `  - Magia (${spellStats.ability.toUpperCase()}): CD ${spellStats.spellSaveDc} | Ataque +${spellStats.spellAttackBonus} | Espacios: ${slotEntries || "ninguno"}${char.knownSpells && char.knownSpells.length > 0 ? ` | Conjuros: ${char.knownSpells.map((id) => `${spellDisplayName(id)} (${id})`).join(", ")}` : ""}`
         : null;
 
       const safePlayer = char.playerName

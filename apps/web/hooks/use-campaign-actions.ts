@@ -427,6 +427,9 @@ export function useCampaignActions({
     setCampaignSidebarOpen(false);
     playSound("navigation.forward");
     void fetchCampaignsList();
+    if (data.messages.length === 0) {
+      await handleStartCampaignIntro(targetId);
+    }
   }
 
   async function handleDeleteCampaign(targetId: string) {

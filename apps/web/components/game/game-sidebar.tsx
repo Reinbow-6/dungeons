@@ -26,6 +26,7 @@ import {
   type NpcVoiceArchetype,
   type Skill,
 } from "@dungeons/rules"
+import { getSpell, spellDisplayName } from "@dungeons/srd"
 import {
   ArrowUpCircleIcon,
   BookOpenIcon,
@@ -136,6 +137,8 @@ export function GameSidebar({
   onStartNewSession,
   onToggleMode,
   onRollback,
+  onAdvanceCombatTurn,
+  advancingCombatTurn = false,
   onQuickAction,
   onExportChronicle,
   onCopyChronicle,
@@ -173,6 +176,8 @@ export function GameSidebar({
   onStartNewSession: () => Promise<void>
   onToggleMode: (mode: "digital" | "hybrid") => Promise<void>
   onRollback: (targetSeq: number) => Promise<void>
+  onAdvanceCombatTurn?: () => Promise<void> | void
+  advancingCombatTurn?: boolean
   onQuickAction?: (prompt: string) => void
   onExportChronicle?: () => void
   onCopyChronicle?: () => Promise<boolean> | void
@@ -439,8 +444,13 @@ export function GameSidebar({
             <div className="p-3">
               <CombatTracker
                 combat={state.combat}
+                advancingTurn={advancingCombatTurn}
                 onNextTurn={
-                  onQuickAction ? () => onQuickAction("/siguiente") : undefined
+                  onAdvanceCombatTurn
+                    ? () => {
+                        void onAdvanceCombatTurn()
+                      }
+                    : undefined
                 }
               />
             </div>
@@ -1309,8 +1319,9 @@ export function GameSidebar({
                             <div className="flex flex-wrap gap-1">
                               {activeChar.knownSpells.map((slug) => {
                                 const spec = CORE_SPELLS_521[slug]
-                                const label = spec?.nameEs ?? slug
-                                const isCantrip = (spec?.level ?? 0) === 0
+                                const srdSpell = getSpell(slug)
+                                const label = spellDisplayName(slug)
+                                const isCantrip = (spec?.level ?? srdSpell?.level ?? 0) === 0
                                 const firstPcHandle =
                                   activeChar.name.trim().split(/\s+/)[0] ??
                                   activeChar.id

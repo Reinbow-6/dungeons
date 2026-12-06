@@ -1,4 +1,4 @@
-import { Condition5eSchema, SkillSchema } from '@dungeons/rules';
+import { CORE_SPELLS_521, Condition5eSchema, SkillSchema } from '@dungeons/rules';
 import { describe, expect, it } from 'vitest';
 import {
   getCondition,
@@ -13,7 +13,10 @@ import {
   lookupRules,
   parseSrdCostToGold,
   type PurchasableSrdItem,
+  resolveSpellQuery,
   resolveSrdConflict,
+  SPELL_TRANSLATIONS_ES,
+  spellDisplayName,
   SRD_MANIFEST,
 } from '../src/index.js';
 
@@ -192,5 +195,62 @@ describe('@dungeons/srd catalog & SRD 5.2.1 precedence', () => {
 
     topFive.pop();
     expect(listPurchasableSrdEquipment(5)).toHaveLength(5);
+  });
+
+  it('has 100% unique Spanish translations for all SRD spells and aligns with CORE_SPELLS_521 (BUG-03)', () => {
+    const spells = listSpells();
+    const seenNames = new Map<string, string>();
+    for (const sp of spells) {
+      const tr = SPELL_TRANSLATIONS_ES[sp.index];
+      expect(tr, `Missing SPELL_TRANSLATIONS_ES for ${sp.index}`).toBeDefined();
+      expect(tr?.nameEs.trim().length, `Empty nameEs for ${sp.index}`).toBeGreaterThan(0);
+      expect(sp.nameEs).toBe(tr!.nameEs);
+
+      const lower = sp.nameEs.toLowerCase();
+      expect(
+        seenNames.has(lower),
+        `Duplicate Spanish spell name "${sp.nameEs}" (${seenNames.get(lower)} vs ${sp.index})`,
+      ).toBe(false);
+      seenNames.set(lower, sp.index);
+    }
+
+    for (const core of Object.values(CORE_SPELLS_521)) {
+      expect(SPELL_TRANSLATIONS_ES[core.id]?.nameEs).toBe(core.nameEs);
+      expect(spellDisplayName(core.id)).toBe(core.nameEs);
+    }
+
+    expect(spellDisplayName('faerie-fire')).toBe('Fuego feérico');
+    expect(spellDisplayName('fireball')).toBe('Bola de fuego');
+    expect(spellDisplayName('detect-magic')).toBe('Detectar magia');
+    expect(spellDisplayName('custom-unknown-spell')).toBe('custom-unknown-spell');
+  });
+
+  it('resolves English, Spanish, unaccented, article-stripped, prefix, and fuzzy spell queries (BUG-02)', () => {
+    const okCases: Array<[string, string]> = [
+      ['faerie-fire', 'faerie-fire'],
+      ['fuego feerico', 'faerie-fire'],
+      ['Fuego Feérico', 'faerie-fire'],
+      ['fuego', 'faerie-fire'],
+      ['Faerie Fire', 'faerie-fire'],
+      ['fuego ferico', 'faerie-fire'],
+      ['escudo de fe', 'shield-of-faith'],
+      ['misil magico', 'magic-missile'],
+      ['bola de fuego', 'fireball'],
+      ['curar heridas', 'cure-wounds'],
+    ];
+
+    for (const [query, expectedIndex] of okCases) {
+      const res = resolveSpellQuery(query);
+      expect(res.ok, `Expected "${query}" to resolve to ${expectedIndex}`).toBe(true);
+      if (res.ok) {
+        expect(res.spell.index).toBe(expectedIndex);
+      }
+    }
+
+    const unknownNear = resolveSpellQuery('fueguito fericooo');
+    expect(unknownNear.ok).toBe(false);
+    if (!unknownNear.ok) {
+      expect(unknownNear.suggestions[0]?.index).toBe('faerie-fire');
+    }
   });
 });

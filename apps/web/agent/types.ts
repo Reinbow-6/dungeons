@@ -93,6 +93,9 @@ export interface DeclareCheckToolInput {
 export interface DeclareCheckToolOutput {
   ok?: boolean;
   code?: string;
+  cancelled?: boolean;
+  cancelReason?: "cancelled" | "timeout" | "aborted_on_error";
+  messageEs?: string;
   purpose?: "check" | "investigate" | "save" | "attack";
   checkId: string;
   skill: string;

@@ -24,6 +24,8 @@ import {
   XCircleIcon,
 } from "lucide-react";
 
+import { spellDisplayName } from "@dungeons/srd";
+
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import {
   TraceCollapsible,
@@ -204,6 +206,17 @@ function summarizeTool(part: DmToolPart): {
     }
     case "tool-declare_check": {
       const out = part.output;
+      if (out.ok === false) {
+        return {
+          title: `${label}: ${out.skill}`,
+          description: out.messageEs ?? "Tirada cancelada",
+          badge: {
+            label: out.code === "TIMEOUT" ? "Vencida" : "Cancelada",
+            tone: "neutral",
+          },
+          details: out,
+        };
+      }
       return {
         title: `${label}: ${out.skill}`,
         description: `d20 [${out.dieResults.join(", ")}] → ${out.declaredTotal} vs CD ${out.dc}`,
@@ -401,7 +414,9 @@ function summarizeTool(part: DmToolPart): {
     }
     case "tool-cast_spell": {
       const out = part.output;
-      const spellTitle = out.spellNameEs ?? part.input?.spellId ?? label;
+      const spellTitle =
+        out.spellNameEs ??
+        (part.input?.spellId ? spellDisplayName(part.input.spellId) : label);
       let badge: { label: string; tone: BadgeTone } = {
         label: "Lanzado",
         tone: "indigo",
@@ -650,7 +665,11 @@ export function extractTurnOutcomeSummary(
         tone: part.output.success ? "emerald" : "rose",
       };
     }
-    if (part.type === "tool-declare_check" && part.state === "output-available") {
+    if (
+      part.type === "tool-declare_check" &&
+      part.state === "output-available" &&
+      part.output.ok !== false
+    ) {
       return {
         skillLabel: formatSkillEs(part.output.skill),
         outcomeLabel: part.output.success ? "Éxito" : "Fallo",
@@ -666,7 +685,9 @@ export function extractTurnOutcomeSummary(
       };
     }
     if (part.type === "tool-cast_spell" && part.state === "output-available" && part.output.ok) {
-      const name = part.output.spellNameEs ?? "Conjuro";
+      const name =
+        part.output.spellNameEs ??
+        (part.output.spellId ? spellDisplayName(part.output.spellId) : "Conjuro");
       if (part.output.attackRoll) {
         return {
           skillLabel: name,

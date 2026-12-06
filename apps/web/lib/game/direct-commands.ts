@@ -1,4 +1,5 @@
 import type { GameState } from "@dungeons/rules";
+import { resolveSpellQuery, type SpellQueryResolution } from "@dungeons/srd";
 
 export interface DirectCommandSpec {
   command: string;
@@ -19,7 +20,7 @@ export const DIRECT_COMMANDS: readonly DirectCommandSpec[] = [
   {
     command: "/hechizo",
     usage: "/hechizo <conjuro> [@objetivo]",
-    description: "Lanzá un conjuro conocido (p. ej. /hechizo cure-wounds @Seraphina).",
+    description: "Lanzá un conjuro conocido (p. ej. /hechizo fuego feerico @Miro o /hechizo faerie-fire).",
     template: "/hechizo ",
     toolHint: "cast_spell",
   },
@@ -235,7 +236,7 @@ export function parseDirectCommand(raw: string): ParsedDirectCommand | null {
   }
 
   if (cmd === "/hechizo" || cmd === "/conjuro" || cmd === "/cast") {
-    const spellQuery = cleanArgs.join("-").trim();
+    const spellQuery = cleanArgs.join(" ").trim();
     return { kind: "spell", spellQuery, targetMention };
   }
 
@@ -298,4 +299,11 @@ export function resolveMentionToTargetId(
   }
 
   return undefined;
+}
+
+export function resolveDirectSpellCommand(
+  spellQuery: string,
+  knownSpells?: readonly string[],
+): SpellQueryResolution {
+  return resolveSpellQuery(spellQuery, knownSpells);
 }

@@ -2127,7 +2127,6 @@ export class SupabaseGameStore implements GameStore {
       const [updatedCampaign] = await tx
         .update(campaigns)
         .set({
-          roomPaused: false,
           stateVersion: sql`${campaigns.stateVersion} + 1`,
           updatedAt: new Date(),
         })

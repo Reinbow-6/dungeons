@@ -56,11 +56,13 @@ import { useRoomSync } from "@/hooks/use-room-sync"
 import { useTtsPlayer } from "@/hooks/use-tts-player"
 import type { AdventurePackSummary } from "@/lib/game/adventure-packs"
 import {
+  buildCancelledDeclareCheckOutput,
   buildSeqMapFromApiMessages,
   extractAssistantSpeechText,
   extractMaxSeqFromParts,
   getSidebarServerSnapshot,
   getSidebarSnapshot,
+  hasFailedResolutionInParts,
   subscribeSidebarPrefs,
   writeSidebarPrefs,
   type CampaignApiPayload,
@@ -233,6 +235,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const [joinDialogOpen, setJoinDialogOpen] = React.useState(false)
   const [joinInitialCode, setJoinInitialCode] = React.useState("")
   const [hostOverrideActive, setHostOverrideActive] = React.useState(false)
+  const [advancingCombatTurn, setAdvancingCombatTurn] = React.useState(false)
+  const [welcomeResetKey, setWelcomeResetKey] = React.useState(0)
 
   const isHost = isCampaignHost(roomState)
   const isRemote = isRemoteRoomActive(roomState)
@@ -443,6 +447,15 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               part.state === "input-available")
         )
         if (hasPendingInteractiveTool) {
+          return false
+        }
+        const hasCancelledDeclareCheck = last.parts.some(
+          (part) =>
+            part.type === "tool-declare_check" &&
+            part.state === "output-available" &&
+            Boolean(part.output?.cancelled)
+        )
+        if (hasCancelledDeclareCheck) {
           return false
         }
       }
@@ -657,6 +670,20 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     })
   }, [effectiveModel, setMessages, settings.reasoningEffort, transportBundle])
 
+  const handleGoToWelcome = React.useCallback(() => {
+    resetToEmptyCampaign()
+    setSidebarOpen(false)
+    setCampaignSidebarOpen(false)
+    setWelcomeResetKey((prev) => prev + 1)
+    void fetchCampaignsList()
+    void fetchAdventurePacks()
+  }, [
+    fetchAdventurePacks,
+    fetchCampaignsList,
+    resetToEmptyCampaign,
+    setSidebarOpen,
+  ])
+
   const handleRoomSyncedCampaign = React.useCallback(
     (data: CampaignApiPayload) => {
       applyCampaignPayload(data, true, false)
@@ -747,50 +774,20 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         }
       }
 
-      const res = await fetch("/api/game/campaigns")
-      if (!res.ok || cancelled) return
-      const data = (await res.json()) as CampaignApiPayload
-      if (cancelled) return
-
-      campaignIdRef.current = data.campaignId
-      setCampaignId(data.campaignId)
-      setSessionNumber(data.sessionNumber ?? 1)
-      setAdventurePack(data.adventurePack ?? null)
-      setRoomState(data.room ?? null)
-      if (data.adventurePack?.id) {
-        setSelectedAdventureId(data.adventurePack.id)
-      }
-      setGameState(data.state)
-      setEvents(data.events)
-      notifyNewEvents(data.events, true)
-      setPausedQueue([])
-      setSessionSummaries(data.sessionSummaries ?? [])
-      setMemoryFacts(data.memoryFacts ?? [])
-      setPresets(data.presets ?? [])
-      const preferredActor =
-        data.room?.myActorId && data.state?.characters[data.room.myActorId]
-          ? data.room.myActorId
-          : data.state
-            ? (Object.keys(data.state.characters)[0] ?? null)
-            : null
-      setSelectedActorId(preferredActor)
-      setMessages(
-        data.messages.map((m) => ({
-          id: m.id,
-          role: m.role,
-          parts: m.parts,
-        }))
-      )
-      setMessageSeqMap(buildSeqMapFromApiMessages(data.messages))
-
       const [listRes, packsRes] = await Promise.all([
         fetch("/api/game/campaigns?list=1&limit=20"),
         fetch("/api/game/packs"),
       ])
       if (listRes.ok && !cancelled) {
-        const listData = (await listRes.json()) as { items?: CampaignSummary[] }
+        const listData = (await listRes.json()) as {
+          items?: CampaignSummary[]
+          presets?: CharacterPresetInfo[]
+        }
         if (Array.isArray(listData.items)) {
           setCampaignsList(listData.items)
+        }
+        if (Array.isArray(listData.presets)) {
+          setPresets(listData.presets)
         }
       }
       if (packsRes.ok && !cancelled) {
@@ -807,7 +804,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     return () => {
       cancelled = true
     }
-  }, [notifyNewEvents, setMessages])
+  }, [])
 
   const prevStatusRef = React.useRef(status)
   React.useEffect(() => {
@@ -1032,9 +1029,14 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const resolvedDeclareCount = allDeclareChecks.filter(
     (p) => p.state === "output-available"
   ).length
-  const pendingDeclareCheck = allDeclareChecks.find(
-    (p) => p.state === "input-streaming" || p.state === "input-available"
-  )
+  const lastMessageHasFailedResolution =
+    lastMessage?.role === "assistant" &&
+    hasFailedResolutionInParts(lastMessage.parts)
+  const pendingDeclareCheck = lastMessageHasFailedResolution
+    ? undefined
+    : allDeclareChecks.find(
+        (p) => p.state === "input-streaming" || p.state === "input-available"
+      )
   const pendingDeclareInput =
     pendingDeclareCheck && "input" in pendingDeclareCheck
       ? pendingDeclareCheck.input
@@ -1276,10 +1278,9 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     if (!consolidated) return
     if (!isRemote) {
       setPausedQueue([])
-      setPausedMode(false)
     } else {
       setRoomState((prev) =>
-        prev ? { ...prev, paused: false, queue: [] } : prev
+        prev ? { ...prev, queue: [] } : prev
       )
     }
     void sendMessage(
@@ -1307,6 +1308,128 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     roomState,
     sendMessage,
     settings.reasoningEffort,
+  ])
+
+  const canAdvanceCombatTurn = React.useMemo(() => {
+    if (!campaignId || !gameState?.combat?.active || isBusy || remoteDmBusy) {
+      return false
+    }
+    if (!isRemote || isHost) return true
+    const activeCombatant =
+      gameState.combat.combatants[gameState.combat.turnIndex]
+    if (!activeCombatant || activeCombatant.kind !== "pc") return false
+    return canControlActor(
+      roomState,
+      activeCombatant.actorId ?? activeCombatant.id
+    )
+  }, [campaignId, gameState, isBusy, isHost, isRemote, remoteDmBusy, roomState])
+
+  const handleCancelPendingCheck = React.useCallback(
+    async (
+      checkId: string,
+      input: {
+        actorId?: string
+        skill?: string
+        dc?: number
+        purpose?: "check" | "investigate" | "save" | "attack"
+      },
+      reason: "cancelled" | "timeout"
+    ) => {
+      let output = buildCancelledDeclareCheckOutput({
+        checkId,
+        skill: input.skill,
+        dc: input.dc,
+        purpose: input.purpose,
+        reason,
+      })
+
+      if (campaignId) {
+        try {
+          const res = await fetch("/api/game/declare-check", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "cancel",
+              campaignId,
+              checkId,
+              ...(input.actorId ? { actorId: input.actorId } : {}),
+              reason,
+            }),
+          })
+          const data = (await res.json()) as {
+            ok?: boolean
+            result?: typeof output
+          }
+          if (data.ok && data.result) {
+            output = data.result
+          }
+        } catch {
+          // Close locally even if network fails so the player is never deadlocked
+        }
+      }
+
+      void addToolOutput({
+        tool: "declare_check",
+        toolCallId: checkId,
+        output,
+      })
+      notifyPeers({ reason: "declare_check_cancelled" })
+      pushToast({
+        title: reason === "timeout" ? "Tirada vencida" : "Tirada cancelada",
+        description:
+          reason === "timeout"
+            ? "Pasaron 2 minutos sin respuesta y la tirada pendiente se cerró."
+            : "La tirada pendiente se cerró; podés continuar escribiendo.",
+        tone: "amber",
+      })
+    },
+    [addToolOutput, campaignId, notifyPeers]
+  )
+
+  const handleAdvanceCombatTurn = React.useCallback(async () => {
+    if (!campaignId || advancingCombatTurn || !canAdvanceCombatTurn) return
+    setAdvancingCombatTurn(true)
+    try {
+      const res = await fetch("/api/game/combat/next-turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ campaignId }),
+      })
+      const data = (await res.json()) as {
+        ok?: boolean
+        messageEs?: string
+        state?: GameState
+        event?: GameEvent
+      }
+      if (!res.ok || !data.ok || !data.state || !data.event) {
+        pushToast({
+          title: "No se pudo avanzar el turno",
+          description: data.messageEs,
+          tone: "rose",
+        })
+        return
+      }
+      setGameState(data.state)
+      setEvents((prev) => [...prev, data.event!])
+      notifyNewEvents([data.event], false)
+      notifyPeers({ reason: "combat_turn_advanced" })
+      playSound("interaction.tap")
+    } catch {
+      pushToast({
+        title: "Error de red",
+        description: "No se pudo avanzar el turno de combate.",
+        tone: "rose",
+      })
+    } finally {
+      setAdvancingCombatTurn(false)
+    }
+  }, [
+    advancingCombatTurn,
+    campaignId,
+    canAdvanceCombatTurn,
+    notifyNewEvents,
+    notifyPeers,
+    playSound,
   ])
 
   const promptDisabledReason = React.useMemo<string | null>(() => {
@@ -1376,6 +1499,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     <div className="tavern-backdrop flex h-svh min-h-0 flex-1 flex-col overflow-hidden">
       <ChatHeader
         campaignSidebarOpen={campaignSidebarOpen}
+        campaignsCount={campaignsList.length}
+        onGoHome={handleGoToWelcome}
         onToggleCampaignSidebar={() => {
           const next = !campaignSidebarOpen
           setCampaignSidebarOpen(next)
@@ -1432,6 +1557,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           onDeletePack={handleDeletePack}
           onSelectCampaign={handleSelectCampaign}
           onNewCampaign={handleNewCampaign}
+          onGoToWelcome={handleGoToWelcome}
           onDeleteCampaign={handleDeleteCampaign}
           onDeleteAllCampaigns={handleDeleteAllCampaigns}
           onOpenJoinRoom={() => setJoinDialogOpen(true)}
@@ -1462,6 +1588,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             )}
           {!hasActiveConversation ? (
             <WelcomeScreen
+              key={welcomeResetKey}
               campaigns={campaignsList}
               presets={presets}
               adventurePacks={adventurePacks}
@@ -1772,7 +1899,52 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             checkId={pendingDeclareCheck.toolCallId}
                             readOnlyReasonEs={pendingDeclareReadOnlyReason}
                             canHostOverride={isHost}
+                            onCancel={(reason) =>
+                              handleCancelPendingCheck(
+                                pendingDeclareCheck.toolCallId,
+                                pendingDeclareCheck.input,
+                                reason
+                              )
+                            }
+                            onStaleResult={(messageEs) => {
+                              const closedOutput = buildCancelledDeclareCheckOutput({
+                                checkId: pendingDeclareCheck.toolCallId,
+                                skill: pendingDeclareCheck.input.skill,
+                                dc: pendingDeclareCheck.input.dc,
+                                purpose: pendingDeclareCheck.input.purpose,
+                                reason: "cancelled",
+                                messageEs,
+                              })
+                              void addToolOutput({
+                                tool: "declare_check",
+                                toolCallId: pendingDeclareCheck.toolCallId,
+                                output: closedOutput,
+                              })
+                              pushToast({
+                                title: "Tirada descartada",
+                                description: messageEs,
+                                tone: "amber",
+                              })
+                            }}
                             onVerified={(output, nextState, event) => {
+                              const stillPending = messages
+                                .at(-1)
+                                ?.parts.some(
+                                  (p) =>
+                                    p.type === "tool-declare_check" &&
+                                    p.toolCallId ===
+                                      pendingDeclareCheck.toolCallId &&
+                                    p.state !== "output-available"
+                                )
+                              if (!stillPending) {
+                                pushToast({
+                                  title: "Tirada descartada",
+                                  description:
+                                    "El pedido de tirada ya no estaba activo.",
+                                  tone: "amber",
+                                })
+                                return
+                              }
                               setGameState(nextState)
                               setEvents((prev) => [...prev, event])
                               notifyNewEvents([event], false)
@@ -1800,11 +1972,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             memoryFacts={memoryFacts}
                             onExportMarkdown={handleExportChronicle}
                             onCopyMarkdown={handleCopyChronicle}
-                            onStartNewCampaign={() => {
-                              setCampaignSidebarOpen(true)
-                              void fetchCampaignsList()
-                              void fetchAdventurePacks()
-                            }}
+                            onStartNewCampaign={handleGoToWelcome}
                           />
                         </MessageScrollerItem>
                       )}
@@ -1947,6 +2115,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           onRollback={async (seq) => {
             await handleRollback(seq)
           }}
+          onAdvanceCombatTurn={
+            canAdvanceCombatTurn ? handleAdvanceCombatTurn : undefined
+          }
+          advancingCombatTurn={advancingCombatTurn}
           onQuickAction={
             !promptDisabledReason
               ? (commandDraft) => {

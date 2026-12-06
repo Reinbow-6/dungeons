@@ -31,7 +31,7 @@ import {
   type Skill,
   type StandardWeaponId,
 } from "@dungeons/rules";
-import { listSpells } from "@dungeons/srd";
+import { listSpells, spellDisplayName } from "@dungeons/srd";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -264,7 +264,7 @@ function getStarterSpellOptions(classId: CharacterClassId): {
     const core = CORE_SPELLS_521[sp.index];
     byId.set(sp.index, {
       id: sp.index,
-      nameEs: core?.nameEs ?? sp.nameEs,
+      nameEs: spellDisplayName(sp.index),
       level: sp.level,
       summaryEs: core?.summaryEs ?? sp.descriptionEs,
       isCoreEngine: Boolean(core),
@@ -277,7 +277,7 @@ function getStarterSpellOptions(classId: CharacterClassId): {
     if (core && core.level <= 1) {
       byId.set(defaultSlug, {
         id: core.id,
-        nameEs: core.nameEs,
+        nameEs: spellDisplayName(core.id),
         level: core.level,
         summaryEs: core.summaryEs,
         isCoreEngine: true,

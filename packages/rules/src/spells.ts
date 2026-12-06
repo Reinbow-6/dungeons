@@ -523,9 +523,27 @@ function resolveSpellSpec(
   slotLevel: number | undefined,
   fallback?: z.infer<typeof SpellFallbackMetaSchema>,
 ): CoreSpellSpec | null {
-  const normalized = spellId.trim().toLowerCase().replace(/\s+/g, '-');
+  const normalized = spellId
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, '-');
   const core = CORE_SPELLS_521[normalized];
   if (core) return core;
+
+  const normalizedSpace = normalized.replace(/-/g, ' ');
+  for (const spec of Object.values(CORE_SPELLS_521)) {
+    const normEs = spec.nameEs
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    if (normEs === normalizedSpace) {
+      return spec;
+    }
+  }
 
   if (!fallback) return null;
 
@@ -631,10 +649,13 @@ export function resolveCastSpell(
     caster.knownSpells.length > 0 &&
     !caster.knownSpells.includes(spec.id)
   ) {
+    const knownDisplay = caster.knownSpells
+      .map((id) => CORE_SPELLS_521[id]?.nameEs ?? id)
+      .join(', ');
     return {
       ok: false,
       code: 'SPELL_NOT_KNOWN',
-      messageEs: `${caster.name} no tiene preparado/conocido el conjuro "${spec.nameEs}" (${spec.id}). Conjuros disponibles: ${caster.knownSpells.join(', ')}.`,
+      messageEs: `${caster.name} no conoce ni tiene preparado «${spec.nameEs}» (te falta prepararlo). Conjuros disponibles: ${knownDisplay}.`,
     };
   }
 
