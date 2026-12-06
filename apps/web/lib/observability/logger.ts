@@ -30,6 +30,7 @@ export interface ServerLogEntry {
   event: string;
   provider?: string;
   modelId?: string;
+  engine?: "v1" | "v2";
   accessTier?: AccessTier;
   status?: number;
   errorCode?: string;

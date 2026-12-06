@@ -47,6 +47,10 @@ import {
 import { buildSeededIntroParts } from "@/lib/game/intro"
 import { buildInitialPartyCampaignState } from "@/lib/game/presets"
 import {
+  normalizeCampaignEngine,
+  type CampaignEngine,
+} from "@/lib/models"
+import {
   generateRoomChannelSecret,
   generateRoomCode,
   normalizeRoomCode,
@@ -273,6 +277,7 @@ export class SupabaseGameStore implements GameStore {
         ? input.ruleset
         : pack.recommendedRuleset
     const title = input.title?.trim() || pack.titleEs
+    const engine = normalizeCampaignEngine(input.engine)
     const worldSummary = pack.worldSummaryEs
 
     const initialState = buildInitialPartyCampaignState({
@@ -293,6 +298,7 @@ export class SupabaseGameStore implements GameStore {
         title,
         adventureId: pack.id,
         ruleset,
+        engine,
         worldSummary,
       })
 
@@ -350,6 +356,7 @@ export class SupabaseGameStore implements GameStore {
       adventureId: pack.id,
       adventurePack: pack,
       ruleset,
+      engine,
       worldSummary,
       initialState,
       state: initialState,
@@ -447,6 +454,7 @@ export class SupabaseGameStore implements GameStore {
         title: campaigns.title,
         adventureId: campaigns.adventureId,
         ruleset: campaigns.ruleset,
+        engine: campaigns.engine,
         roomCode: campaigns.roomCode,
         updatedAt: campaigns.updatedAt,
       })
@@ -533,6 +541,7 @@ export class SupabaseGameStore implements GameStore {
           title: c.title,
           adventureId: c.adventureId,
           ruleset: c.ruleset,
+          engine: normalizeCampaignEngine(c.engine),
           sceneId,
           ...(scene
             ? { sceneTitleEs: scene.shortLabelEs ?? scene.titleEs }
@@ -590,6 +599,40 @@ export class SupabaseGameStore implements GameStore {
         target: [campaignMembers.campaignId, campaignMembers.guestId],
       })
 
+    return true
+  }
+
+  async setCampaignEngine(
+    campaignId: string,
+    guestId: string,
+    engine: CampaignEngine
+  ): Promise<boolean> {
+    if (!UUID_REGEX.test(campaignId)) return false
+    const db = getDb()
+    const [existing] = await db
+      .select({ id: campaigns.id, ownerGuestId: campaigns.ownerGuestId })
+      .from(campaigns)
+      .where(eq(campaigns.id, campaignId))
+      .limit(1)
+    if (!existing) return false
+    if (existing.ownerGuestId !== guestId) {
+      const [member] = await db
+        .select({ id: campaignMembers.id })
+        .from(campaignMembers)
+        .where(
+          and(
+            eq(campaignMembers.campaignId, campaignId),
+            eq(campaignMembers.guestId, guestId)
+          )
+        )
+        .limit(1)
+      if (!member) return false
+    }
+    const normalized = normalizeCampaignEngine(engine)
+    await db
+      .update(campaigns)
+      .set({ engine: normalized, updatedAt: new Date() })
+      .where(eq(campaigns.id, campaignId))
     return true
   }
 
@@ -771,6 +814,7 @@ export class SupabaseGameStore implements GameStore {
       adventureId: campaign.adventureId,
       adventurePack: pack,
       ruleset: campaign.ruleset,
+      engine: normalizeCampaignEngine(campaign.engine),
       worldSummary: campaign.worldSummary,
       initialState,
       state,

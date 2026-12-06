@@ -8,6 +8,7 @@ import type {
 } from "@dungeons/rules"
 
 import type { AdventurePackSummary } from "@/lib/game/adventure-packs"
+import type { CampaignEngine } from "@/lib/models"
 import type {
   RoomMemberRole,
   RoomMemberSummary,
@@ -87,6 +88,7 @@ export interface CampaignSummary {
   title: string
   adventureId: string
   ruleset: RulesetProfile
+  engine?: CampaignEngine
   sceneId: string
   sceneTitleEs?: string
   lastSeq: number
@@ -111,6 +113,7 @@ export interface LoadedCampaign {
   adventureId: string
   adventurePack?: AdventurePack
   ruleset: RulesetProfile
+  engine: CampaignEngine
   worldSummary: string
   initialState: GameState
   state: GameState
@@ -175,11 +178,17 @@ export interface CreateCampaignInput {
   >
   mode?: "digital" | "hybrid"
   ruleset?: RulesetProfile
+  engine?: CampaignEngine
   title?: string
 }
 
 export interface GameStore {
   createCampaign(input: CreateCampaignInput): Promise<LoadedCampaign>
+  setCampaignEngine(
+    campaignId: string,
+    guestId: string,
+    engine: CampaignEngine
+  ): Promise<boolean>
   seedOpeningIntro(
     campaignId: string,
     guestId: string

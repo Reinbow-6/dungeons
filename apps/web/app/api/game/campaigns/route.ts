@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { resolveRequestAccess } from "@/lib/auth/whitelist";
 import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
 import {
   CHARACTER_PRESETS,
@@ -80,6 +81,7 @@ export async function GET(req: Request) {
           adventureId: loaded.adventureId,
           adventurePack: loaded.adventurePack ?? getFallbackAdventurePack(),
           ruleset: loaded.ruleset,
+          engine: loaded.engine,
           worldSummary: loaded.worldSummary,
           state: loaded.state,
           logHeadSeq: loaded.logHeadSeq,
@@ -107,6 +109,7 @@ export async function GET(req: Request) {
           adventureId: null,
           adventurePack: null,
           ruleset: "5e-lite",
+          engine: "v1",
           worldSummary: "",
           state: null,
           logHeadSeq: 0,
@@ -195,6 +198,7 @@ const CreateCampaignBodySchema = z.object({
   party: z.array(PartyMemberBodySchema).min(1).max(5).optional(),
   mode: z.enum(["digital", "hybrid"]).default("digital"),
   ruleset: z.enum(["5e-lite", "5e-full"]).optional(),
+  engine: z.enum(["v1", "v2"]).optional(),
   title: z.string().min(1).max(80).optional(),
 });
 
@@ -229,6 +233,21 @@ export async function POST(req: Request) {
       400,
       guest.setCookieHeader,
     );
+  }
+
+  if (parsed.data.engine === "v2") {
+    const access = await resolveRequestAccess(req);
+    if (access.tier !== "whitelisted") {
+      return jsonWithGuestCookie(
+        {
+          error:
+            "Iniciá sesión con una cuenta autorizada (whitelist) para crear una campaña con el motor Dice v2.",
+          code: "AUTH_WHITELIST_REQUIRED",
+        },
+        403,
+        guest.setCookieHeader,
+      );
+    }
   }
 
   let normalizedParty: PartyMemberSpec[] | undefined;
@@ -316,6 +335,7 @@ export async function POST(req: Request) {
       party: normalizedParty,
       mode: parsed.data.mode,
       ruleset: parsed.data.ruleset,
+      engine: parsed.data.engine,
       title: parsed.data.title,
     });
 
@@ -328,6 +348,7 @@ export async function POST(req: Request) {
         adventureId: created.adventureId,
         adventurePack: created.adventurePack ?? getFallbackAdventurePack(),
         ruleset: created.ruleset,
+        engine: created.engine,
         worldSummary: created.worldSummary,
         state: created.state,
         logHeadSeq: created.logHeadSeq,

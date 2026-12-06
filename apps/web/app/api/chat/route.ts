@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { createRng } from "@dungeons/rules";
 import {
   convertToModelMessages,
+  createUIMessageStream,
   createUIMessageStreamResponse,
+  generateText,
   isStepCount,
   streamText,
   toUIMessageStream,
@@ -17,6 +19,14 @@ import {
   type DmChatUIMessage,
   type DmToolRuntime,
 } from "@/agent/agent";
+import {
+  buildDicePass1SystemPrompt,
+  buildDicePass2SystemPrompt,
+  buildPass15Validation,
+  buildSpoilerFreeNarrativeContext,
+  selectDicePass1Tools,
+  selectDicePass2Tools,
+} from "@/agent/dice-engine";
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { compactConversationContext } from "@/lib/ai/context-window";
 import {
@@ -24,8 +34,12 @@ import {
   wrapUserMessagesForModel,
 } from "@/lib/ai/prompt-safety";
 import {
+  buildOpenRouterSessionId,
   ProviderConfigError,
+  resolveDiceEngineModels,
   resolveLanguageModel,
+  type ResolvedDiceEngineModels,
+  type ResolvedLanguageModel,
 } from "@/lib/ai/provider";
 import { pruneHistoricalToolOutputs } from "@/lib/ai/prune-tool-history";
 import {
@@ -62,8 +76,10 @@ import {
 } from "@/lib/http/errors";
 import {
   DEFAULT_MODEL,
+  DICE_ENGINE_MODEL_ID,
   findModelOption,
   GUEST_DEFAULT_MODEL,
+  isDiceEngineModel,
   isModelAllowed,
   isModelAllowedForTier,
   normalizeReasoningEffort,
@@ -218,14 +234,18 @@ export async function POST(req: Request) {
       ? (body as Record<string, unknown>)
       : {};
   const rawModel = bodyRecord.model;
+  const rawEngine = bodyRecord.engine;
   const rawReasoningEffort = bodyRecord.reasoningEffort;
   const reasoningEffort = normalizeReasoningEffort(rawReasoningEffort);
   const defaultModel =
     access.tier === "whitelisted" ? DEFAULT_MODEL : GUEST_DEFAULT_MODEL;
-  const requestedModelId =
-    typeof rawModel === "string" && rawModel.trim().length > 0
+  const requestedExplicitV2 = rawEngine === "v2";
+  const requestedModelId = requestedExplicitV2
+    ? DICE_ENGINE_MODEL_ID
+    : typeof rawModel === "string" && rawModel.trim().length > 0
       ? rawModel.trim()
       : defaultModel;
+  const useDiceEngine = isDiceEngineModel(requestedModelId);
 
   if (!isModelAllowed(requestedModelId)) {
     return jsonWithGuestCookie(
@@ -246,13 +266,14 @@ export async function POST(req: Request) {
       route: "/api/chat",
       event: "model_whitelist_required",
       modelId: requestedModelId,
+      engine: useDiceEngine ? "v2" : "v1",
       status: 403,
       errorCode: "AUTH_WHITELIST_REQUIRED",
       guestIdHash,
     });
     return jsonWithGuestCookie(
       {
-        error: `Iniciá sesión con una cuenta autorizada (whitelist) para usar el modelo ${requestedOption?.name ?? "Whale"}.`,
+        error: `Iniciá sesión con una cuenta autorizada (whitelist) para usar ${requestedOption?.name ?? "este modelo"}.`,
         code: "AUTH_WHITELIST_REQUIRED",
       },
       403,
@@ -260,11 +281,72 @@ export async function POST(req: Request) {
     );
   }
 
-  let resolved;
+  let store;
+  let loaded;
   try {
-    resolved = resolveLanguageModel(requestedModelId, process.env, {
-      reasoningEffort,
+    store = getDefaultGameStore();
+    const requestedCampaignId = (body as { campaignId?: unknown })?.campaignId;
+    const hasExplicitCampaignId =
+      typeof requestedCampaignId === "string" &&
+      requestedCampaignId.trim().length > 0;
+    loaded = hasExplicitCampaignId
+      ? await store.loadCampaign(requestedCampaignId.trim(), guest.guestId)
+      : await store.getLatestCampaignForGuest(guest.guestId);
+
+    if (!loaded) {
+      if (hasExplicitCampaignId) {
+        return jsonWithGuestCookie(
+          {
+            error: "La campaña solicitada no existe o fue eliminada.",
+            code: "CAMPAIGN_NOT_FOUND",
+          },
+          404,
+          guest.setCookieHeader,
+        );
+      }
+      loaded = await store.createCampaign({
+        guestId: guest.guestId,
+        presetId: "pc_kael",
+        mode: "digital",
+        ruleset: "5e-full",
+        engine: useDiceEngine ? "v2" : "v1",
+      });
+    }
+  } catch (err) {
+    return serverErrorResponse({
+      route: "/api/chat",
+      err,
+      publicMessageEs: "Error interno al cargar el estado de la campaña.",
+      status: 500,
+      errorCode: "STORE_ERROR",
+      setCookieHeader: guest.setCookieHeader,
+      correlationId: requestId,
+      guestIdHash,
     });
+  }
+
+  let currentState = loaded.state;
+  let currentEvents = loaded.events;
+  let currentLogHeadSeq = loaded.logHeadSeq;
+  let currentMemoryFacts = loaded.memoryFacts;
+  const campaignId = loaded.campaignId;
+  const sessionId = loaded.sessionId;
+
+  let resolved: ResolvedLanguageModel;
+  let diceModels: ResolvedDiceEngineModels | null = null;
+  try {
+    if (useDiceEngine) {
+      diceModels = resolveDiceEngineModels(
+        { campaignId, sessionId, reasoningEffort },
+        process.env,
+      );
+      resolved = diceModels.pass2;
+    } else {
+      resolved = resolveLanguageModel(requestedModelId, process.env, {
+        reasoningEffort,
+        sessionId: buildOpenRouterSessionId(campaignId, sessionId, "v1"),
+      });
+    }
   } catch (err) {
     if (err instanceof ProviderConfigError) {
       const status =
@@ -280,6 +362,7 @@ export async function POST(req: Request) {
         event: "provider_config_error",
         provider: providerPart,
         modelId: modelPart,
+        engine: useDiceEngine ? "v2" : "v1",
         status,
         errorCode: err.code,
         latencyMs: Date.now() - startedAt,
@@ -312,55 +395,13 @@ export async function POST(req: Request) {
     });
   }
 
-  let store;
-  let loaded;
-  try {
-    store = getDefaultGameStore();
-    const requestedCampaignId = (body as { campaignId?: unknown })?.campaignId;
-    const hasExplicitCampaignId =
-      typeof requestedCampaignId === "string" &&
-      requestedCampaignId.trim().length > 0;
-    loaded = hasExplicitCampaignId
-      ? await store.loadCampaign(requestedCampaignId.trim(), guest.guestId)
-      : await store.getLatestCampaignForGuest(guest.guestId);
-
-    if (!loaded) {
-      if (hasExplicitCampaignId) {
-        return jsonWithGuestCookie(
-          {
-            error: "La campaña solicitada no existe o fue eliminada.",
-            code: "CAMPAIGN_NOT_FOUND",
-          },
-          404,
-          guest.setCookieHeader,
-        );
-      }
-      loaded = await store.createCampaign({
-        guestId: guest.guestId,
-        presetId: "pc_kael",
-        mode: "digital",
-        ruleset: "5e-full",
-      });
+  if (useDiceEngine && loaded.engine !== "v2") {
+    try {
+      await store.setCampaignEngine(campaignId, guest.guestId, "v2");
+    } catch {
+      // Non-fatal: do not block turn if engine tag update hiccups
     }
-  } catch (err) {
-    return serverErrorResponse({
-      route: "/api/chat",
-      err,
-      publicMessageEs: "Error interno al cargar el estado de la campaña.",
-      status: 500,
-      errorCode: "STORE_ERROR",
-      setCookieHeader: guest.setCookieHeader,
-      correlationId: requestId,
-      guestIdHash,
-    });
   }
-
-  let currentState = loaded.state;
-  let currentEvents = loaded.events;
-  let currentLogHeadSeq = loaded.logHeadSeq;
-  let currentMemoryFacts = loaded.memoryFacts;
-  const campaignId = loaded.campaignId;
-  const sessionId = loaded.sessionId;
 
   const toolRuntime: DmToolRuntime = {
     campaignId,
@@ -744,6 +785,408 @@ export async function POST(req: Request) {
       : `${promptLayers.staticSystemPrompt}\n\n---\n\n${promptLayers.dynamicTurnContext}`;
     const activeTools = selectActiveDmTools(tools, currentState);
 
+    const headers = new Headers();
+    if (guest.setCookieHeader) {
+      headers.set("Set-Cookie", guest.setCookieHeader);
+    }
+
+    if (useDiceEngine && diceModels) {
+      const dicePass1System = buildDicePass1SystemPrompt(
+        currentState,
+        loaded.adventurePack,
+      );
+      const dicePass1Tools = selectDicePass1Tools(activeTools);
+      const dicePass1EffectiveSystem = hasUserMessage
+        ? dicePass1System
+        : `${dicePass1System}\n\n---\n\n${promptLayers.dynamicTurnContext}`;
+
+      const diceStream = createUIMessageStream<DmChatUIMessage>({
+        originalMessages: messages,
+        execute: async ({ writer }) => {
+          // Pass 1: Mechanics Arbiter (deepseek-v4.1-flash-1017, reasoning off, sticky dice-p1 cache)
+          const pass1Result = await generateText({
+            model: diceModels.pass1.model,
+            system: dicePass1EffectiveSystem,
+            messages: modelMessages,
+            tools: dicePass1Tools,
+            stopWhen: isStepCount(Math.min(chatSpendCap.config.maxAgentSteps, 6)),
+            maxOutputTokens: 1024,
+            abortSignal: req.signal,
+          });
+
+          // Pass 1.5: Deterministic validation & spoiler-free turn resolution digest
+          const pass15 = buildPass15Validation(pass1Result.steps);
+          const pass1Usage = extractTurnUsageTelemetry(
+            pass1Result.totalUsage,
+            pass1Result.steps.map((s) => s.usage),
+          );
+
+          writer.write({ type: "start" });
+          if (pass15.executedTools.length > 0) {
+            writer.write({ type: "start-step" });
+            for (const executed of pass15.executedTools) {
+              writer.write({
+                type: "tool-input-available",
+                toolCallId: executed.toolCallId,
+                toolName: executed.toolName,
+                input: executed.input,
+              });
+              writer.write({
+                type: "tool-output-available",
+                toolCallId: executed.toolCallId,
+                output: executed.output,
+              });
+            }
+            writer.write({ type: "finish-step" });
+          }
+
+          // Re-build dynamic context AFTER Pass 1 mutations, stripped of hidden clues/secrets
+          const postPass1Context = buildSpoilerFreeNarrativeContext(
+            currentState,
+            currentEvents,
+            {
+              sessionNumber: loaded.sessionNumber,
+              worldSummary: loaded.worldSummary,
+              sessionSummaries: loaded.sessionSummaries,
+              memoryFacts: currentMemoryFacts,
+              olderTurnsDigest: compacted.olderTurnsDigest,
+              latestUserText,
+              recentConversationTexts,
+              activeActorId: requestedActiveActorId,
+            },
+            loaded.adventurePack,
+          );
+          const pass2StaticSystem = buildDicePass2SystemPrompt(
+            currentState,
+            loaded.adventurePack,
+          );
+          const pass2DynamicBlock = `${postPass1Context.dynamicTurnContext}\n\n${pass15.turnResolutionBlock}`;
+          const pass2ModelMessages = hasUserMessage
+            ? injectDynamicContextIntoMessages(
+                wrappedModelMessages,
+                pass2DynamicBlock,
+              )
+            : wrappedModelMessages;
+          const pass2EffectiveSystem = hasUserMessage
+            ? pass2StaticSystem
+            : `${pass2StaticSystem}\n\n---\n\n${pass2DynamicBlock}`;
+          const pass2Tools = selectDicePass2Tools(
+            activeTools,
+            pass15.hasBlockingInteraction,
+          );
+
+          const lastMessage = messages.at(-1);
+          let reasoningCount =
+            lastMessage?.role === "assistant"
+              ? lastMessage.parts.filter((part) => part.type === "reasoning")
+                  .length
+              : 0;
+          const reasoningStarts = new Map<
+            string,
+            { index: number; time: number }
+          >();
+          let lastStepInputTokens = 0;
+          let stepCachedTokens = 0;
+          const systemPromptTokensEst = Math.ceil(
+            (pass2EffectiveSystem.length +
+              (hasUserMessage ? pass2DynamicBlock.length : 0)) /
+              4,
+          );
+          const fallbackContextTokensEst = Math.ceil(
+            (pass2EffectiveSystem.length +
+              (hasUserMessage ? pass2DynamicBlock.length : 0) +
+              compacted.estimatedRecentChars) /
+              4,
+          );
+
+          // Pass 2: Spoiler-Free Narrator (deepseek-v4.1-flash-1017, sticky dice-p2 cache)
+          const pass2Result = streamText({
+            model: diceModels.pass2.model,
+            system: pass2EffectiveSystem,
+            messages: pass2ModelMessages,
+            ...(pass2Tools ? { tools: pass2Tools } : {}),
+            stopWhen: [
+              isStepCount(2),
+              ({ steps }) => {
+                const last = steps.at(-1);
+                return Boolean(
+                  last &&
+                    last.text.trim().length > 0 &&
+                    last.toolCalls.some(
+                      (tc) => tc.toolName === "suggest_actions",
+                    ),
+                );
+              },
+            ],
+            maxOutputTokens: chatSpendCap.config.maxOutputTokens,
+            abortSignal: req.signal,
+            streamRetries: 2,
+            timeout: { firstChunkMs: 20_000 },
+            experimental_transform: createControlTokenTransform(),
+            onStepError: (event) => {
+              const stepError = event.error;
+              const detail =
+                stepError instanceof Error
+                  ? `${stepError.name}: ${stepError.message}`
+                  : String(stepError);
+              logServerEvent({
+                level: "warn",
+                requestId,
+                route: "/api/chat",
+                event: "chat_step_error",
+                provider: diceModels.pass2.provider,
+                modelId: diceModels.pass2.modelId,
+                engine: "v2",
+                errorCode: "PROVIDER_STEP_ERROR",
+                lastSeq: currentState.lastSeq,
+                latencyMs: Date.now() - startedAt,
+                guestIdHash,
+                detail,
+              });
+            },
+            onFinish: ({ totalUsage, steps }) => {
+              const pass2Usage = extractTurnUsageTelemetry(
+                totalUsage,
+                steps.map((step) => step.usage),
+              );
+              const promptTokens =
+                pass1Usage.promptTokens + pass2Usage.promptTokens;
+              const completionTokens =
+                pass1Usage.completionTokens + pass2Usage.completionTokens;
+              const cachedTokens =
+                pass1Usage.cachedTokens + pass2Usage.cachedTokens;
+              const cacheHitRate =
+                promptTokens > 0
+                  ? Math.round((cachedTokens / promptTokens) * 1000) / 1000
+                  : 0;
+              const toolCalls = [
+                ...pass15.executedTools.map((t) => t.toolName),
+                ...steps.flatMap((step) =>
+                  step.toolCalls.map((tc) => tc.toolName),
+                ),
+              ];
+              const latencyMs = Date.now() - startedAt;
+
+              scheduleAfter(async () => {
+                await Promise.allSettled([
+                  recordModelUsage({
+                    guestId: guest.guestId,
+                    userId: access.userId,
+                    accessTier: access.tier,
+                    provider: diceModels.pass2.provider,
+                    modelId: diceModels.pass2.modelId,
+                    promptTokens,
+                    completionTokens,
+                    cachedTokens,
+                  }),
+                  recordProviderHealth({
+                    provider: diceModels.pass2.provider,
+                    modelId: diceModels.pass2.modelId,
+                    ok: true,
+                    latencyMs,
+                    promptTokens,
+                    completionTokens,
+                    cachedTokens,
+                  }),
+                ]);
+              });
+
+              logServerEvent({
+                level: "info",
+                requestId,
+                route: "/api/chat",
+                event: "chat_completed",
+                provider: diceModels.pass2.provider,
+                modelId: diceModels.pass2.modelId,
+                engine: "v2",
+                accessTier: access.tier,
+                status: 200,
+                promptTokens,
+                completionTokens,
+                cachedTokens,
+                cacheHitRate,
+                lorebookEntriesCount: postPass1Context.lorebook.entries.length,
+                lorebookTokensEst: postPass1Context.lorebook.usedTokens,
+                activeToolsCount: Object.keys(dicePass1Tools).length,
+                toolCalls,
+                lastSeq: currentState.lastSeq,
+                latencyMs,
+                guestIdHash,
+              });
+            },
+          });
+
+          writer.merge(
+            toUIMessageStream({
+              stream: pass2Result.stream,
+              sendStart: false,
+              sendSources: true,
+              messageMetadata: ({ part }) => {
+                if (part.type === "reasoning-start") {
+                  reasoningStarts.set(part.id, {
+                    index: reasoningCount++,
+                    time: Date.now(),
+                  });
+                }
+
+                if (part.type === "reasoning-end") {
+                  const start = reasoningStarts.get(part.id);
+                  if (start) {
+                    return {
+                      reasoningDurations: {
+                        [start.index]: Date.now() - start.time,
+                      },
+                    };
+                  }
+                  return undefined;
+                }
+
+                if (part.type === "finish-step") {
+                  const stepStats = extractUsageTelemetry(part.usage);
+                  if (stepStats.promptTokens > 0) {
+                    lastStepInputTokens = stepStats.promptTokens;
+                  }
+                  if (stepStats.cachedTokens > 0) {
+                    stepCachedTokens += stepStats.cachedTokens;
+                  }
+                  return undefined;
+                }
+
+                if (part.type === "finish") {
+                  const finishUsage = extractUsageTelemetry(part.totalUsage);
+                  const totalInput =
+                    pass1Usage.promptTokens + finishUsage.promptTokens;
+                  const outputTokens =
+                    pass1Usage.completionTokens + finishUsage.completionTokens;
+                  const pass2Cached =
+                    finishUsage.cachedTokens > 0
+                      ? finishUsage.cachedTokens
+                      : stepCachedTokens;
+                  const cachedTokens = pass1Usage.cachedTokens + pass2Cached;
+                  const cacheHitRate =
+                    totalInput > 0
+                      ? Math.round((cachedTokens / totalInput) * 1000) / 1000
+                      : 0;
+                  const reportedContext =
+                    lastStepInputTokens > 0
+                      ? lastStepInputTokens
+                      : finishUsage.promptTokens;
+                  const isExact = reportedContext > 0;
+                  const contextTokens = isExact
+                    ? reportedContext
+                    : fallbackContextTokensEst;
+                  const totalTurnTokens =
+                    totalInput + outputTokens > 0
+                      ? totalInput + outputTokens
+                      : contextTokens + outputTokens;
+
+                  return {
+                    contextUsage: {
+                      contextTokens,
+                      outputTokens,
+                      totalTurnTokens,
+                      cachedTokens,
+                      cacheHitRate,
+                      windowMessages: compacted.recentMessages.length,
+                      maxWindowMessages: compacted.maxRecentMessages,
+                      trimmedMessages: compacted.trimmedCount,
+                      systemPromptTokensEst,
+                      isExact,
+                    },
+                  };
+                }
+
+                return undefined;
+              },
+            }),
+          );
+        },
+        onFinish: async ({ messages: finalMessages, isAborted }) => {
+          try {
+            if (isAborted) return;
+            const assistantMsg = finalMessages.at(-1);
+            if (assistantMsg && assistantMsg.role === "assistant") {
+              const finalParts = stripControlTokensFromParts(
+                assistantMsg.parts ?? [],
+              );
+              const hasText = finalParts.some(
+                (part) => part.type === "text" && part.text.trim().length > 0,
+              );
+              const hasToolPart = finalParts.some((part) =>
+                part.type.startsWith("tool-"),
+              );
+              if (!hasText && !hasToolPart) {
+                logServerEvent({
+                  level: "warn",
+                  requestId,
+                  route: "/api/chat",
+                  event: "chat_empty_turn",
+                  provider: diceModels.pass2.provider,
+                  modelId: diceModels.pass2.modelId,
+                  engine: "v2",
+                  errorCode: "EMPTY_ASSISTANT_TURN",
+                  lastSeq: currentState.lastSeq,
+                  latencyMs: Date.now() - startedAt,
+                  guestIdHash,
+                  detail: finalParts.map((part) => part.type).join(","),
+                });
+                return;
+              }
+              try {
+                await store.saveMessages(
+                  campaignId,
+                  sessionId,
+                  [{ role: "assistant", parts: finalParts }],
+                  currentState.lastSeq,
+                );
+              } catch {
+                // Non-fatal
+              }
+            }
+          } finally {
+            await releaseLockOnce();
+          }
+        },
+        onError: (err) => {
+          const latencyMs = Date.now() - startedAt;
+          const detail =
+            err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+          logServerEvent({
+            level: "error",
+            requestId,
+            route: "/api/chat",
+            event: "chat_stream_error",
+            provider: diceModels.pass2.provider,
+            modelId: diceModels.pass2.modelId,
+            engine: "v2",
+            errorCode: "PROVIDER_UNAVAILABLE",
+            lastSeq: currentState.lastSeq,
+            latencyMs,
+            guestIdHash,
+            detail,
+          });
+          scheduleAfter(async () => {
+            await Promise.allSettled([
+              releaseLockOnce(),
+              recordProviderHealth({
+                provider: diceModels.pass2.provider,
+                modelId: diceModels.pass2.modelId,
+                ok: false,
+                latencyMs,
+                errorCode: "PROVIDER_UNAVAILABLE",
+              }),
+            ]);
+          });
+          return "El motor Dice v2 no pudo completar la respuesta. Intentá de nuevo o cambiá de modelo.";
+        },
+      });
+
+      return createUIMessageStreamResponse({
+        headers,
+        stream: diceStream,
+      });
+    }
+
     const result = streamText({
       model: resolved.model,
       system: effectiveSystemPrompt,
@@ -889,11 +1332,6 @@ export async function POST(req: Request) {
         compacted.estimatedRecentChars) /
         4,
     );
-
-    const headers = new Headers();
-    if (guest.setCookieHeader) {
-      headers.set("Set-Cookie", guest.setCookieHeader);
-    }
 
     return createUIMessageStreamResponse({
       headers,

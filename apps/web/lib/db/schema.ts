@@ -50,6 +50,7 @@ export const campaigns = pgTable(
     title: text("title").notNull(),
     adventureId: text("adventure_id").notNull().default("aguas-quietas"),
     ruleset: rulesetProfileEnum("ruleset").notNull().default("5e-lite"),
+    engine: text("engine").notNull().default("v1"),
     worldSummary: text("world_summary").notNull().default(""),
     roomCode: text("room_code"),
     roomChannelSecret: text("room_channel_secret"),
