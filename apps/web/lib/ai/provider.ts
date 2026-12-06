@@ -6,6 +6,9 @@ import type { LanguageModel } from "ai";
 
 import {
   DEFAULT_MODEL,
+  DICE_ENGINE_MODEL_ID,
+  DICE_PASS1_MODEL_ID,
+  DICE_PASS2_MODEL_ID,
   findModelOption,
   MODELS,
   normalizeReasoningEffort,
@@ -78,11 +81,56 @@ export interface ResolvedLanguageModel {
   modelId: string;
   selectionId: string;
   reasoningEffort: ReasoningEffort;
+  sessionId?: string;
   providerOptions?: Record<string, Record<string, string | number | boolean>>;
 }
 
 export interface ResolveLanguageModelOptions {
   reasoningEffort?: ReasoningEffort;
+  /** OpenRouter `session_id` affinity key for prompt-cache stickiness (max 256 chars). */
+  sessionId?: string;
+}
+
+export type CacheAffinityScope = "v1" | "dice-p1" | "dice-p2";
+
+export function buildOpenRouterSessionId(
+  campaignId: string,
+  sessionId: string,
+  scope: CacheAffinityScope = "v1",
+): string {
+  const cleanCampaign = campaignId.trim().slice(0, 64);
+  const cleanSession = sessionId.trim().slice(0, 64);
+  return `dungeons:${cleanCampaign}:${cleanSession}:${scope}`.slice(0, 256);
+}
+
+function buildOpenRouterChatModel(params: {
+  apiKey: string;
+  modelId: string;
+  reasoningEffort: ReasoningEffort;
+  supportsReasoning: boolean;
+  sessionId?: string;
+}): LanguageModel {
+  const openrouter = createOpenRouter({ apiKey: params.apiKey });
+  const reasoning = !params.supportsReasoning
+    ? undefined
+    : params.reasoningEffort === "none"
+      ? // También para `openrouter/free`: sin este flag el router elige
+        // modelos con thinking que consumen el presupuesto de salida y dejan
+        // turnos vacíos (solo `reasoning`, sin narración).
+        ({ enabled: false, exclude: true, effort: "none" } as const)
+      : ({ enabled: true, effort: params.reasoningEffort } as const);
+  const normalizedSessionId = params.sessionId?.trim().slice(0, 256);
+  const settings: OpenRouterChatSettings = {
+    ...(reasoning ? { reasoning } : {}),
+    usage: { include: true },
+    ...(params.modelId === "deepseek/deepseek-v4.1-flash-1017"
+      ? { provider: { require_parameters: true } }
+      : {}),
+    ...(normalizedSessionId
+      ? { extraBody: { session_id: normalizedSessionId } }
+      : {}),
+  };
+  return openrouter.chat(params.modelId, settings);
 }
 
 /**
@@ -124,31 +172,95 @@ export function resolveLanguageModel(
       "Falta OPENROUTER_API_KEY en el entorno para usar OpenRouter.",
     );
   }
-  const openrouter = createOpenRouter({ apiKey });
   const modelSupportsReasoning = option.supportsReasoning !== false;
   const effectiveReasoningEffort: ReasoningEffort = modelSupportsReasoning
     ? reasoningEffort
     : "none";
-  const reasoning = !modelSupportsReasoning
-    ? undefined
-    : effectiveReasoningEffort === "none"
-      ? // También para `openrouter/free`: sin este flag el router elige
-        // modelos con thinking que consumen el presupuesto de salida y dejan
-        // turnos vacíos (solo `reasoning`, sin narración).
-        ({ enabled: false, exclude: true, effort: "none" } as const)
-      : ({ enabled: true, effort: effectiveReasoningEffort } as const);
-  const settings: OpenRouterChatSettings = {
-    ...(reasoning ? { reasoning } : {}),
-    usage: { include: true },
-    ...(modelId === "deepseek/deepseek-v4.1-flash-1017"
-      ? { provider: { require_parameters: true } }
-      : {}),
-  };
+  const normalizedSessionId = options?.sessionId?.trim().slice(0, 256);
+
   return {
-    model: openrouter.chat(modelId, settings),
+    model: buildOpenRouterChatModel({
+      apiKey,
+      modelId,
+      reasoningEffort: effectiveReasoningEffort,
+      supportsReasoning: modelSupportsReasoning,
+      sessionId: normalizedSessionId,
+    }),
     provider: "openrouter",
     modelId,
     selectionId: option.id,
     reasoningEffort: effectiveReasoningEffort,
+    ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),
+  };
+}
+
+export interface ResolvedDiceEngineModels {
+  pass1: ResolvedLanguageModel;
+  pass2: ResolvedLanguageModel;
+}
+
+/**
+ * Server-locked two-pass model bundle for the "Dice" v2 engine.
+ * Client-provided pass1/pass2 overrides are ignored; both passes are pinned to
+ * `deepseek/deepseek-v4.1-flash-1017` with separate OpenRouter `session_id`
+ * affinity keys so Pass 1 and Pass 2 maintain independent prompt-cache prefixes.
+ */
+export function resolveDiceEngineModels(
+  params: {
+    campaignId: string;
+    sessionId: string;
+    reasoningEffort?: ReasoningEffort;
+  },
+  env: Record<string, string | undefined> = process.env,
+): ResolvedDiceEngineModels {
+  const apiKey = env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) {
+    throw new ProviderConfigError(
+      "MISSING_API_KEY",
+      "Falta OPENROUTER_API_KEY en el entorno para usar el motor Dice.",
+    );
+  }
+
+  const pass2Effort = normalizeReasoningEffort(params.reasoningEffort);
+  const pass1SessionId = buildOpenRouterSessionId(
+    params.campaignId,
+    params.sessionId,
+    "dice-p1",
+  );
+  const pass2SessionId = buildOpenRouterSessionId(
+    params.campaignId,
+    params.sessionId,
+    "dice-p2",
+  );
+
+  return {
+    pass1: {
+      model: buildOpenRouterChatModel({
+        apiKey,
+        modelId: DICE_PASS1_MODEL_ID,
+        reasoningEffort: "none",
+        supportsReasoning: true,
+        sessionId: pass1SessionId,
+      }),
+      provider: "openrouter",
+      modelId: DICE_PASS1_MODEL_ID,
+      selectionId: DICE_ENGINE_MODEL_ID,
+      reasoningEffort: "none",
+      sessionId: pass1SessionId,
+    },
+    pass2: {
+      model: buildOpenRouterChatModel({
+        apiKey,
+        modelId: DICE_PASS2_MODEL_ID,
+        reasoningEffort: pass2Effort,
+        supportsReasoning: true,
+        sessionId: pass2SessionId,
+      }),
+      provider: "openrouter",
+      modelId: DICE_PASS2_MODEL_ID,
+      selectionId: DICE_ENGINE_MODEL_ID,
+      reasoningEffort: pass2Effort,
+      sessionId: pass2SessionId,
+    },
   };
 }

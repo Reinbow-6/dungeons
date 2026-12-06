@@ -2,7 +2,13 @@ export type LLMProviderId = "openrouter";
 
 export type ModelAccessTier = "free" | "whitelisted";
 
+export type CampaignEngine = "v1" | "v2";
+
 export type ReasoningEffort = "none" | "low" | "medium" | "high";
+
+export const DICE_ENGINE_MODEL_ID = "dice:v2";
+export const DICE_PASS1_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
+export const DICE_PASS2_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
 
 export interface ModelOption {
   id: string;
@@ -10,6 +16,8 @@ export interface ModelOption {
   provider: LLMProviderId;
   modelId: string;
   accessTier: ModelAccessTier;
+  engine?: CampaignEngine;
+  badge?: string;
   supportsReasoning?: boolean;
 }
 
@@ -23,6 +31,17 @@ export const MODELS: ModelOption[] = [
     provider: "openrouter",
     modelId: "deepseek/deepseek-v4.1-flash-1017",
     accessTier: "whitelisted",
+    engine: "v1",
+    supportsReasoning: true,
+  },
+  {
+    id: DICE_ENGINE_MODEL_ID,
+    name: "Dice v2 · Beta",
+    provider: "openrouter",
+    modelId: DICE_PASS2_MODEL_ID,
+    accessTier: "whitelisted",
+    engine: "v2",
+    badge: "Beta",
     supportsReasoning: true,
   },
   {
@@ -31,6 +50,7 @@ export const MODELS: ModelOption[] = [
     provider: "openrouter",
     modelId: "openrouter/free",
     accessTier: "free",
+    engine: "v1",
     supportsReasoning: true,
   },
 ];
@@ -38,6 +58,14 @@ export const MODELS: ModelOption[] = [
 export const DEFAULT_MODEL = MODELS[0]!.id;
 
 export const GUEST_DEFAULT_MODEL = "openrouter:openrouter/free";
+
+export function isDiceEngineModel(id: string): boolean {
+  return id === DICE_ENGINE_MODEL_ID;
+}
+
+export function normalizeCampaignEngine(raw: unknown): CampaignEngine {
+  return raw === "v2" ? "v2" : "v1";
+}
 
 export function findModelOption(id: string): ModelOption | undefined {
   return MODELS.find((model) => model.id === id);

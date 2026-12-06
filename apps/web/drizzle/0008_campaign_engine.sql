@@ -1,0 +1,1 @@
+ALTER TABLE "campaigns" ADD COLUMN IF NOT EXISTS "engine" text DEFAULT 'v1' NOT NULL;

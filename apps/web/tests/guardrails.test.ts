@@ -186,9 +186,14 @@ describe("provider config, error sanitization & Drizzle schema", () => {
     expect(GUEST_DEFAULT_MODEL).toBe("openrouter:openrouter/free");
     expect(MODELS.map((m) => m.id)).toEqual([
       "openrouter:deepseek/deepseek-v4.1-flash-1017",
+      "dice:v2",
       "openrouter:openrouter/free",
     ]);
-    expect(MODELS.map((m) => m.name)).toEqual(["Whale", "Free"]);
+    expect(MODELS.map((m) => m.name)).toEqual([
+      "Whale",
+      "Dice v2 · Beta",
+      "Free",
+    ]);
     expect(MODELS.every((m) => m.provider === "openrouter")).toBe(true);
 
     const cfg = getModelConfig({});

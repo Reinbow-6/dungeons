@@ -344,6 +344,11 @@ export function SettingsPanel() {
                         {model.name}
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
+                        {model.badge && !locked && (
+                          <span className="inline-flex items-center rounded-none border border-primary/40 bg-primary/10 px-1 py-0.5 font-mono text-[9px] font-medium text-primary">
+                            {model.badge}
+                          </span>
+                        )}
                         {locked ? (
                           <LockIcon
                             className="size-3 text-muted-foreground"
@@ -359,6 +364,17 @@ export function SettingsPanel() {
                   );
                 })}
               </div>
+
+              {selectedTextModelOption?.engine === "v2" && !isGuest && (
+                <p className="rounded-none border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
+                  Motor en 2 pasadas fijado por el servidor (Pass 1 mecánicas +
+                  Pass 2 narración sin spoilers en{" "}
+                  <span className="font-mono text-foreground">
+                    deepseek-v4.1-flash-1017
+                  </span>
+                  ).
+                </p>
+              )}
 
               <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
                 <span className="text-[11px] font-medium text-muted-foreground">

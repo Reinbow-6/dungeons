@@ -27,7 +27,12 @@ export function ModelSelect({
 }) {
   const { play } = usePlaySound({ sound: "interaction.toggle" })
   const items = React.useMemo(
-    () => models.map((model) => ({ label: model.name, value: model.id })),
+    () =>
+      models.map((model) => ({
+        label: model.name,
+        value: model.id,
+        badge: model.badge,
+      })),
     [models]
   )
 
@@ -53,12 +58,19 @@ export function ModelSelect({
               <SelectItem key={item.value} value={item.value} disabled={locked}>
                 <span className="flex flex-1 items-center justify-between gap-2">
                   <span className="truncate">{item.label}</span>
-                  {locked && (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-none border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                      <LockIcon className="size-2.5" />
-                      Whitelist
-                    </span>
-                  )}
+                  <span className="inline-flex shrink-0 items-center gap-1">
+                    {item.badge && !locked && (
+                      <span className="inline-flex shrink-0 items-center rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary">
+                        {item.badge}
+                      </span>
+                    )}
+                    {locked && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-none border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                        <LockIcon className="size-2.5" />
+                        Whitelist
+                      </span>
+                    )}
+                  </span>
                 </span>
               </SelectItem>
             )

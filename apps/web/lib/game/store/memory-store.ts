@@ -22,6 +22,10 @@ import { buildSeededIntroParts } from "@/lib/game/intro"
 import { buildInitialPartyCampaignState } from "@/lib/game/presets"
 import { DEFAULT_ROOM_SETTINGS } from "@/lib/game/permissions"
 import {
+  normalizeCampaignEngine,
+  type CampaignEngine,
+} from "@/lib/models"
+import {
   generateRoomChannelSecret,
   generateRoomCode,
   normalizeRoomCode,
@@ -84,6 +88,7 @@ interface InMemoryCampaignRecord {
   adventureId: string
   adventurePack: AdventurePack
   ruleset: RulesetProfile
+  engine: CampaignEngine
   worldSummary: string
   initialState: GameState
   state: GameState
@@ -178,6 +183,7 @@ export class InMemoryGameStore implements GameStore {
         ? input.ruleset
         : pack.recommendedRuleset
     const title = input.title?.trim() || pack.titleEs
+    const engine = normalizeCampaignEngine(input.engine)
     const worldSummary = pack.worldSummaryEs
 
     const initialState = buildInitialPartyCampaignState({
@@ -219,6 +225,7 @@ export class InMemoryGameStore implements GameStore {
       adventureId: pack.id,
       adventurePack: pack,
       ruleset,
+      engine,
       worldSummary,
       initialState,
       state: initialState,
@@ -272,6 +279,7 @@ export class InMemoryGameStore implements GameStore {
           title: c.title,
           adventureId: c.adventureId,
           ruleset: c.ruleset,
+          engine: c.engine,
           sceneId: c.state.sceneId,
           ...(scene
             ? { sceneTitleEs: scene.shortLabelEs ?? scene.titleEs }
@@ -309,6 +317,23 @@ export class InMemoryGameStore implements GameStore {
         joinedAt: new Date().toISOString(),
       })
       found.stateVersion += 1
+      found.updatedAt = new Date().toISOString()
+    }
+    return true
+  }
+
+  async setCampaignEngine(
+    campaignId: string,
+    guestId: string,
+    engine: CampaignEngine
+  ): Promise<boolean> {
+    const found = this.campaigns.get(campaignId)
+    if (!found || !this.hasAccess(found, guestId)) {
+      return false
+    }
+    const normalized = normalizeCampaignEngine(engine)
+    if (found.engine !== normalized) {
+      found.engine = normalized
       found.updatedAt = new Date().toISOString()
     }
     return true
@@ -359,6 +384,7 @@ export class InMemoryGameStore implements GameStore {
       adventureId: found.adventureId,
       adventurePack: found.adventurePack,
       ruleset: found.ruleset,
+      engine: found.engine,
       worldSummary: found.worldSummary,
       initialState: activeInitial,
       state: reduceEvents(activeInitial, found.events),
