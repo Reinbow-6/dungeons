@@ -1,5 +1,5 @@
 import { CORE_SPELLS_521, resolveCastSpell } from "@dungeons/rules";
-import { getSpell } from "@dungeons/srd";
+import { resolveSpellQuery, spellDisplayName } from "@dungeons/srd";
 import { tool } from "ai";
 import { z } from "zod";
 
@@ -31,9 +31,38 @@ export function createCastSpellTool(rt: DmToolRuntime) {
       .strict(),
     execute: async (input): Promise<CastSpellToolOutput> => {
       const state = rt.getState();
-      const normalizedId = input.spellId.trim().toLowerCase().replace(/\s+/g, "-");
-      const srdFallback = !CORE_SPELLS_521[normalizedId]
-        ? getSpell(normalizedId)
+      const caster = state.characters[input.casterId];
+      const resolved = resolveSpellQuery(input.spellId, caster?.knownSpells);
+
+      if (!resolved.ok) {
+        let messageEs = `No se reconoce el conjuro "${input.spellId}".`;
+        if (resolved.reason === "ambiguous" && resolved.suggestions.length > 0) {
+          messageEs = `El nombre "${input.spellId}" coincide con varios conjuros: ${resolved.suggestions.map((s) => `«${s.nameEs}»`).join(", ")}. Especificá cuál querés lanzar.`;
+        } else if (resolved.suggestions.length > 0) {
+          const top = resolved.suggestions[0]!;
+          messageEs = `No se reconoce el conjuro "${input.spellId}". ¿Quisiste decir «${top.nameEs}» (${top.index})?`;
+        }
+        return { ok: false, code: "UNKNOWN_SPELL", messageEs };
+      }
+
+      const canonicalId = resolved.spell.index;
+      if (
+        caster?.knownSpells &&
+        caster.knownSpells.length > 0 &&
+        !caster.knownSpells.includes(canonicalId)
+      ) {
+        const knownDisplay = caster.knownSpells
+          .map((id) => spellDisplayName(id))
+          .join(", ");
+        return {
+          ok: false,
+          code: "SPELL_NOT_KNOWN",
+          messageEs: `${caster.name} no conoce «${resolved.spell.nameEs}» (te falta prepararlo o aprenderlo). Conjuros disponibles: ${knownDisplay}.`,
+        };
+      }
+
+      const srdFallback = !CORE_SPELLS_521[canonicalId]
+        ? resolved.spell
         : undefined;
 
       const fallbackDamage = srdFallback?.damageAtSlotLevel
@@ -46,12 +75,12 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         state,
         {
           ...input,
-          spellId: normalizedId,
+          spellId: canonicalId,
           ...(srdFallback
             ? {
                 spellMetaFallback: {
                   id: srdFallback.index,
-                  nameEs: srdFallback.nameEs,
+                  nameEs: spellDisplayName(canonicalId),
                   level: srdFallback.level,
                   concentration: srdFallback.concentration,
                   castingTime: srdFallback.castingTime,

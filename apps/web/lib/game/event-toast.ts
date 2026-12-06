@@ -1,4 +1,5 @@
 import type { GameEvent } from "@dungeons/rules";
+import { spellDisplayName } from "@dungeons/srd";
 
 import type { ToastInput } from "@/components/ui/toaster";
 
@@ -231,8 +232,10 @@ export function formatGameEventToast(event: GameEvent): ToastInput {
       };
 
     case "SPELL_CAST": {
+      const rawSpellId = readString(payload, "spellId");
       const spell =
-        readString(payload, "spellNameEs", "spellName", "spellId") ?? "Conjuro";
+        readString(payload, "spellNameEs", "spellName") ??
+        (rawSpellId ? spellDisplayName(rawSpellId) : "Conjuro");
       const slot = readNumber(payload, "slotLevel");
       return {
         title: `Conjuro: ${spell}`,

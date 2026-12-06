@@ -24,6 +24,7 @@ import {
   type RulesetProfile,
   type Skill,
 } from "@dungeons/rules";
+import { getSpell, spellDisplayName } from "@dungeons/srd";
 import {
   ArrowUpCircleIcon,
   AwardIcon,
@@ -622,19 +623,20 @@ export function CharacterSheetDialog({
                         <div className="flex flex-col gap-1">
                           {character.knownSpells.map((slug) => {
                             const spec = CORE_SPELLS_521[slug];
+                            const spellLevel = spec?.level ?? getSpell(slug)?.level;
                             return (
                               <div
                                 key={slug}
                                 className="flex items-center justify-between gap-2 rounded-none border border-border/60 bg-background/60 px-2.5 py-1 text-xs"
                               >
                                 <span className="font-medium">
-                                  {spec ? spec.nameEs : slug}
+                                  {spellDisplayName(slug)}
                                 </span>
                                 <span className="font-mono text-[10px] text-muted-foreground">
-                                  {spec
-                                    ? spec.level === 0
+                                  {spellLevel !== undefined
+                                    ? spellLevel === 0
                                       ? "Truco"
-                                      : `Nv.${spec.level}`
+                                      : `Nv.${spellLevel}`
                                     : slug}
                                 </span>
                               </div>

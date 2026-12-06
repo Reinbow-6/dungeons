@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
-import type { DmChatMessagePart, DmChatUIMessage } from "@/agent/types";
+import type {
+  DeclareCheckToolOutput,
+  DmChatMessagePart,
+  DmChatUIMessage,
+} from "@/agent/types";
 import { stripControlTokensFromParts } from "@/lib/ai/sanitize-output";
+import { buildCancelledDeclareCheckOutput } from "@/lib/game/chat-helpers";
 import type { StoredMessage } from "@/lib/game/store";
 
 const AskUserAnswerListSchema = z
@@ -20,12 +25,18 @@ export interface AskUserToolPatch {
   output: Array<{ question: string; answer: string }>;
 }
 
+export interface StaleDeclareCheckPatch {
+  toolCallId: string;
+  output: DeclareCheckToolOutput;
+}
+
 export type CanonicalConversationResult =
   | {
       ok: true;
       messages: DmChatUIMessage[];
       shouldPersistLastUser: boolean;
       askUserPatches: AskUserToolPatch[];
+      staleDeclareCheckPatches: StaleDeclareCheckPatch[];
     }
   | {
       ok: false;
@@ -33,6 +44,56 @@ export type CanonicalConversationResult =
       status: 400 | 409;
       messageEs: string;
     };
+
+/**
+ * Closes any pending `tool-declare_check` parts in historical assistant messages
+ * when a new user turn starts so an abandoned check never deadlocks the session.
+ */
+function closeStalePendingDeclareChecks(messages: DmChatUIMessage[]): {
+  messages: DmChatUIMessage[];
+  patches: StaleDeclareCheckPatch[];
+} {
+  const patches: StaleDeclareCheckPatch[] = [];
+  const nextMessages = messages.map((msg) => {
+    if (msg.role !== "assistant") return msg;
+    let changed = false;
+    const nextParts = msg.parts.map((part) => {
+      const rec = part as unknown as Record<string, unknown>;
+      if (
+        rec.type === "tool-declare_check" &&
+        rec.state !== "output-available" &&
+        typeof rec.toolCallId === "string"
+      ) {
+        changed = true;
+        const input = (rec.input && typeof rec.input === "object"
+          ? rec.input
+          : {}) as Record<string, unknown>;
+        const output = buildCancelledDeclareCheckOutput({
+          checkId: rec.toolCallId,
+          skill: typeof input.skill === "string" ? input.skill : undefined,
+          dc: typeof input.dc === "number" ? input.dc : undefined,
+          purpose:
+            input.purpose === "check" ||
+            input.purpose === "investigate" ||
+            input.purpose === "save" ||
+            input.purpose === "attack"
+              ? input.purpose
+              : undefined,
+          reason: "timeout",
+        });
+        patches.push({ toolCallId: rec.toolCallId, output });
+        return {
+          ...part,
+          state: "output-available",
+          output,
+        } as DmChatMessagePart;
+      }
+      return part;
+    });
+    return changed ? { ...msg, parts: nextParts } : msg;
+  });
+  return { messages: nextMessages, patches };
+}
 
 function extractPlainText(parts: readonly DmChatMessagePart[]): string {
   return parts
@@ -87,10 +148,11 @@ export function resolveCanonicalConversationMessages(params: {
         messageEs: "La cola grupal ya fue procesada o está vacía.",
       };
     }
+    const closed = closeStalePendingDeclareChecks(dbHistory);
     return {
       ok: true,
       messages: [
-        ...dbHistory,
+        ...closed.messages,
         {
           id: randomUUID(),
           role: "user",
@@ -99,6 +161,7 @@ export function resolveCanonicalConversationMessages(params: {
       ],
       shouldPersistLastUser: true,
       askUserPatches: [],
+      staleDeclareCheckPatches: closed.patches,
     };
   }
 
@@ -133,11 +196,15 @@ export function resolveCanonicalConversationMessages(params: {
         (candidate.id === lastIncoming.id ||
           extractPlainText(candidate.parts) === incomingText)
       ) {
+        const sliced = closeStalePendingDeclareChecks(
+          dbHistory.slice(0, regenerateIdx + 1),
+        );
         return {
           ok: true,
-          messages: dbHistory.slice(0, regenerateIdx + 1),
+          messages: sliced.messages,
           shouldPersistLastUser: false,
           askUserPatches: [],
+          staleDeclareCheckPatches: sliced.patches,
         };
       }
     }
@@ -151,10 +218,11 @@ export function resolveCanonicalConversationMessages(params: {
       )
       .map((p) => ({ type: "text" as const, text: p.text }));
 
+    const closed = closeStalePendingDeclareChecks(dbHistory);
     return {
       ok: true,
       messages: [
-        ...dbHistory,
+        ...closed.messages,
         {
           id: lastIncoming.id || randomUUID(),
           role: "user",
@@ -163,6 +231,7 @@ export function resolveCanonicalConversationMessages(params: {
       ],
       shouldPersistLastUser: true,
       askUserPatches: [],
+      staleDeclareCheckPatches: closed.patches,
     };
   }
 
@@ -255,6 +324,7 @@ export function resolveCanonicalConversationMessages(params: {
       ],
       shouldPersistLastUser: false,
       askUserPatches,
+      staleDeclareCheckPatches: [],
     };
   }
 

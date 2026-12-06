@@ -17,7 +17,7 @@ import {
   type CharacterClassId,
   type SrdFeatId,
 } from "@dungeons/rules";
-import { listSpells } from "@dungeons/srd";
+import { listSpells, spellDisplayName } from "@dungeons/srd";
 import {
   ArrowUpCircleIcon,
   BookOpenIcon,
@@ -107,7 +107,7 @@ function getLearnableSpells(params: {
     seen.add(sp.index);
     options.push({
       id: sp.index,
-      nameEs: core?.nameEs ?? sp.nameEs,
+      nameEs: spellDisplayName(sp.index),
       level: sp.level,
       summaryEs: core?.summaryEs ?? sp.descriptionEs,
       isCoreEngine: Boolean(core),
@@ -125,7 +125,7 @@ function getLearnableSpells(params: {
     }
     options.push({
       id: core.id,
-      nameEs: core.nameEs,
+      nameEs: spellDisplayName(core.id),
       level: core.level,
       summaryEs: core.summaryEs,
       isCoreEngine: true,

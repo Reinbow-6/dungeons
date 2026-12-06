@@ -14,6 +14,7 @@ import {
   CheckIcon,
   CompassIcon,
   DicesIcon,
+  FolderOpenIcon,
   PencilIcon,
   ScrollTextIcon,
   SparklesIcon,
@@ -454,6 +455,33 @@ export function WelcomeScreen({
                 <ArrowRightIcon className="size-4 shrink-0 text-primary transition-transform group-hover:translate-x-0.5" />
               </button>
 
+              {campaigns.length > 0 && onOpenCampaignsDrawer && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    playSound("overlay.open");
+                    onOpenCampaignsDrawer();
+                  }}
+                  className="group flex min-h-14 w-full items-center gap-3.5 rounded-none border-b border-border bg-background/40 px-4 py-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60 sm:px-5"
+                >
+                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-border bg-card text-foreground/85">
+                    <FolderOpenIcon className="size-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-serif text-sm font-semibold text-foreground">
+                      Cargar partida
+                    </span>
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {latestCampaign
+                        ? `Última: «${latestCampaign.title}» (${campaigns.length} ${campaigns.length === 1 ? "guardada" : "guardadas"})`
+                        : `${campaigns.length} campañas guardadas`}
+                    </span>
+                  </span>
+                  <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                </button>
+              )}
+
               {onOpenJoinRoom && (
                 <button
                   type="button"
@@ -499,32 +527,18 @@ export function WelcomeScreen({
               </div>
             </div>
 
-            {campaigns.length > 0 && (
+            {latestCampaign && onResumeCampaign && (
               <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {latestCampaign && onResumeCampaign && (
-                  <button
-                    type="button"
-                    disabled={resuming || disabled}
-                    onClick={() => void handleResumeLatest()}
-                    className="underline underline-offset-4 transition-colors hover:text-foreground disabled:opacity-50"
-                  >
-                    {resuming
-                      ? "Abriendo partida…"
-                      : `Retomar «${latestCampaign.title}»`}
-                  </button>
-                )}
-                {onOpenCampaignsDrawer && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSound("overlay.open");
-                      onOpenCampaignsDrawer();
-                    }}
-                    className="underline underline-offset-4 transition-colors hover:text-foreground"
-                  >
-                    Ver todas las campañas ({campaigns.length})
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={resuming || disabled}
+                  onClick={() => void handleResumeLatest()}
+                  className="underline underline-offset-4 transition-colors hover:text-foreground disabled:opacity-50"
+                >
+                  {resuming
+                    ? "Abriendo partida…"
+                    : `Retomar rápido «${latestCampaign.title}»`}
+                </button>
               </div>
             )}
           </div>

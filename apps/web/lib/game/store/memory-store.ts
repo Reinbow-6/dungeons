@@ -1087,7 +1087,6 @@ export class InMemoryGameStore implements GameStore {
     const roomBefore = this.buildRecordRoom(found, ownerGuestId)
     const entries = roomBefore.queue
     found.queue = []
-    found.roomPaused = false
     found.stateVersion += 1
     found.updatedAt = new Date().toISOString()
     return { entries, stateVersion: found.stateVersion }

@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils";
 interface ChatHeaderProps {
   campaignSidebarOpen: boolean;
   onToggleCampaignSidebar: () => void;
+  campaignsCount?: number;
+  onGoHome?: () => void;
   hasActiveConversation: boolean;
   sceneOrAdventureTitle: string;
   questStageProgress: { current: number; total: number } | null;
@@ -42,6 +44,8 @@ interface ChatHeaderProps {
 export function ChatHeader({
   campaignSidebarOpen,
   onToggleCampaignSidebar,
+  campaignsCount = 0,
+  onGoHome,
   hasActiveConversation,
   sceneOrAdventureTitle,
   questStageProgress,
@@ -71,17 +75,30 @@ export function ChatHeader({
           aria-controls="campaign-list-sidebar"
           aria-expanded={campaignSidebarOpen}
           className={cn(
-            "inline-flex size-7 shrink-0 items-center justify-center rounded-none border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-none border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            !hasActiveConversation && campaignsCount > 0 ? "px-2" : "w-7",
             campaignSidebarOpen
               ? "border-primary bg-primary/10 text-primary"
               : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
           )}
         >
           <MenuIcon className="size-4 shrink-0" />
+          {!hasActiveConversation && campaignsCount > 0 && (
+            <span className="hidden font-mono text-[10.5px] font-medium sm:inline">
+              Partidas ({campaignsCount})
+            </span>
+          )}
         </button>
 
         <Link
           href="/"
+          onClick={(e) => {
+            if (hasActiveConversation && onGoHome) {
+              e.preventDefault();
+              playSound("navigation.backward");
+              onGoHome();
+            }
+          }}
           className="flex shrink-0 items-center gap-1.5 transition-opacity hover:opacity-85"
         >
           <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-none border border-primary/40 bg-primary/10 text-primary">

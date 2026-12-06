@@ -46,9 +46,11 @@ function getKindBadge(kind: Combatant["kind"]): {
 export function CombatTracker({
   combat,
   onNextTurn,
+  advancingTurn = false,
 }: {
   combat: CombatState | null | undefined;
   onNextTurn?: () => void;
+  advancingTurn?: boolean;
 }) {
   if (!combat || !combat.active) {
     return null;
@@ -70,11 +72,12 @@ export function CombatTracker({
           {onNextTurn && (
             <button
               type="button"
+              disabled={advancingTurn}
               onClick={onNextTurn}
-              title="Avanzar al siguiente turno"
-              className="rounded-none border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-muted"
+              title="Avanzar al siguiente turno sin llamar al narrador"
+              className="rounded-none border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
             >
-              Pasar turno
+              {advancingTurn ? "Pasando…" : "Pasar turno"}
             </button>
           )}
           <span className="rounded-none border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">

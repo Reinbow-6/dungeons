@@ -42,6 +42,9 @@ export interface HybridCheckCardProps {
   sticky?: boolean
   readOnlyReasonEs?: string | null
   canHostOverride?: boolean
+  timeoutMs?: number
+  onCancel?: (reason: "cancelled" | "timeout") => Promise<void> | void
+  onStaleResult?: (messageEs: string) => void
   onVerified: (
     result: DeclareCheckToolOutput,
     nextState: GameState,
@@ -131,6 +134,9 @@ export function HybridCheckCard({
   sticky = true,
   readOnlyReasonEs = null,
   canHostOverride = false,
+  timeoutMs = 120_000,
+  onCancel,
+  onStaleResult,
   onVerified,
 }: HybridCheckCardProps) {
   const { playSound } = useSensoryUI()
@@ -141,6 +147,10 @@ export function HybridCheckCard({
   const [bonusDieInput, setBonusDieInput] = React.useState("")
   const [damageInput, setDamageInput] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
+  const [cancelling, setCancelling] = React.useState(false)
+  const [remainingSeconds, setRemainingSeconds] = React.useState(() =>
+    Math.max(1, Math.ceil(timeoutMs / 1000)),
+  )
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
   const [expectedRange, setExpectedRange] = React.useState<{
     min: number
@@ -153,6 +163,54 @@ export function HybridCheckCard({
     () => findActiveBonusDie(actor, purpose),
     [actor, purpose],
   )
+  const cancelTriggeredRef = React.useRef(false)
+  const onCancelRef = React.useRef(onCancel)
+  React.useEffect(() => {
+    onCancelRef.current = onCancel
+  }, [onCancel])
+
+  React.useEffect(() => {
+    if (verifiedCheck || cancelling || !onCancel) return
+    const tickId = window.setInterval(() => {
+      setRemainingSeconds((prev) => (prev > 1 ? prev - 1 : 0))
+    }, 1000)
+    const timeoutId = window.setTimeout(() => {
+      if (cancelTriggeredRef.current) return
+      cancelTriggeredRef.current = true
+      setCancelling(true)
+      void onCancelRef.current?.("timeout")
+    }, timeoutMs)
+    return () => {
+      window.clearInterval(tickId)
+      window.clearTimeout(timeoutId)
+    }
+  }, [cancelling, onCancel, timeoutMs, verifiedCheck])
+
+  async function handleManualCancel() {
+    if (
+      submitting ||
+      cancelling ||
+      verifiedCheck ||
+      !onCancel ||
+      cancelTriggeredRef.current
+    ) {
+      return
+    }
+    cancelTriggeredRef.current = true
+    setCancelling(true)
+    playSound("interaction.tap")
+    try {
+      await onCancel("cancelled")
+    } finally {
+      setCancelling(false)
+    }
+  }
+
+  const formattedRemaining = React.useMemo(() => {
+    const mins = Math.floor(remainingSeconds / 60)
+    const secs = remainingSeconds % 60
+    return `${mins}:${String(secs).padStart(2, "0")}`
+  }, [remainingSeconds])
 
   function rollD20(): number {
     if (typeof crypto !== "undefined" && crypto.getRandomValues) {
@@ -224,11 +282,21 @@ export function HybridCheckCard({
 
       const data = (await res.json()) as {
         ok: boolean
+        code?: string
         messageEs?: string
         expectedRange?: { min: number; max: number }
         result?: DeclareCheckToolOutput
         state?: GameState
         event?: GameEvent
+      }
+
+      if (data.code === "CHECK_EXPIRED" || data.code === "CHECK_NOT_FOUND") {
+        playSound("notification.warning")
+        onStaleResult?.(
+          data.messageEs ??
+            "Esa tirada pendiente ya venció o fue cancelada; el resultado se descartó.",
+        )
+        return
       }
 
       if (!res.ok || !data.ok || !data.result || !data.state || !data.event) {
@@ -355,6 +423,14 @@ export function HybridCheckCard({
                 Tirada {queuePosition.current} de {queuePosition.total}
               </span>
             )}
+            {!verifiedCheck && onCancel && (
+              <span
+                title="Tiempo límite antes de cerrar la tirada pendiente"
+                className="rounded-none border border-border bg-background/80 px-2 py-1 font-mono text-[10px] font-medium text-muted-foreground tabular-nums"
+              >
+                {formattedRemaining}
+              </span>
+            )}
             <span className="rounded-none border border-border bg-background/80 px-2.5 py-1 font-mono text-xs font-semibold text-foreground tabular-nums">
               {verifiedCheck
                 ? purpose === "attack"
@@ -429,18 +505,32 @@ export function HybridCheckCard({
               <span>{readOnlyReasonEs}</span>
             </span>
             {canHostOverride && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="rounded-none"
-                onClick={() => {
-                  playSound("interaction.toggle")
-                  setHostOverrideUnlocked(true)
-                }}
-              >
-                Resolver como anfitrión
-              </Button>
+              <div className="flex items-center gap-2">
+                {onCancel && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="rounded-none"
+                    disabled={cancelling}
+                    onClick={() => void handleManualCancel()}
+                  >
+                    Cancelar tirada
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="rounded-none"
+                  onClick={() => {
+                    playSound("interaction.toggle")
+                    setHostOverrideUnlocked(true)
+                  }}
+                >
+                  Resolver como anfitrión
+                </Button>
+              </div>
             )}
           </div>
         </div>
@@ -793,11 +883,23 @@ export function HybridCheckCard({
               ingreses el total.
             </p>
             <div className="flex flex-wrap items-center gap-2">
+              {onCancel && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="lg"
+                  disabled={submitting || cancelling}
+                  onClick={() => void handleManualCancel()}
+                  className="rounded-none text-muted-foreground hover:text-foreground"
+                >
+                  Cancelar tirada
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
                 size="lg"
-                disabled={submitting}
+                disabled={submitting || cancelling}
                 onClick={() => void handleAutoRoll()}
                 title={`Tirar ${needsTwoDice ? "2d20" : "1d20"} digitalmente por vos`}
                 className="rounded-none border-primary/45 bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary"

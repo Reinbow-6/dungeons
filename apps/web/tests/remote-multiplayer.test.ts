@@ -167,7 +167,7 @@ describe("P4 InMemoryGameStore room lifecycle, claims, queue & locks", () => {
       expect(q2.queue).toHaveLength(2);
     }
 
-    // Player cannot consume queue; Host consumes atomically and unpauses
+    // Player cannot consume queue; Host consumes atomically and keeps paused mode active (BUG-01)
     expect(await store.consumeRoomQueue(created.campaignId, PLAYER_A_ID)).toBeNull();
     const firstQueuedId = q1.ok ? q1.queue[0]!.id : null;
     const playerAEntryId = q2.ok
@@ -198,8 +198,16 @@ describe("P4 InMemoryGameStore room lifecycle, claims, queue & locks", () => {
       expect(consumedDelete.code).toBe("ALREADY_CONSUMED");
     }
     const afterConsume = await store.loadCampaign(created.campaignId, HOST_ID);
-    expect(afterConsume?.room.paused).toBe(false);
+    expect(afterConsume?.room.paused).toBe(true);
     expect(afterConsume?.room.queue).toHaveLength(0);
+    const secondRoundQueue = await store.enqueueRoomAction(
+      created.campaignId,
+      PLAYER_A_ID,
+      "pc_brenna",
+      "Mantengo la guardia en la segunda ronda.",
+    );
+    expect(secondRoundQueue.ok).toBe(true);
+    await store.consumeRoomQueue(created.campaignId, HOST_ID);
 
     // Turn lock blocks concurrent second turn and recovers after TTL
     const lock1 = await store.acquireTurnLock(

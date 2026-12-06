@@ -34,6 +34,10 @@ import {
 } from "@/lib/ai/sanitize-output";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
+import {
+  buildCancelledDeclareCheckOutput,
+  hasFailedResolutionInParts,
+} from "@/lib/game/chat-helpers";
 import { resolveCanonicalConversationMessages } from "@/lib/game/conversation";
 import { commitEventWithRetry, performRollback } from "@/lib/game/operations";
 import {
@@ -608,6 +612,18 @@ export async function POST(req: Request) {
       }
     }
 
+    for (const patch of canonical.staleDeclareCheckPatches) {
+      try {
+        await store.patchAssistantToolOutput(
+          campaignId,
+          patch.toolCallId,
+          patch.output,
+        );
+      } catch {
+        // Non-fatal expired declare_check cleanup
+      }
+    }
+
     const messages = canonical.messages;
     const effectiveLastIncoming = messages.at(-1);
     if (effectiveLastIncoming?.role === "user") {
@@ -749,6 +765,25 @@ export async function POST(req: Request) {
       system: effectiveSystemPrompt,
       messages: modelMessages,
       tools: activeTools,
+      prepareStep: ({ steps }) => {
+        const hadFailedResolution = steps.some((step) =>
+          step.toolResults.some((tr) => {
+            if (tr.toolName === "declare_check") return false;
+            const out = tr.output;
+            return (
+              Boolean(out) &&
+              typeof out === "object" &&
+              (out as { ok?: unknown }).ok === false
+            );
+          }),
+        );
+        if (!hadFailedResolution) return undefined;
+        return {
+          activeTools: Object.keys(activeTools).filter(
+            (name) => name !== "declare_check",
+          ) as Array<keyof typeof activeTools>,
+        };
+      },
       ...(resolved.providerOptions
         ? { providerOptions: resolved.providerOptions }
         : {}),
@@ -978,7 +1013,47 @@ export async function POST(req: Request) {
             if (isAborted) return;
             const assistantMsg = finalMessages.at(-1);
             if (assistantMsg && assistantMsg.role === "assistant") {
-              const finalParts = stripControlTokensFromParts(assistantMsg.parts ?? []);
+              const strippedParts = stripControlTokensFromParts(
+                assistantMsg.parts ?? [],
+              );
+              const failedRes = hasFailedResolutionInParts(strippedParts);
+              const finalParts = failedRes
+                ? strippedParts.map((part) => {
+                    const rec = part as unknown as Record<string, unknown>;
+                    if (
+                      rec.type === "tool-declare_check" &&
+                      rec.state !== "output-available" &&
+                      typeof rec.toolCallId === "string"
+                    ) {
+                      const inp = (
+                        rec.input && typeof rec.input === "object"
+                          ? rec.input
+                          : {}
+                      ) as Record<string, unknown>;
+                      return {
+                        ...part,
+                        state: "output-available",
+                        output: buildCancelledDeclareCheckOutput({
+                          checkId: rec.toolCallId,
+                          skill:
+                            typeof inp.skill === "string"
+                              ? inp.skill
+                              : undefined,
+                          dc: typeof inp.dc === "number" ? inp.dc : undefined,
+                          purpose:
+                            inp.purpose === "check" ||
+                            inp.purpose === "investigate" ||
+                            inp.purpose === "save" ||
+                            inp.purpose === "attack"
+                              ? inp.purpose
+                              : undefined,
+                          reason: "aborted_on_error",
+                        }),
+                      } as typeof part;
+                    }
+                    return part;
+                  })
+                : strippedParts;
               const hasText = finalParts.some(
                 (part) => part.type === "text" && part.text.trim().length > 0,
               );

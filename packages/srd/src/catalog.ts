@@ -1,4 +1,9 @@
-import type { Ability, Condition5e, Skill } from '@dungeons/rules';
+import {
+  CORE_SPELLS_521,
+  type Ability,
+  type Condition5e,
+  type Skill,
+} from '@dungeons/rules';
 import { AGUAS_QUIETAS_BESTIARY } from './aguas-quietas-bestiary.js';
 import conditionsRaw from './data/5e-SRD-Conditions.json' with { type: 'json' };
 import equipmentRaw from './data/5e-SRD-Equipment.json' with { type: 'json' };
@@ -714,6 +719,346 @@ export function listSpells(): readonly SrdSpell[] {
 
 export function getSpell(index: string): SrdSpell | undefined {
   return SPELLS_BY_INDEX.get(index);
+}
+
+/**
+ * Returns the canonical Spanish display name for any spell slug/id across
+ * `CORE_SPELLS_521` and the full SRD 5.2.1 catalog.
+ */
+export function spellDisplayName(id: string): string {
+  const trimmed = id.trim();
+  if (!trimmed) return id;
+  const slug = trimmed.toLowerCase().replace(/[\s_]+/g, '-');
+  return (
+    CORE_SPELLS_521[slug]?.nameEs ??
+    SPELLS_BY_INDEX.get(slug)?.nameEs ??
+    SPELL_TRANSLATIONS_ES[slug]?.nameEs ??
+    trimmed
+  );
+}
+
+export interface SpellMatchSuggestion {
+  index: string;
+  name: string;
+  nameEs: string;
+}
+
+export type SpellQueryResolution =
+  | {
+      ok: true;
+      spell: SrdSpell;
+      matchedBy: 'exact' | 'alias' | 'prefix' | 'fuzzy';
+      knownByCaster: boolean;
+    }
+  | {
+      ok: false;
+      reason: 'empty' | 'ambiguous' | 'unknown';
+      suggestions: SpellMatchSuggestion[];
+    };
+
+const SPELL_STOP_WORDS = new Set([
+  'el',
+  'la',
+  'los',
+  'las',
+  'un',
+  'una',
+  'de',
+  'del',
+  'al',
+  'the',
+  'of',
+  'a',
+  'an',
+]);
+
+function normalizeSpellKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function stripSpellArticles(normalized: string): string {
+  const kept = normalized
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && !SPELL_STOP_WORDS.has(t));
+  return kept.length > 0 ? kept.join(' ') : normalized;
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array<number>(b.length + 1);
+  for (let i = 1; i <= a.length; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(
+        curr[j - 1]! + 1,
+        prev[j]! + 1,
+        prev[j - 1]! + cost,
+      );
+    }
+    for (let j = 0; j <= b.length; j += 1) {
+      prev[j] = curr[j]!;
+    }
+  }
+  return prev[b.length]!;
+}
+
+const HAND_CURATED_SPELL_ALIASES: Record<string, string> = {
+  escudo: 'shield',
+  'escudo magico': 'shield',
+  'misil magico': 'magic-missile',
+  'misiles magicos': 'magic-missile',
+  'proyectiles magicos': 'magic-missile',
+  'fuego de hadas': 'faerie-fire',
+  'fuego hadas': 'faerie-fire',
+  'rayo de fuego': 'fire-bolt',
+  curar: 'cure-wounds',
+  'palabra curativa': 'healing-word',
+  'palabra sanadora': 'healing-word',
+  'guia divina': 'guidance',
+  bendecir: 'bless',
+  maldecir: 'bane',
+  sueno: 'sleep',
+  inmovilizar: 'hold-person',
+  'paso de niebla': 'misty-step',
+  'mano magica': 'mage-hand',
+  'saeta guiadora': 'guiding-bolt',
+  'rayo congelante': 'ray-of-frost',
+  'toque gelido': 'chill-touch',
+};
+
+interface IndexedSpellSearchEntry {
+  spell: SrdSpell;
+  normIndex: string;
+  normName: string;
+  normNameEs: string;
+  noArtName: string;
+  noArtNameEs: string;
+}
+
+const SPELL_SEARCH_INDEX: IndexedSpellSearchEntry[] = SPELLS.map((spell) => {
+  const normIndex = normalizeSpellKey(spell.index);
+  const normName = normalizeSpellKey(spell.name);
+  const normNameEs = normalizeSpellKey(spell.nameEs);
+  return {
+    spell,
+    normIndex,
+    normName,
+    normNameEs,
+    noArtName: stripSpellArticles(normName),
+    noArtNameEs: stripSpellArticles(normNameEs),
+  };
+});
+
+export const SPELL_ALIASES_ES_EN: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (const entry of SPELL_SEARCH_INDEX) {
+    map[entry.normIndex] = entry.spell.index;
+    map[entry.normName] = entry.spell.index;
+    map[entry.normNameEs] = entry.spell.index;
+    if (entry.noArtName && !(entry.noArtName in map)) {
+      map[entry.noArtName] = entry.spell.index;
+    }
+    if (entry.noArtNameEs && !(entry.noArtNameEs in map)) {
+      map[entry.noArtNameEs] = entry.spell.index;
+    }
+  }
+  for (const [alias, target] of Object.entries(HAND_CURATED_SPELL_ALIASES)) {
+    if (SPELLS_BY_INDEX.has(target)) {
+      map[normalizeSpellKey(alias)] = target;
+    }
+  }
+  return map;
+})();
+
+function toSuggestion(spell: SrdSpell): SpellMatchSuggestion {
+  return { index: spell.index, name: spell.name, nameEs: spell.nameEs };
+}
+
+function matchSpellInPool(
+  pool: readonly IndexedSpellSearchEntry[],
+  rawSlug: string,
+  queryNorm: string,
+  queryNoArt: string,
+):
+  | { ok: true; spell: SrdSpell; matchedBy: 'exact' | 'alias' | 'prefix' | 'fuzzy' }
+  | { ok: false; ambiguous: SpellMatchSuggestion[] } {
+  // 1. Exact slug / normalized English or Spanish name
+  for (const entry of pool) {
+    if (entry.spell.index === rawSlug) {
+      return { ok: true, spell: entry.spell, matchedBy: 'exact' };
+    }
+  }
+  for (const entry of pool) {
+    if (entry.normIndex === queryNorm || entry.normName === queryNorm || entry.normNameEs === queryNorm) {
+      return { ok: true, spell: entry.spell, matchedBy: 'exact' };
+    }
+  }
+
+  // 2. Article-stripped or explicit alias match
+  const poolIndexSet = new Set(pool.map((e) => e.spell.index));
+  const aliasTarget =
+    SPELL_ALIASES_ES_EN[queryNorm] ?? SPELL_ALIASES_ES_EN[queryNoArt];
+  if (aliasTarget && poolIndexSet.has(aliasTarget)) {
+    const sp = SPELLS_BY_INDEX.get(aliasTarget);
+    if (sp) return { ok: true, spell: sp, matchedBy: 'alias' };
+  }
+  for (const entry of pool) {
+    if (entry.noArtNameEs === queryNoArt || entry.noArtName === queryNoArt) {
+      return { ok: true, spell: entry.spell, matchedBy: 'alias' };
+    }
+  }
+
+  // 3. Unique prefix match (length >= 3)
+  if (queryNorm.length >= 3) {
+    const prefixMatches = pool.filter(
+      (entry) =>
+        entry.normNameEs.startsWith(queryNorm) ||
+        entry.normName.startsWith(queryNorm) ||
+        entry.normIndex.startsWith(queryNorm) ||
+        (queryNoArt.length >= 3 && entry.noArtNameEs.startsWith(queryNoArt)),
+    );
+    if (prefixMatches.length === 1) {
+      return { ok: true, spell: prefixMatches[0]!.spell, matchedBy: 'prefix' };
+    }
+    if (prefixMatches.length > 1) {
+      return {
+        ok: false,
+        ambiguous: prefixMatches.slice(0, 5).map((m) => toSuggestion(m.spell)),
+      };
+    }
+  }
+
+  // 4. Fuzzy match (Levenshtein distance <= 2 for len >= 4, <= 1 for len === 3)
+  const maxDist = queryNorm.length >= 4 ? 2 : queryNorm.length === 3 ? 1 : 0;
+  if (maxDist > 0) {
+    let bestDist = Infinity;
+    let bestEntries: IndexedSpellSearchEntry[] = [];
+    for (const entry of pool) {
+      const candidates = [entry.normIndex, entry.normName, entry.normNameEs, entry.noArtNameEs];
+      let dMin = Infinity;
+      for (const cand of candidates) {
+        if (Math.abs(cand.length - queryNorm.length) > maxDist + 3) continue;
+        const d1 = levenshteinDistance(queryNorm, cand);
+        const d2 = queryNoArt !== queryNorm ? levenshteinDistance(queryNoArt, cand) : d1;
+        const d = Math.min(d1, d2);
+        if (d < dMin) dMin = d;
+      }
+      if (dMin <= maxDist) {
+        if (dMin < bestDist) {
+          bestDist = dMin;
+          bestEntries = [entry];
+        } else if (dMin === bestDist) {
+          bestEntries.push(entry);
+        }
+      }
+    }
+    if (bestEntries.length === 1) {
+      return { ok: true, spell: bestEntries[0]!.spell, matchedBy: 'fuzzy' };
+    }
+    if (bestEntries.length > 1) {
+      return {
+        ok: false,
+        ambiguous: bestEntries.slice(0, 5).map((m) => toSuggestion(m.spell)),
+      };
+    }
+  }
+
+  return { ok: false, ambiguous: [] };
+}
+
+/**
+ * Resolves a Spanish/English spell query (exact, unaccented, article-stripped,
+ * alias, unique prefix, or Levenshtein <= 2 fuzzy) against the SRD catalog,
+ * prioritizing `knownSpells` when provided.
+ */
+export function resolveSpellQuery(
+  rawQuery: string,
+  knownSpells?: readonly string[],
+): SpellQueryResolution {
+  const trimmed = rawQuery.trim();
+  const queryNorm = normalizeSpellKey(trimmed);
+  if (!queryNorm) {
+    return { ok: false, reason: 'empty', suggestions: [] };
+  }
+  const rawSlug = trimmed.toLowerCase().replace(/[\s_]+/g, '-');
+  const queryNoArt = stripSpellArticles(queryNorm);
+
+  const knownSet = new Set(
+    (knownSpells ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean),
+  );
+  const knownPool =
+    knownSet.size > 0
+      ? SPELL_SEARCH_INDEX.filter((e) => knownSet.has(e.spell.index))
+      : [];
+
+  if (knownPool.length > 0) {
+    const knownMatch = matchSpellInPool(knownPool, rawSlug, queryNorm, queryNoArt);
+    if (knownMatch.ok) {
+      return {
+        ok: true,
+        spell: knownMatch.spell,
+        matchedBy: knownMatch.matchedBy,
+        knownByCaster: true,
+      };
+    }
+  }
+
+  const globalMatch = matchSpellInPool(
+    SPELL_SEARCH_INDEX,
+    rawSlug,
+    queryNorm,
+    queryNoArt,
+  );
+  if (globalMatch.ok) {
+    return {
+      ok: true,
+      spell: globalMatch.spell,
+      matchedBy: globalMatch.matchedBy,
+      knownByCaster: knownSet.size === 0 || knownSet.has(globalMatch.spell.index),
+    };
+  }
+
+  if (globalMatch.ambiguous.length > 0) {
+    return {
+      ok: false,
+      reason: 'ambiguous',
+      suggestions: globalMatch.ambiguous.slice(0, 3),
+    };
+  }
+
+  // Fallback suggestions ranked by edit distance / substring overlap
+  const scored = SPELL_SEARCH_INDEX.map((entry) => {
+    const d = Math.min(
+      levenshteinDistance(queryNorm, entry.normNameEs),
+      levenshteinDistance(queryNorm, entry.normName),
+      levenshteinDistance(queryNorm, entry.normIndex),
+    );
+    const containsBonus =
+      entry.normNameEs.includes(queryNorm) || entry.normName.includes(queryNorm)
+        ? -5
+        : 0;
+    const knownBonus = knownSet.has(entry.spell.index) ? -1 : 0;
+    return { entry, score: d + containsBonus + knownBonus };
+  })
+    .sort((a, b) => a.score - b.score)
+    .slice(0, 3)
+    .map((x) => toSuggestion(x.entry.spell));
+
+  return {
+    ok: false,
+    reason: 'unknown',
+    suggestions: scored,
+  };
 }
 
 export function listMonsters(): readonly SrdMonster[] {

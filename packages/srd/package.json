@@ -10,6 +10,7 @@
   },
   "scripts": {
     "sync:srd": "node scripts/sync-srd.mjs",
+    "check:spells": "node scripts/check-spell-translations.mjs",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run"

@@ -84,6 +84,11 @@ export const declareCheckTool = tool({
   outputSchema: z.object({
     ok: z.boolean().optional(),
     code: z.string().optional(),
+    cancelled: z.boolean().optional(),
+    cancelReason: z
+      .enum(["cancelled", "timeout", "aborted_on_error"])
+      .optional(),
+    messageEs: z.string().optional(),
     purpose: z.enum(["check", "investigate", "save", "attack"]).optional(),
     checkId: z.string(),
     skill: z.string(),
