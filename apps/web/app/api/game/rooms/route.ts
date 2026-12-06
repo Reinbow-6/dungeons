@@ -19,6 +19,13 @@ const RoomAdminActionSchema = z.discriminatedUnion("action", [
     paused: z.boolean(),
   }),
   z.object({
+    action: z.literal("set_settings"),
+    campaignId: z.string().trim().min(1),
+    modelId: z.string().trim().min(1).nullable().optional(),
+    reasoningEffort: z.string().trim().min(1).nullable().optional(),
+    rollMode: z.enum(["digital", "hybrid"]).optional(),
+  }),
+  z.object({
     action: z.literal("kick"),
     campaignId: z.string().trim().min(1),
     memberId: z.string().trim().min(1),
@@ -138,6 +145,18 @@ export async function POST(req: Request) {
         guest.guestId,
         parsed.data.paused,
       );
+    } else if (parsed.data.action === "set_settings") {
+      room = await store.setRoomSettings(loaded.campaignId, guest.guestId, {
+        ...(parsed.data.modelId !== undefined
+          ? { modelId: parsed.data.modelId }
+          : {}),
+        ...(parsed.data.reasoningEffort !== undefined
+          ? { reasoningEffort: parsed.data.reasoningEffort }
+          : {}),
+        ...(parsed.data.rollMode !== undefined
+          ? { rollMode: parsed.data.rollMode }
+          : {}),
+      });
     }
 
     if (!room) {

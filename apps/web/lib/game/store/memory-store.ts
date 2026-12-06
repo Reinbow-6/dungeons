@@ -20,6 +20,7 @@ import {
 } from "@/lib/game/adventure-packs"
 import { buildSeededIntroParts } from "@/lib/game/intro"
 import { buildInitialPartyCampaignState } from "@/lib/game/presets"
+import { DEFAULT_ROOM_SETTINGS } from "@/lib/game/permissions"
 import {
   generateRoomChannelSecret,
   generateRoomCode,
@@ -67,6 +68,11 @@ interface InMemoryCampaignRecord {
   roomCode: string | null
   roomChannelSecret: string | null
   roomPaused: boolean
+  roomSettings: {
+    modelId: string | null
+    reasoningEffort: string | null
+    rollMode: "digital" | "hybrid"
+  } | null
   stateVersion: number
   turnLockOwnerGuestId: string | null
   turnLockActorId: string | null
@@ -201,6 +207,7 @@ export class InMemoryGameStore implements GameStore {
       roomCode: null,
       roomChannelSecret: null,
       roomPaused: false,
+      roomSettings: { ...DEFAULT_ROOM_SETTINGS },
       stateVersion: 1,
       turnLockOwnerGuestId: null,
       turnLockActorId: null,
@@ -370,6 +377,7 @@ export class InMemoryGameStore implements GameStore {
         roomCode: found.roomCode,
         roomChannelSecret: found.roomChannelSecret,
         roomPaused: found.roomPaused,
+        roomSettings: found.roomSettings,
         stateVersion: found.stateVersion,
         turnLockOwnerGuestId: found.turnLockOwnerGuestId,
         turnLockActorId: found.turnLockActorId,
@@ -714,6 +722,7 @@ export class InMemoryGameStore implements GameStore {
       roomCode: record.roomCode,
       roomChannelSecret: record.roomChannelSecret,
       roomPaused: record.roomPaused,
+      roomSettings: record.roomSettings,
       stateVersion: record.stateVersion,
       turnLockOwnerGuestId: record.turnLockOwnerGuestId,
       turnLockActorId: record.turnLockActorId,
@@ -786,6 +795,27 @@ export class InMemoryGameStore implements GameStore {
     const found = this.campaigns.get(campaignId)
     if (!found || found.ownerGuestId !== ownerGuestId) return null
     found.roomPaused = paused
+    found.stateVersion += 1
+    found.updatedAt = new Date().toISOString()
+    return this.buildRecordRoom(found, ownerGuestId)
+  }
+
+  async setRoomSettings(
+    campaignId: string,
+    ownerGuestId: string,
+    settings: Partial<{
+      modelId: string | null
+      reasoningEffort: string | null
+      rollMode: "digital" | "hybrid"
+    }>
+  ): Promise<RoomState | null> {
+    const found = this.campaigns.get(campaignId)
+    if (!found || found.ownerGuestId !== ownerGuestId) return null
+    found.roomSettings = {
+      ...DEFAULT_ROOM_SETTINGS,
+      ...(found.roomSettings ?? {}),
+      ...settings,
+    }
     found.stateVersion += 1
     found.updatedAt = new Date().toISOString()
     return this.buildRecordRoom(found, ownerGuestId)

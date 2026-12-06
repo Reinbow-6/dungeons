@@ -63,6 +63,7 @@ import {
   LevelUpDialog,
   type LevelUpConfirmPayload,
 } from "@/components/game/level-up-dialog"
+import { ManualRollCard } from "@/components/game/manual-roll-card"
 import {
   ShopDialog,
   type ShopTradePayload,
@@ -146,6 +147,7 @@ export function GameSidebar({
   onUpdateMemoryFact,
   onDeleteMemoryFact,
   onUpdateNpc,
+  onManualRollResolved,
 }: {
   open: boolean
   onClose: () => void
@@ -205,6 +207,7 @@ export function GameSidebar({
     addMemory?: string
     removeMemory?: string
   }) => Promise<void>
+  onManualRollResolved?: (nextState: GameState, event: GameEvent) => void
 }) {
   const { playSound } = useSensoryUI()
   const [showAddMember, setShowAddMember] = React.useState(false)
@@ -1154,6 +1157,18 @@ export function GameSidebar({
                 {/* Contenido de la pestaña Ficha */}
                 {effectiveTab === "ficha" && activeChar && campaignId && (
                   <section className="flex flex-col gap-3 rounded-none border border-border bg-card/85 p-3">
+                    {state && (
+                      <ManualRollCard
+                        campaignId={campaignId}
+                        sceneId={state.sceneId}
+                        actor={activeChar}
+                        targets={Object.values(state.characters).map((c) => ({
+                          id: c.id,
+                          name: c.name,
+                        }))}
+                        onResolved={onManualRollResolved}
+                      />
+                    )}
                     {/* Progresión (XP / Nivel) + Oro / Mercado */}
                     {(() => {
                       const xp = activeChar.xp ?? 0

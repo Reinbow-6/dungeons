@@ -26,10 +26,12 @@ export interface HybridCheckCardProps {
   actorName?: string
   playerName?: string
   queuePosition?: { current: number; total: number }
-  purpose?: "check" | "investigate" | "save" | "attack"
+  purpose?: "check" | "investigate" | "save" | "attack" | "initiative" | "damage"
   skill?: string
   targetId?: string
   attackId?: string
+  diceExpression?: string
+  damageType?: string
   actionCost?: "action" | "bonus_action" | "reaction" | "free"
   targetName?: string
   targetAc?: number
@@ -88,9 +90,16 @@ const SKILL_LABELS: Record<string, string> = {
 
 function findActiveBonusDie(
   actor: Character | null | undefined,
-  purpose: "check" | "investigate" | "save" | "attack" | undefined,
+  purpose:
+    | "check"
+    | "investigate"
+    | "save"
+    | "attack"
+    | "initiative"
+    | "damage"
+    | undefined,
 ): { label: string; dice: string; maxSides: number } | null {
-  if (!actor?.activeEffects?.length) return null
+  if (!actor?.activeEffects?.length || purpose === "damage") return null
   const targetKind =
     purpose === "save" ? "save" : purpose === "attack" ? "attack" : "check"
   for (const eff of actor.activeEffects) {
@@ -122,6 +131,8 @@ export function HybridCheckCard({
   skill,
   targetId,
   attackId,
+  diceExpression,
+  damageType,
   actionCost,
   targetName,
   targetAc,
@@ -269,6 +280,8 @@ export function HybridCheckCard({
           ...(purpose ? { purpose } : {}),
           ...(targetId ? { targetId } : {}),
           ...(attackId ? { attackId } : {}),
+          ...(diceExpression ? { diceExpression } : {}),
+          ...(damageType ? { damageType } : {}),
           ...(actionCost ? { actionCost } : {}),
           ...(dc !== undefined ? { dc } : {}),
           ...(dcRef ? { dcRef } : {}),
@@ -329,6 +342,26 @@ export function HybridCheckCard({
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (submitting || verifiedCheck) return
+
+    if (purpose === "damage") {
+      const tokens = die1
+        .trim()
+        .split(/[\s,;+]+/)
+        .filter(Boolean)
+      const parsedNums = tokens.map((t) => Number(t))
+      if (
+        parsedNums.length === 0 ||
+        parsedNums.some((n) => !Number.isInteger(n) || n < 1 || n > 100)
+      ) {
+        playSound("notification.warning")
+        setErrorMsg(
+          "Ingresá los resultados brutos de los dados de daño separados por coma (ej. 6 o 4, 3)."
+        )
+        return
+      }
+      await submitDieResults(parsedNums)
+      return
+    }
 
     const parsedDie1 = die1.trim() === "" ? Number.NaN : Number(die1)
     const parsedDie2 = die2.trim() === "" ? Number.NaN : Number(die2)
@@ -404,7 +437,11 @@ export function HybridCheckCard({
                   ? `Ataque${targetName ? ` contra ${targetName}` : ""}`
                   : purpose === "save"
                     ? `Salvación de ${SKILL_LABELS[skill ?? ""] ?? skill ?? "Característica"}`
-                    : (SKILL_LABELS[skill ?? ""] ?? skill ?? "Prueba")}
+                    : purpose === "initiative"
+                      ? "Iniciativa"
+                      : purpose === "damage"
+                        ? `Daño${diceExpression ? ` (${diceExpression})` : ""}`
+                        : (SKILL_LABELS[skill ?? ""] ?? skill ?? "Prueba")}
               </h2>
             </div>
           </div>
@@ -435,18 +472,26 @@ export function HybridCheckCard({
               {verifiedCheck
                 ? purpose === "attack"
                   ? `CA ${verifiedCheck.result.dc}`
-                  : `CD ${verifiedCheck.result.dc}`
+                  : purpose === "initiative"
+                    ? `Inic. ${verifiedCheck.result.declaredTotal}`
+                    : purpose === "damage"
+                      ? `Daño ${verifiedCheck.result.damageApplied ?? verifiedCheck.result.declaredTotal}`
+                      : `CD ${verifiedCheck.result.dc}`
                 : purpose === "attack"
                   ? targetAc !== undefined
                     ? `CA ${targetAc}`
                     : "Combate"
-                  : purpose === "investigate"
-                    ? "Investigación · pistas"
-                    : dc !== undefined
-                      ? `CD ${dc}`
-                      : dcRef
-                        ? `CD · ${dcRef}`
-                        : "CD de escena"}
+                  : purpose === "initiative"
+                    ? "d20 + DES"
+                    : purpose === "damage"
+                      ? (diceExpression ?? "Dados de daño")
+                      : purpose === "investigate"
+                        ? "Investigación · pistas"
+                        : dc !== undefined
+                          ? `CD ${dc}`
+                          : dcRef
+                            ? `CD · ${dcRef}`
+                            : "CD de escena"}
             </span>
           </div>
         </div>

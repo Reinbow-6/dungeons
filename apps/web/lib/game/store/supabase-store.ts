@@ -740,6 +740,7 @@ export class SupabaseGameStore implements GameStore {
       roomCode: campaign.roomCode ?? null,
       roomChannelSecret: campaign.roomChannelSecret ?? null,
       roomPaused: campaign.roomPaused,
+      roomSettings: campaign.roomSettings ?? null,
       stateVersion: campaign.stateVersion,
       turnLockOwnerGuestId: campaign.turnLockOwnerGuestId ?? null,
       turnLockActorId: campaign.turnLockActorId ?? null,
@@ -1419,6 +1420,7 @@ export class SupabaseGameStore implements GameStore {
       roomCode: campaign.roomCode ?? null,
       roomChannelSecret: campaign.roomChannelSecret ?? null,
       roomPaused: campaign.roomPaused,
+      roomSettings: campaign.roomSettings ?? null,
       stateVersion: campaign.stateVersion,
       turnLockOwnerGuestId: campaign.turnLockOwnerGuestId ?? null,
       turnLockActorId: campaign.turnLockActorId ?? null,
@@ -1556,6 +1558,53 @@ export class SupabaseGameStore implements GameStore {
       .update(campaigns)
       .set({
         roomPaused: paused,
+        stateVersion: sql`${campaigns.stateVersion} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(campaigns.id, campaignId),
+          eq(campaigns.ownerGuestId, ownerGuestId)
+        )
+      )
+      .returning({ id: campaigns.id })
+    if (updated.length === 0) return null
+    return this.loadRoomState(campaignId, ownerGuestId)
+  }
+
+  async setRoomSettings(
+    campaignId: string,
+    ownerGuestId: string,
+    settings: Partial<{
+      modelId: string | null
+      reasoningEffort: string | null
+      rollMode: "digital" | "hybrid"
+    }>
+  ): Promise<RoomState | null> {
+    if (!UUID_REGEX.test(campaignId)) return null
+    const db = getDb()
+    const existing = await db
+      .select({ roomSettings: campaigns.roomSettings })
+      .from(campaigns)
+      .where(
+        and(
+          eq(campaigns.id, campaignId),
+          eq(campaigns.ownerGuestId, ownerGuestId)
+        )
+      )
+      .limit(1)
+    if (existing.length === 0) return null
+    const merged = {
+      modelId: null,
+      reasoningEffort: null,
+      rollMode: "digital" as const,
+      ...(existing[0]?.roomSettings ?? {}),
+      ...settings,
+    }
+    const updated = await db
+      .update(campaigns)
+      .set({
+        roomSettings: merged,
         stateVersion: sql`${campaigns.stateVersion} + 1`,
         updatedAt: new Date(),
       })

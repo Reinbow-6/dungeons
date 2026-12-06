@@ -80,9 +80,11 @@ export interface DeclareCheckToolInput {
   sceneId: string;
   actorId: string;
   skill?: string;
-  purpose?: "check" | "investigate" | "save" | "attack";
+  purpose?: "check" | "investigate" | "save" | "attack" | "initiative" | "damage";
   targetId?: string;
   attackId?: string;
+  diceExpression?: string;
+  damageType?: string;
   actionCost?: "action" | "bonus_action" | "reaction" | "free";
   dc?: number;
   dcRef?: string;
@@ -96,7 +98,8 @@ export interface DeclareCheckToolOutput {
   cancelled?: boolean;
   cancelReason?: "cancelled" | "timeout" | "aborted_on_error";
   messageEs?: string;
-  purpose?: "check" | "investigate" | "save" | "attack";
+  purpose?: "check" | "investigate" | "save" | "attack" | "initiative" | "damage";
+  diceExpression?: string;
   checkId: string;
   skill: string;
   dc: number;

@@ -20,10 +20,23 @@ export interface RoomQueueEntry {
   isMine: boolean;
 }
 
+export interface RoomSettings {
+  modelId: string | null;
+  reasoningEffort: string | null;
+  rollMode: "digital" | "hybrid";
+}
+
+export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
+  modelId: null,
+  reasoningEffort: null,
+  rollMode: "digital",
+};
+
 export interface RoomState {
   roomCode: string | null;
   roomChannelSecret: string | null;
   paused: boolean;
+  settings?: RoomSettings;
   stateVersion: number;
   dmBusy: boolean;
   dmBusyActorId: string | null;

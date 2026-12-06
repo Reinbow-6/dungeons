@@ -11,6 +11,7 @@ import {
 import {
   combineRollMode,
   evaluateConcentrationCheck,
+  getAbilityModifier,
   getCheckModifier,
   getConditionPenalty,
   getProficiencyBonus,
@@ -21,6 +22,7 @@ import {
   type DamageRelation,
 } from './modifiers.js';
 import {
+  parseDiceExpression,
   RollModeSchema,
   rollD20,
   rollDice,
@@ -1264,6 +1266,12 @@ export const ResolveDamageRollInputSchema = z
     diceExpression: z.string().min(1),
     damageType: z.string().min(1).optional(),
     visibility: VisibilitySchema.optional(),
+    declared: z
+      .object({
+        dieResults: z.array(z.number().int()).min(1).max(32),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type ResolveDamageRollInput = z.infer<
@@ -1277,6 +1285,7 @@ export type ResolveDamageRollResult =
       damageApplied: number;
       damageRelation: DamageRelation;
       rolls: number[];
+      modifier: number;
       hpBefore: number;
       hpAfter: number;
       concentrationCheck?: ConcentrationCheckOutcome;
@@ -1289,7 +1298,9 @@ export type ResolveDamageRollResult =
         | 'INVALID_INPUT'
         | 'INVALID_SCENE'
         | 'UNKNOWN_ACTOR'
-        | 'INVALID_DICE_EXPRESSION';
+        | 'INVALID_DICE_EXPRESSION'
+        | 'WRONG_MODE'
+        | 'DIE_OUT_OF_RANGE';
       messageEs: string;
     };
 
@@ -1316,6 +1327,15 @@ export function resolveDamageRoll(
     };
   }
 
+  const sourceActor = state.characters[input.sourceActorId];
+  if (sourceActor?.rollAuthority === 'player-declared' && !input.declared) {
+    return {
+      ok: false,
+      code: 'WRONG_MODE',
+      messageEs: `El personaje "${sourceActor.name}" usa dados físicos (player-declared): declará los dados de daño mediante declare_check.`,
+    };
+  }
+
   const target = state.characters[input.targetActorId];
   if (!target) {
     return {
@@ -1325,9 +1345,37 @@ export function resolveDamageRoll(
     };
   }
 
-  let rollResult;
+  let rolls: number[];
+  let modifier: number;
+  let rawTotal: number;
   try {
-    rollResult = rollDice(input.diceExpression, ctx.rng);
+    if (input.declared) {
+      const expr = parseDiceExpression(input.diceExpression);
+      if (input.declared.dieResults.length !== expr.count) {
+        return {
+          ok: false,
+          code: 'DIE_OUT_OF_RANGE',
+          messageEs: `Para ${input.diceExpression} debés ingresar exactamente ${expr.count} dado${expr.count === 1 ? '' : 's'} (1..${expr.sides}).`,
+        };
+      }
+      for (const d of input.declared.dieResults) {
+        if (!Number.isInteger(d) || d < 1 || d > expr.sides) {
+          return {
+            ok: false,
+            code: 'DIE_OUT_OF_RANGE',
+            messageEs: `Dado de daño fuera de rango (${d}): debe estar entre 1 y ${expr.sides} para ${input.diceExpression}.`,
+          };
+        }
+      }
+      rolls = [...input.declared.dieResults];
+      modifier = expr.modifier;
+      rawTotal = rolls.reduce((acc, n) => acc + n, 0) + modifier;
+    } else {
+      const rollResult = rollDice(input.diceExpression, ctx.rng);
+      rolls = rollResult.rolls;
+      modifier = rollResult.modifier;
+      rawTotal = rollResult.total;
+    }
   } catch (err) {
     if (err instanceof RulesError) {
       return {
@@ -1339,7 +1387,7 @@ export function resolveDamageRoll(
     throw err;
   }
 
-  const damageRolled = Math.max(0, rollResult.total);
+  const damageRolled = Math.max(0, rawTotal);
   const dmgRel = input.damageType
     ? resolveDamageRelation(damageRolled, input.damageType, {
         resistances: target.resistances,
@@ -1398,12 +1446,12 @@ export function resolveDamageRoll(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'DAMAGE_APPLIED',
-    source: 'engine',
+    source: input.declared ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: input.sourceActorId,
     checkId: null,
-    declaredTotal: null,
-    dieResults: null,
+    declaredTotal: input.declared ? damageRolled : null,
+    dieResults: input.declared ? rolls : null,
     payload: {
       sceneId: input.sceneId,
       sourceActorId: input.sourceActorId,
@@ -1411,7 +1459,8 @@ export function resolveDamageRoll(
       diceExpression: input.diceExpression,
       damageType: input.damageType ?? null,
       damageRelation: dmgRel.relation,
-      rolls: rollResult.rolls,
+      rolls,
+      modifier,
       damageRolled,
       damageApplied,
       absorbedByTemp,
@@ -1429,7 +1478,8 @@ export function resolveDamageRoll(
     damageRolled,
     damageApplied,
     damageRelation: dmgRel.relation,
-    rolls: rollResult.rolls,
+    rolls,
+    modifier,
     hpBefore,
     hpAfter,
     ...(concentrationCheck ? { concentrationCheck } : {}),
@@ -1815,6 +1865,215 @@ export function resolveConditionChange(
     conditionsAfter: [...updatedActor.conditions],
     exhaustionLevelAfter: updatedActor.exhaustionLevel,
     concentratingOnAfter: updatedActor.concentratingOn,
+    event,
+    nextState,
+  };
+}
+
+// ---------- resolve_initiative_roll ----------
+
+export const ResolveInitiativeRollInputSchema = z
+  .object({
+    sceneId: z.string().min(1),
+    actorId: z.string().min(1),
+    mode: RollModeSchema.default('normal'),
+    declared: z
+      .object({
+        dieResults: z.array(z.number().int()).min(1).max(2),
+        bonusDieRoll: z.number().int().min(1).max(12).optional(),
+      })
+      .strict()
+      .optional(),
+    checkId: z.string().min(1).optional(),
+    visibility: VisibilitySchema.optional(),
+  })
+  .strict();
+
+export type ResolveInitiativeRollInput = z.infer<
+  typeof ResolveInitiativeRollInputSchema
+>;
+
+export type ResolveInitiativeRollResult =
+  | {
+      ok: true;
+      checkId: string;
+      actorId: string;
+      naturalRoll: number;
+      rolls: number[];
+      modifier: number;
+      total: number;
+      mode: RollMode;
+      event: GameEvent;
+      nextState: GameState;
+    }
+  | {
+      ok: false;
+      code:
+        | 'INVALID_INPUT'
+        | 'INVALID_SCENE'
+        | 'UNKNOWN_ACTOR'
+        | 'WRONG_MODE'
+        | 'DIE_OUT_OF_RANGE';
+      messageEs: string;
+    };
+
+export function resolveInitiativeRoll(
+  state: GameState,
+  rawInput: unknown,
+  ctx: ResolverContext,
+): ResolveInitiativeRollResult {
+  const parsed = ResolveInitiativeRollInputSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `Parámetros inválidos en resolve_initiative_roll: ${parsed.error.issues[0]?.message ?? 'formato incorrecto'}.`,
+    };
+  }
+
+  const input = parsed.data;
+  if (input.sceneId !== state.sceneId || !state.scenes[input.sceneId]) {
+    return {
+      ok: false,
+      code: 'INVALID_SCENE',
+      messageEs: `La escena "${input.sceneId}" no coincide con la escena activa ("${state.sceneId}").`,
+    };
+  }
+
+  const actor = state.characters[input.actorId];
+  if (!actor) {
+    return {
+      ok: false,
+      code: 'UNKNOWN_ACTOR',
+      messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+    };
+  }
+
+  if (actor.rollAuthority === 'player-declared' && !input.declared) {
+    return {
+      ok: false,
+      code: 'WRONG_MODE',
+      messageEs: `El personaje "${actor.name}" usa dados físicos (player-declared): declará el d20 de iniciativa mediante declare_check.`,
+    };
+  }
+
+  const mode = input.mode;
+  let rolls: number[];
+  let naturalRoll: number;
+  if (input.declared) {
+    const expectedCount = mode === 'normal' ? 1 : 2;
+    if (input.declared.dieResults.length !== expectedCount) {
+      return {
+        ok: false,
+        code: 'DIE_OUT_OF_RANGE',
+        messageEs: `Se esperaban ${expectedCount} dado${expectedCount === 1 ? '' : 's'} d20 para iniciativa (${mode}).`,
+      };
+    }
+    for (const d of input.declared.dieResults) {
+      if (!Number.isInteger(d) || d < 1 || d > 20) {
+        return {
+          ok: false,
+          code: 'DIE_OUT_OF_RANGE',
+          messageEs: `El resultado del d20 (${d}) debe ser un entero entre 1 y 20.`,
+        };
+      }
+    }
+    rolls = [...input.declared.dieResults];
+    naturalRoll =
+      mode === 'advantage'
+        ? Math.max(rolls[0]!, rolls[1]!)
+        : mode === 'disadvantage'
+          ? Math.min(rolls[0]!, rolls[1]!)
+          : rolls[0]!;
+  } else {
+    const rolled = rollD20(ctx.rng, mode);
+    rolls = rolled.rolls;
+    naturalRoll = rolled.chosen;
+  }
+
+  const dexMod = getAbilityModifier(actor.abilities.dex);
+  const hasAlert = (actor.features ?? []).some((f) => f.id === 'alert');
+  const alertBonus = hasAlert ? getProficiencyBonus(actor.level) : 0;
+  const conditionPenalty = getConditionPenalty(actor, state.ruleset);
+  const modifier = dexMod + alertBonus + conditionPenalty.d20Modifier;
+  const bonusDieRoll = input.declared?.bonusDieRoll ?? 0;
+  const total = naturalRoll + modifier + bonusDieRoll;
+
+  const checkId = input.checkId ?? ctx.createId();
+  const nextSeq = state.lastSeq + 1;
+
+  let nextCombat: GameStateDelta['combat'];
+  if (state.combat?.active) {
+    const existingIdx = state.combat.combatants.findIndex(
+      (c) => c.id === actor.id || c.actorId === actor.id,
+    );
+    if (existingIdx !== -1) {
+      const activeId = state.combat.combatants[state.combat.turnIndex]?.id;
+      const updatedCombatants = state.combat.combatants
+        .map((c, idx) =>
+          idx === existingIdx ? { ...c, initiative: total } : c,
+        )
+        .sort((a, b) => b.initiative - a.initiative);
+      const nextTurnIndex = activeId
+        ? Math.max(
+            0,
+            updatedCombatants.findIndex((c) => c.id === activeId),
+          )
+        : state.combat.turnIndex;
+      nextCombat = {
+        ...state.combat,
+        combatants: updatedCombatants,
+        turnIndex: nextTurnIndex,
+      };
+    }
+  }
+
+  const stateDelta: GameStateDelta = {
+    ...(nextCombat ? { combat: nextCombat } : {}),
+  };
+
+  const event: GameEvent = {
+    id: ctx.createId(),
+    campaignId: state.campaignId,
+    sessionId: state.sessionId,
+    seq: nextSeq,
+    type: 'CHECK_RESOLVED',
+    source: input.declared ? 'player-declared' : 'engine',
+    visibility: input.visibility ?? 'public',
+    actor: actor.id,
+    checkId,
+    declaredTotal: input.declared ? total : null,
+    dieResults: input.declared ? rolls : null,
+    payload: {
+      sceneId: input.sceneId,
+      actorId: actor.id,
+      skill: 'initiative',
+      dc: 0,
+      mode,
+      rolls,
+      naturalRoll,
+      modifier,
+      ...(bonusDieRoll > 0 ? { bonusDieRoll } : {}),
+      total,
+      success: true,
+      margin: total,
+    },
+    stateDelta,
+    revertedByEventId: null,
+    createdAt: ctx.now(),
+  };
+
+  const nextState = applyDelta(state, stateDelta, nextSeq);
+
+  return {
+    ok: true,
+    checkId,
+    actorId: actor.id,
+    naturalRoll,
+    rolls,
+    modifier,
+    total,
+    mode,
     event,
     nextState,
   };

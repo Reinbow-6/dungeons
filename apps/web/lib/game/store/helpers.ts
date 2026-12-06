@@ -6,11 +6,13 @@ import {
   type PartyMemberSpec,
   resolveCustomPartyMember,
 } from "@/lib/game/presets";
+import { DEFAULT_ROOM_SETTINGS } from "@/lib/game/permissions";
 import type {
   CreateCampaignInput,
   RoomMemberRole,
   RoomMemberSummary,
   RoomQueueEntry,
+  RoomSettings,
   RoomState,
   StoredMemoryFact,
 } from "./types";
@@ -177,6 +179,7 @@ export function buildRoomState(params: {
   roomCode: string | null;
   roomChannelSecret: string | null;
   roomPaused: boolean;
+  roomSettings?: RoomSettings | null;
   stateVersion: number;
   turnLockOwnerGuestId: string | null;
   turnLockActorId: string | null;
@@ -240,6 +243,10 @@ export function buildRoomState(params: {
     roomCode: params.roomCode,
     roomChannelSecret: params.roomChannelSecret,
     paused: params.roomPaused,
+    settings: {
+      ...DEFAULT_ROOM_SETTINGS,
+      ...(params.roomSettings ?? {}),
+    },
     stateVersion: params.stateVersion,
     dmBusy,
     dmBusyActorId,

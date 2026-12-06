@@ -12,10 +12,17 @@ import type {
   RoomMemberRole,
   RoomMemberSummary,
   RoomQueueEntry,
+  RoomSettings,
   RoomState,
 } from "@/lib/game/permissions"
 
-export type { RoomMemberRole, RoomMemberSummary, RoomQueueEntry, RoomState }
+export type {
+  RoomMemberRole,
+  RoomMemberSummary,
+  RoomQueueEntry,
+  RoomSettings,
+  RoomState,
+}
 
 export interface StoredMessage {
   id: string
@@ -277,6 +284,11 @@ export interface GameStore {
     campaignId: string,
     ownerGuestId: string,
     paused: boolean
+  ): Promise<RoomState | null>
+  setRoomSettings(
+    campaignId: string,
+    ownerGuestId: string,
+    settings: Partial<RoomSettings>
   ): Promise<RoomState | null>
   joinRoomByCode(
     roomCode: string,
