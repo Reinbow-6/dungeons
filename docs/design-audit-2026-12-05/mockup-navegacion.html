@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Navegación — 3 variantes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: oklch(0.985 0.004 80);
+    --fg: oklch(0.145 0.006 260);
+    --fg-soft: oklch(0.35 0.008 260);
+    --muted: oklch(0.47 0.008 260);
+    --border: oklch(0.90 0.006 80);
+    --border-soft: oklch(0.93 0.006 80);
+    --card: #fff;
+    --primary: oklch(0.54 0.14 55);
+    --primary-soft: oklch(0.54 0.14 55 / 0.06);
+    --muted-bg: oklch(0.955 0.006 80);
+    --dice: oklch(0.5 0.15 280);
+    --success: oklch(0.49 0.14 148);
+    --danger: oklch(0.52 0.17 25);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{background:#efece6}
+  body{
+    font-family:"Geist",system-ui,-apple-system,sans-serif;
+    color:var(--fg); background:#efece6;
+    padding:32px 24px 80px; line-height:1.45;
+  }
+  .page{max-width:1180px;margin:0 auto}
+  h1{font-family:"Newsreader",Georgia,serif;font-size:32px;font-weight:600;letter-spacing:-0.02em}
+  .lead{color:var(--muted);font-size:14px;max-width:62ch;margin-top:8px}
+  .rule{height:1px;background:#dcd7cd;margin:28px 0}
+
+  .variant{margin-bottom:44px}
+  .vhead{display:flex;align-items:baseline;gap:12px;margin-bottom:12px}
+  .tag{
+    font-family:"Geist Mono",monospace;font-size:11px;font-weight:500;
+    border:1px solid #cfc9bd;background:#fff;padding:2px 7px;letter-spacing:.08em;
+  }
+  .vtitle{font-family:"Newsreader",Georgia,serif;font-size:19px;font-weight:600}
+  .vmeta{margin-left:auto;font-family:"Geist Mono",monospace;font-size:11px;color:var(--muted)}
+  .vnote{font-size:13px;color:var(--fg-soft);margin:0 0 12px;max-width:80ch}
+  .vnote b{font-weight:600;color:var(--fg)}
+
+  /* ---------- el mockup ---------- */
+  .device{
+    width:100%; height:520px; background:var(--bg);
+    border:1px solid #b9b3a6; display:flex; flex-direction:column;
+    overflow:hidden; font-size:12px; box-shadow:0 1px 0 #fff inset;
+  }
+  .hdr{
+    height:44px; flex:0 0 44px; display:flex; align-items:center; gap:8px;
+    padding:0 10px; border-bottom:1px solid var(--border); background:var(--bg);
+  }
+  .icon-btn{
+    height:28px; min-width:28px; display:inline-flex; align-items:center; justify-content:center;
+    border:1px solid var(--border); background:var(--card); font-size:12px; color:var(--fg-soft);
+  }
+  .logo{
+    display:flex; align-items:center; gap:6px; padding-right:8px; border-right:1px solid var(--border);
+    font-family:"Newsreader",Georgia,serif; font-size:14px; font-weight:600; letter-spacing:-0.01em;
+  }
+  .die{width:16px;height:16px;border:1px solid var(--primary);color:var(--primary);display:grid;place-items:center;font-family:"Geist Mono",monospace;font-size:9px}
+  .camp-sel{
+    display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 7px;
+    border:1px solid var(--border);background:var(--card);font-size:11.5px;
+  }
+  .camp-sel .chev{font-size:9px;color:var(--muted)}
+  .spacer{flex:1}
+  .party{display:flex;align-items:center;gap:3px;margin-right:6px}
+  .av{width:18px;height:18px;display:grid;place-items:center;font-size:9.5px;font-weight:600;border:1px solid var(--border);background:var(--muted-bg)}
+  .av.on{border-color:var(--primary);background:var(--primary);color:#fff}
+  .prefs{display:inline-flex;border:1px solid var(--border);background:var(--card)}
+  .prefs span{height:26px;width:26px;display:grid;place-items:center;font-size:11px;color:var(--fg-soft);border-left:1px solid var(--border-soft)}
+  .prefs span:first-child{border-left:0}
+
+  .body{display:flex;flex:1;min-height:0}
+  .chat{flex:1;min-width:0;display:flex;flex-direction:column}
+  .msgs{flex:1;overflow:hidden;padding:14px 18px;display:flex;flex-direction:column;gap:12px;justify-content:center}
+  .turn{display:flex;gap:8px}
+  .who{
+    font-family:"Geist Mono",monospace;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:4px;
+  }
+  .narr{font-family:"Newsreader",Georgia,serif;font-size:14.5px;line-height:1.6}
+  .narr em{color:var(--primary);font-style:italic}
+  .quote{border-left:2px solid var(--primary);padding-left:10px;margin:6px 0;font-style:italic;color:var(--fg-soft);font-family:"Newsreader",Georgia,serif}
+  .you{margin-left:auto;max-width:74%;border:1px solid var(--border);background:var(--card);padding:8px 10px;font-size:12.5px}
+
+  .roll{
+    border:1px solid var(--border);background:var(--card);padding:9px 11px;display:flex;align-items:center;gap:11px;
+  }
+  .roll .big{font-family:"Geist Mono",monospace;font-size:20px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dice)}
+  .roll .lbl{font-size:11px;font-weight:600}
+  .roll .sub{font-size:10.5px;color:var(--muted)}
+  .ok{color:var(--success);font-weight:600}
+
+  .composer{border-top:1px solid var(--border);padding:8px;display:flex;gap:6px;align-items:flex-end}
+  .composer .box{flex:1;border:1px solid var(--border);background:var(--card);padding:7px 9px;color:var(--muted);font-size:12px;min-height:34px}
+  .send{height:34px;padding:0 12px;background:var(--primary);color:#fff;border:1px solid var(--primary);font-size:12px;font-weight:600;display:grid;place-items:center}
+
+  /* HUD derecho */
+  .hud{
+    width:340px;flex:0 0 340px;border-left:1px solid var(--border);background:oklch(0.975 0.005 80);
+    display:flex;flex-direction:column;min-height:0;
+  }
+  .tabs{display:flex;flex:0 0 34px;border-bottom:1px solid var(--border)}
+  .tab{flex:1;display:grid;place-items:center;font-size:11px;font-weight:500;color:var(--muted);border-right:1px solid var(--border-soft)}
+  .tab:last-child{border-right:0}
+  .tab.on{color:var(--fg);background:var(--card);box-shadow:inset 0 -2px 0 var(--primary)}
+  .hud-body{padding:12px;overflow:hidden;display:flex;flex-direction:column;gap:12px}
+  .sheet-head{display:flex;align-items:center;gap:8px}
+  .sheet-head .name{font-family:"Newsreader",Georgia,serif;font-size:15px;font-weight:600}
+  .sheet-head .meta{font-size:10.5px;color:var(--muted)}
+  .hbar{height:6px;background:var(--muted-bg);border:1px solid var(--border-soft);position:relative}
+  .hbar i{position:absolute;inset:0;width:82%;background:var(--success);display:block}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .stat{border:1px solid var(--border);background:var(--card);padding:6px 7px}
+  .stat .k{font-family:"Geist Mono",monospace;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .stat .v{font-family:"Geist Mono",monospace;font-size:14px;font-variant-numeric:tabular-nums}
+  .sec-lbl{font-family:"Geist Mono",monospace;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border-soft);padding-bottom:4px}
+  .row{display:flex;justify-content:space-between;font-size:11.5px;padding:3px 0;border-bottom:1px dashed var(--border-soft)}
+  .row:last-child{border-bottom:0}
+
+  /* rail izquierda (B) */
+  .rail{width:300px;flex:0 0 300px;border-right:1px solid var(--border);background:oklch(0.975 0.005 80);display:flex;flex-direction:column;min-height:0}
+  .rail-sec{padding:10px 12px;border-bottom:1px solid var(--border)}
+  .camp-item{display:flex;align-items:center;gap:7px;padding:5px 6px;font-size:11.5px;border:1px solid transparent}
+  .camp-item.on{background:var(--primary-soft);border-color:color-mix(in oklab,var(--primary) 35%,transparent)}
+  .camp-item .dot{width:5px;height:5px;background:var(--primary)}
+  .camp-item .n{font-family:"Geist Mono",monospace;font-size:9.5px;color:var(--muted);margin-left:auto}
+  .rail .hud-body{flex:1;overflow:hidden}
+
+  /* overlay C */
+  .overlay-wrap{position:relative;flex:1;display:flex;min-height:0}
+  .scrim{position:absolute;inset:0;background:rgba(20,16,10,.45);z-index:2}
+  .drawer{
+    position:absolute;inset-block:0;left:0;width:300px;z-index:3;background:oklch(0.975 0.005 80);
+    border-right:1px solid var(--border);display:flex;flex-direction:column;
+  }
+  .drawer2{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:420px;max-height:78%;z-index:4;background:var(--card);
+    border:1px solid var(--border);display:flex;flex-direction:column;
+    box-shadow:0 18px 48px rgba(30,22,12,.28);
+  }
+  .drawer-head{padding:10px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between}
+  .drawer-title{font-family:"Newsreader",Georgia,serif;font-size:13px;font-weight:600}
+  .x{width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--border);background:var(--card);font-size:11px;color:var(--muted)}
+  .opt{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;padding:6px 12px;border-bottom:1px solid var(--border-soft)}
+  .opt .val{font-family:"Geist Mono",monospace;font-size:10.5px;color:var(--muted)}
+
+  .caption{
+    display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px;font-size:12.5px;color:var(--fg-soft)
+  }
+  .caption div b{font-weight:600;color:var(--fg)}
+  .caption ul{list-style:none;display:flex;flex-direction:column;gap:3px}
+  .caption li::before{content:"·";color:var(--primary);margin-right:6px;font-weight:700}
+  .cost{color:var(--muted);font-family:"Geist Mono",monospace;font-size:11px}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Tres formas de navegar la mesa</h1>
+  <p class="lead">La misma data, los mismos tokens, el mismo contenido. Lo único que cambia es dónde vive cada cosa.
+  Mirá las tres de arriba abajo y quedate con la que te resulte obvia — no la más linda.</p>
+  <div class="rule"></div>
+
+  <!-- ================= A ================= -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">A</span>
+      <span class="vtitle">Campaña como selector · un solo panel a la derecha</span>
+      <span class="vmeta">2 puertas · chrome 340px</span>
+    </div>
+    <p class="vnote">La campaña deja de ser un cajón y pasa a ser un <b>menú en el header</b>. Queda un único panel persistente
+    (ficha/diario) y los ajustes como modal centrado. Es el layout más parecido a lo que ya tenés, pero con dos puertas en vez de cinco.</p>
+
+    <div class="device">
+      <div class="hdr">
+        <div class="logo"><span class="die">d20</span>Dungeons</div>
+        <button class="camp-sel">Aguas Quietas <span class="chev">▾</span></button>
+        <span class="spacer"></span>
+        <div class="party"><span class="av on">A</span><span class="av">M</span><span class="av">T</span></div>
+        <div class="prefs"><span>♪</span><span>☾</span><span>⚙</span></div>
+      </div>
+      <div class="body">
+        <div class="chat">
+          <div class="msgs">
+            <div class="turn"><div>
+              <div class="who">Dungeon Master</div>
+              <div class="narr">El agua golpea los pilotes del muelle. Al final del embarcadero, una linterna se apaga
+              apenas te ve llegar.</div>
+              <div class="quote">«Llegás tarde —dice una voz ronca—. El barquero ya se fue.»</div>
+            </div></div>
+            <div class="turn"><div style="width:100%">
+              <div class="who">Tirada · Perspicacia</div>
+              <div class="roll">
+                <span class="big">17</span>
+                <span><span class="lbl">1d20 + 3 · CD 14</span><br><span class="sub">Éxito por 3</span></span>
+                <span class="spacer"></span>
+                <span class="ok">✓</span>
+              </div>
+            </div></div>
+            <div class="turn"><div class="you">Le pregunto quién era el barquero y por qué se fue.</div></div>
+          </div>
+          <div class="composer"><div class="box">¿Qué hacés?</div><div class="send">Enviar</div></div>
+        </div>
+        <aside class="hud">
+          <div class="tabs"><div class="tab on">Ficha</div><div class="tab">Diario</div></div>
+          <div class="hud-body">
+            <div class="sheet-head"><div><div class="name">Alba Corvina</div><div class="meta">Pícara · Nivel 2</div></div></div>
+            <div>
+              <div class="row" style="border:0;padding:0 0 3px"><span class="cost">PG 18 / 22</span><span class="cost">CA 15</span></div>
+              <div class="hbar"><i></i></div>
+            </div>
+            <div class="stats">
+              <div class="stat"><div class="k">Fue</div><div class="v">12</div></div>
+              <div class="stat"><div class="k">Des</div><div class="v">17</div></div>
+              <div class="stat"><div class="k">Con</div><div class="v">11</div></div>
+            </div>
+            <div>
+              <div class="sec-lbl">Ataques</div>
+              <div class="row"><span>Daga</span><span class="cost">1d4+3</span></div>
+              <div class="row"><span>Ballesta</span><span class="cost">1d8+3</span></div>
+            </div>
+            <div>
+              <div class="sec-lbl">Misión activa</div>
+              <div class="row"><span>Encontrar al barquero</span><span class="cost">2/5</span></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <div class="caption">
+      <div><b>A favor</b>
+        <ul><li>La ficha está a la vista todo el combate, sin clics</li><li>Cambiar de campaña es un menú, no una pantalla</li><li>Menos estado en <code>chat.tsx</code>: se borra un drawer</li></ul>
+      </div>
+      <div><b>En contra</b>
+        <ul><li>El selector tiene que mostrar suficiente (nombre, progreso) para valer el viaje</li><li>En móvil el menú de campaña igual necesita ser un sheet</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= B ================= -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">B</span>
+      <span class="vtitle">Todo a la izquierda: campañas + ficha en una rail</span>
+      <span class="vmeta">1 rail · chrome 300px</span>
+    </div>
+    <p class="vnote">Tu idea original: campañas arriba, ficha abajo, en la misma columna. El chat toma el resto.
+    <b>Una sola puerta.</b> El costo es que la rail queda abierta toda la partida o la ficha se vuelve inaccesible en pleno combate.</p>
+
+    <div class="device">
+      <div class="hdr">
+        <div class="logo"><span class="die">d20</span>Dungeons</div>
+        <span class="spacer"></span>
+        <div class="party"><span class="av on">A</span><span class="av">M</span><span class="av">T</span></div>
+        <div class="prefs"><span>♪</span><span>☾</span><span>⚙</span></div>
+      </div>
+      <div class="body">
+        <div class="rail">
+          <div class="rail-sec">
+            <div class="sec-lbl" style="border:0;padding:0 0 6px">Campañas</div>
+            <div class="camp-item on"><span class="dot"></span>Aguas Quietas<span class="n">3/9</span></div>
+            <div class="camp-item"><span class="dot" style="background:var(--border)"></span>La Cripta<span class="n">1/6</span></div>
+            <div class="camp-item"><span class="dot" style="background:var(--border)"></span>Frontera<span class="n">1/6</span></div>
+          </div>
+          <div class="tabs"><div class="tab on">Ficha</div><div class="tab">Diario</div></div>
+          <div class="hud-body">
+            <div class="sheet-head"><div><div class="name">Alba Corvina</div><div class="meta">Pícara · Nivel 2</div></div></div>
+            <div>
+              <div class="row" style="border:0;padding:0 0 3px"><span class="cost">PG 18 / 22</span><span class="cost">CA 15</span></div>
+              <div class="hbar"><i></i></div>
+            </div>
+            <div class="stats">
+              <div class="stat"><div class="k">Fue</div><div class="v">12</div></div>
+              <div class="stat"><div class="k">Des</div><div class="v">17</div></div>
+              <div class="stat"><div class="k">Con</div><div class="v">11</div></div>
+            </div>
+            <div>
+              <div class="sec-lbl">Ataques</div>
+              <div class="row"><span>Daga</span><span class="cost">1d4+3</span></div>
+              <div class="row"><span>Ballesta</span><span class="cost">1d8+3</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="chat">
+          <div class="msgs">
+            <div class="turn"><div>
+              <div class="who">Dungeon Master</div>
+              <div class="narr">El agua golpea los pilotes del muelle. Al final del embarcadero, una linterna se apaga
+              apenas te ve llegar.</div>
+              <div class="quote">«Llegás tarde —dice una voz ronca—. El barquero ya se fue.»</div>
+            </div></div>
+            <div class="turn"><div style="width:100%">
+              <div class="who">Tirada · Perspicacia</div>
+              <div class="roll">
+                <span class="big">17</span>
+                <span><span class="lbl">1d20 + 3 · CD 14</span><br><span class="sub">Éxito por 3</span></span>
+                <span class="spacer"></span><span class="ok">✓</span>
+              </div>
+            </div></div>
+            <div class="turn"><div class="you">Le pregunto quién era el barquero y por qué se fue.</div></div>
+          </div>
+          <div class="composer"><div class="box">¿Qué hacés?</div><div class="send">Enviar</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="caption">
+      <div><b>A favor</b>
+        <ul><li>Una sola puerta: todo está en el mismo lugar</li><li>Menú de campañas siempre visible, sin abrir nada</li><li>El chat gana ancho al tener un solo borde</li></ul>
+      </div>
+      <div><b>En contra</b>
+        <ul><li>300px permanentes de chrome para un switcher que usás 2 veces por noche</li><li>La ficha compite con la lista de campañas por el mismo espacio</li><li>Si la rail cierra, la ficha queda a dos clics en pleno combate</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= C ================= -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">C</span>
+      <span class="vtitle">Hoy, con ajustes como modal centrado</span>
+      <span class="vmeta">4 puertas · chrome 660px con overlays</span>
+    </div>
+    <p class="vnote">El cambio mínimo: dejar todo como está y convertir Ajustes en un modal de verdad. Acá ves el resultado:
+    campañas sigue siendo un cajón a la izquierda (300px) y ajustes pasa a un modal centrado — dos formas distintas, ya no se confunden.</p>
+
+    <div class="device">
+      <div class="hdr">
+        <button class="icon-btn">☰</button>
+        <div class="logo" style="border-right:0;padding-left:4px"><span class="die">d20</span>Dungeons</div>
+        <span class="spacer"></span>
+        <div class="party"><span class="av on">A</span><span class="av">M</span><span class="av">T</span></div>
+        <div class="prefs"><span>♪</span><span>☾</span><span>⚙</span></div>
+      </div>
+      <div class="overlay-wrap">
+        <div class="chat" style="flex:1">
+          <div class="msgs">
+            <div class="turn"><div>
+              <div class="who">Dungeon Master</div>
+              <div class="narr">El agua golpea los pilotes del muelle. Al final del embarcadero, una linterna se apaga
+              apenas te ve llegar.</div>
+              <div class="quote">«Llegás tarde —dice una voz ronca—. El barquero ya se fue.»</div>
+            </div></div>
+            <div class="turn"><div style="width:100%">
+              <div class="roll"><span class="big">17</span><span><span class="lbl">1d20 + 3 · CD 14</span><br><span class="sub">Éxito por 3</span></span></div>
+            </div></div>
+          </div>
+          <div class="composer"><div class="box">¿Qué hacés?</div><div class="send">Enviar</div></div>
+        </div>
+        <aside class="hud" style="width:300px;flex-basis:300px">
+          <div class="tabs"><div class="tab on">Ficha</div><div class="tab">Diario</div></div>
+          <div class="hud-body">
+            <div class="sheet-head"><div><div class="name">Alba Corvina</div><div class="meta">Pícara · Nivel 2</div></div></div>
+            <div class="stats">
+              <div class="stat"><div class="k">Fue</div><div class="v">12</div></div>
+              <div class="stat"><div class="k">Des</div><div class="v">17</div></div>
+              <div class="stat"><div class="k">Con</div><div class="v">11</div></div>
+            </div>
+          </div>
+        </aside>
+        <div class="scrim"></div>
+        <div class="drawer">
+          <div class="drawer-head"><span class="drawer-title">Campañas</span><span class="x">✕</span></div>
+          <div class="opt"><span>Aguas Quietas</span><span class="val">3/9</span></div>
+          <div class="opt"><span>La Cripta</span><span class="val">1/6</span></div>
+          <div class="opt"><span>+ Nueva campaña</span><span class="val"></span></div>
+        </div>
+        <div class="drawer2">
+          <div class="drawer-head"><span class="drawer-title">Ajustes de la Mesa</span><span class="x">✕</span></div>
+          <div class="opt"><span>Proveedor</span><span class="val">openrouter</span></div>
+          <div class="opt"><span>Modelo</span><span class="val">free</span></div>
+          <div class="opt"><span>Sonido</span><span class="val">on</span></div>
+          <div class="opt"><span>Densidad</span><span class="val">compacta</span></div>
+          <div class="opt" style="border:0;justify-content:flex-end"><span class="val">Esc · P para abrir</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="caption">
+      <div><b>A favor</b>
+        <ul><li>Es un cambio de 10 líneas en <code>settings-panel.tsx</code></li><li>No toca <code>chat.tsx</code> ni los tests</li></ul>
+      </div>
+      <div><b>En contra</b>
+        <ul><li>Campañas sigue siendo un cajón de 300px para un menú de tres opciones</li><li>El header mantiene 4-5 puertas, cada una abre una superficie distinta</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="rule"></div>
+  <p class="lead"><b>Mi voto:</b> A. La ficha es lo que más se consulta y ya está bien resuelta a la derecha; lo que sobra es el cajón de campañas,
+  que no merece una superficie propia. B es elegante pero paga 300px permanentes por un menú.</p>
+</div>
+</body>
+</html>

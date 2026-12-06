@@ -394,10 +394,10 @@ export function WelcomeScreen({
                       className={cn(
                         "inline-flex size-7 items-center justify-center rounded-none border font-mono text-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         isCurrent
-                          ? "border-primary bg-primary/15 font-semibold text-primary"
+                          ? "border-primary bg-primary/15 font-semibold text-foreground"
                           : isCompleted
                             ? "border-primary/45 bg-card text-foreground hover:border-primary"
-                            : "border-border bg-card/60 text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                            : "border-border bg-transparent text-muted-foreground hover:border-foreground/40 hover:text-foreground",
                       )}
                     >
                       {item.step}
@@ -407,7 +407,7 @@ export function WelcomeScreen({
               );
             })}
           </ol>
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-muted-foreground">
+          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
             {currentStepMeta.label}
           </span>
         </nav>
@@ -426,7 +426,7 @@ export function WelcomeScreen({
               <h1 className="font-serif text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
                 Dungeons
               </h1>
-              <p className="mx-auto max-w-md text-[13.5px] leading-relaxed text-muted-foreground">
+              <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground">
                 Viví campañas de rol guiadas por un Dungeon Master impulsado por
                 IA. Explorá mundos, resolvé combates tácticos y forjá tu propia
                 historia en solitario o en mesa local.
@@ -438,9 +438,9 @@ export function WelcomeScreen({
                 type="button"
                 disabled={disabled}
                 onClick={() => goToStep(2)}
-                className="group flex min-h-18 w-full items-center gap-4 rounded-none border-b border-border border-l-2 border-l-primary bg-primary/[0.04] px-4 py-4 text-left transition-colors hover:bg-primary/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60 sm:px-5"
+                className="group flex min-h-18 w-full items-center gap-4 rounded-none border-b border-border border-l-2 border-l-primary bg-primary/[0.06] px-4 py-4 text-left transition-colors hover:bg-primary/[0.11] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60 dark:bg-primary/[0.14] dark:hover:bg-primary/[0.2] sm:px-5"
               >
-                <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-primary/40 bg-background/90 text-primary transition-colors group-hover:border-primary/70">
+                <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-primary/35 bg-background/90 text-primary transition-colors group-hover:border-primary/60">
                   <CompassIcon className="size-4" />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -451,7 +451,7 @@ export function WelcomeScreen({
                     Un viaje al corazón de la oscuridad
                   </span>
                 </span>
-                <ArrowRightIcon className="size-4 shrink-0 text-primary/80 transition-transform group-hover:translate-x-0.5" />
+                <ArrowRightIcon className="size-4 shrink-0 text-primary transition-transform group-hover:translate-x-0.5" />
               </button>
 
               {onOpenJoinRoom && (
@@ -462,28 +462,28 @@ export function WelcomeScreen({
                     playSound("overlay.open");
                     onOpenJoinRoom();
                   }}
-                  className="group flex min-h-13 w-full items-center gap-3.5 rounded-none border-b border-border bg-background/40 px-4 py-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60 sm:px-5"
+                  className="group flex min-h-18 w-full items-center gap-4 rounded-none border-b border-border bg-transparent px-4 py-4 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60 sm:px-5"
                 >
-                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-border bg-card text-foreground/80">
-                    <UsersIcon className="size-3.5" />
+                  <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-border bg-card text-foreground/70">
+                    <UsersIcon className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-semibold text-foreground">
+                    <span className="block font-serif text-base font-semibold text-foreground">
                       Unirse con código de sala
                     </span>
-                    <span className="block text-[11px] text-muted-foreground">
-                      Entrá a una mesa remota compartida en tiempo real
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      Mesa compartida en tiempo real
                     </span>
                   </span>
-                  <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                  <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                 </button>
               )}
 
-              <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <div className="grid grid-cols-2 gap-1 p-1">
                 <button
                   type="button"
                   onClick={() => setHowToOpen(true)}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <BookOpenIcon className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>¿Cómo se juega?</span>
@@ -491,7 +491,7 @@ export function WelcomeScreen({
                 <button
                   type="button"
                   onClick={() => setChangelogOpen(true)}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <ScrollTextIcon className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>Changelog</span>

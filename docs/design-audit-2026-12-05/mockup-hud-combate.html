@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HUD de combate · Registro · Tablero</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: oklch(0.985 0.004 80);
+    --fg: oklch(0.145 0.006 260);
+    --fg-soft: oklch(0.35 0.008 260);
+    --muted: oklch(0.47 0.008 260);
+    --border: oklch(0.90 0.006 80);
+    --border-soft: oklch(0.94 0.006 80);
+    --card: #fff;
+    --panel: oklch(0.975 0.005 80);
+    --primary: oklch(0.54 0.14 55);
+    --primary-soft: oklch(0.54 0.14 55 / 0.07);
+    --danger: oklch(0.52 0.17 25);
+    --danger-soft: oklch(0.52 0.17 25 / 0.10);
+    --success: oklch(0.49 0.14 148);
+    --info: oklch(0.50 0.11 245);
+    --dice: oklch(0.5 0.15 280);
+    --muted-bg: oklch(0.955 0.006 80);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Geist",system-ui,sans-serif;color:var(--fg);background:#efece6;padding:32px 24px 80px;line-height:1.45}
+  .page{max-width:1180px;margin:0 auto}
+  h1{font-family:"Newsreader",Georgia,serif;font-size:32px;font-weight:600;letter-spacing:-.02em}
+  .lead{color:var(--muted);font-size:14px;max-width:70ch;margin-top:8px}
+  .rule{height:1px;background:#dcd7cd;margin:28px 0}
+  .variant{margin-bottom:48px}
+  .vhead{display:flex;align-items:baseline;gap:12px;margin-bottom:10px}
+  .tag{font-family:"Geist Mono",monospace;font-size:11px;border:1px solid #cfc9bd;background:#fff;padding:2px 7px;letter-spacing:.08em}
+  .vtitle{font-family:"Newsreader",Georgia,serif;font-size:19px;font-weight:600}
+  .vmeta{margin-left:auto;font-family:"Geist Mono",monospace;font-size:11px;color:var(--muted)}
+  .vnote{font-size:13px;color:var(--fg-soft);margin:0 0 12px;max-width:88ch}
+  .vnote b{font-weight:600;color:var(--fg)}
+
+  .device{width:100%;height:540px;background:var(--bg);border:1px solid #b9b3a6;display:flex;flex-direction:column;overflow:hidden;font-size:12px}
+  .hdr{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--border);background:var(--bg)}
+  .logo{display:flex;align-items:center;gap:6px;padding-right:10px;border-right:1px solid var(--border);font-family:"Newsreader",Georgia,serif;font-size:14px;font-weight:600}
+  .die{width:16px;height:16px;border:1px solid var(--primary);color:var(--primary);display:grid;place-items:center;font-family:"Geist Mono",monospace;font-size:9px}
+  .camp{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 7px;border:1px solid var(--border);background:var(--card);font-size:11.5px}
+  .camp .chev{font-size:9px;color:var(--muted)}
+  .spacer{flex:1}
+  .party{display:flex;gap:3px;margin-right:6px}
+  .av{width:18px;height:18px;display:grid;place-items:center;font-size:9.5px;font-weight:600;border:1px solid var(--border);background:var(--muted-bg)}
+  .av.on{border-color:var(--primary);background:var(--primary);color:#fff}
+  .prefs{display:inline-flex;border:1px solid var(--border);background:var(--card)}
+  .prefs span{height:26px;width:26px;display:grid;place-items:center;font-size:11px;color:var(--fg-soft);border-left:1px solid var(--border-soft)}
+  .prefs span:first-child{border-left:0}
+
+  .body{display:flex;flex:1;min-height:0}
+  .chat{flex:1;min-width:0;display:flex;flex-direction:column}
+  .msgs{flex:1;overflow:hidden;padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+  .who{font-family:"Geist Mono",monospace;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+  .narr{font-family:"Newsreader",Georgia,serif;font-size:14px;line-height:1.55}
+  .quote{border-left:2px solid var(--primary);padding-left:9px;margin:5px 0;font-style:italic;color:var(--fg-soft);font-family:"Newsreader",Georgia,serif;font-size:13.5px}
+
+  /* banner de combate en el hilo */
+  .combat-card{border:1px solid color-mix(in oklab,var(--danger) 38%,transparent);background:var(--danger-soft);padding:8px 10px;display:flex;align-items:center;gap:10px}
+  .combat-card .ttl{font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--danger)}
+  .combat-card .sub{font-size:11px;color:var(--fg-soft)}
+  .combat-card .big{font-family:"Geist Mono",monospace;font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
+  .composer{border-top:1px solid var(--border);padding:8px;display:flex;gap:6px}
+  .composer .box{flex:1;border:1px solid var(--border);background:var(--card);padding:7px 9px;color:var(--muted);font-size:12px;min-height:34px;display:flex;align-items:center}
+  .send{height:34px;padding:0 12px;background:var(--primary);color:#fff;border:1px solid var(--primary);font-size:12px;font-weight:600;display:grid;place-items:center}
+
+  /* HUD */
+  .hud{width:360px;flex:0 0 360px;border-left:1px solid var(--border);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+  .ribbon{flex:0 0 auto;border-bottom:1px solid var(--border);padding:8px 10px 9px;background:var(--card)}
+  .round{display:flex;align-items:baseline;gap:6px;margin-bottom:7px}
+  .round .k{font-family:"Geist Mono",monospace;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  .round .v{font-family:"Geist Mono",monospace;font-size:12px;font-variant-numeric:tabular-nums;font-weight:500}
+  .round .turn{margin-left:auto;font-size:10px;color:var(--primary);font-weight:600}
+  .init{display:flex;flex-direction:column;gap:3px}
+  .unit{display:flex;align-items:center;gap:6px;padding:3px 5px;border:1px solid transparent;font-size:11px}
+  .unit .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .unit .ini{font-family:"Geist Mono",monospace;font-size:9.5px;color:var(--muted);font-variant-numeric:tabular-nums;margin-left:auto}
+  .unit.foe .nm{color:var(--danger)}
+  .unit.act{border-color:var(--primary);background:var(--primary-soft)}
+  .unit.act .nm{font-weight:600}
+  .unit.next{border-color:var(--border)}
+  .unit.dead{opacity:.45}
+  .hp{width:44px;height:5px;background:var(--muted-bg);border:1px solid var(--border-soft);flex:0 0 44px;position:relative}
+  .hp i{position:absolute;inset:0;display:block;background:var(--success)}
+  .hp.foe i{background:var(--danger)}
+  .hp.low i{background:oklch(0.55 0.19 25)}
+  .badge{font-family:"Geist Mono",monospace;font-size:8.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .dot{width:5px;height:5px;flex:0 0 5px}
+  .dot.ally{background:var(--primary)}
+  .dot.foe{background:var(--danger)}
+
+  .tabs{display:flex;flex:0 0 32px;border-bottom:1px solid var(--border);background:var(--panel)}
+  .tab{flex:1;display:grid;place-items:center;font-size:10.5px;font-weight:500;color:var(--muted);border-right:1px solid var(--border-soft)}
+  .tab:last-child{border-right:0}
+  .tab.on{color:var(--fg);background:var(--card);box-shadow:inset 0 -2px 0 var(--primary)}
+  .tab .n{font-family:"Geist Mono",monospace;font-size:8.5px;background:var(--primary);color:#fff;padding:0 3px;margin-left:4px}
+
+  .hud-body{flex:1;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+  /* registro */
+  .log{padding:8px 10px;overflow:hidden;display:flex;flex-direction:column;gap:5px;font-size:11px;line-height:1.4}
+  .log .rd{font-family:"Geist Mono",monospace;font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border-soft);padding-bottom:3px;margin:4px 0 2px}
+  .ln{display:flex;gap:6px}
+  .ln .ic{width:9px;flex:0 0 9px;text-align:center;font-size:9px}
+  .ln.ok{color:var(--success)}
+  .ln.dmg{color:var(--danger)}
+  .ln.cond{color:var(--info)}
+  .ln.roll{color:var(--primary)}
+  .ln .dice{margin-left:auto;font-family:"Geist Mono",monospace;font-size:9px;color:var(--muted);font-variant-numeric:tabular-nums;flex:0 0 auto}
+  .ln .num{font-family:"Geist Mono",monospace;font-variant-numeric:tabular-nums;font-weight:500}
+
+  /* mesa (chat de jugadores) */
+  .mesa{display:flex;flex-direction:column;min-height:0;flex:1}
+  .mesa .list{padding:8px 10px;display:flex;flex-direction:column;gap:8px;overflow:hidden;flex:1}
+  .m{display:flex;gap:7px}
+  .m .ava{width:20px;height:20px;flex:0 0 20px;display:grid;place-items:center;font-size:9px;font-weight:600;border:1px solid var(--border);background:var(--muted-bg)}
+  .m .txt{font-size:11.5px}
+  .m .nm{font-size:9.5px;color:var(--muted);font-family:"Geist Mono",monospace;letter-spacing:.06em;text-transform:uppercase}
+  .m.you .ava{border-color:var(--primary);background:var(--primary);color:#fff}
+  .mesa .inp{display:flex;gap:5px;padding:7px;border-top:1px solid var(--border);background:var(--card)}
+  .mesa .inp .box{flex:1;border:1px solid var(--border);background:var(--bg);padding:5px 7px;font-size:11px;color:var(--muted)}
+  .mesa .inp .go{border:1px solid var(--border);background:var(--muted-bg);padding:0 8px;display:grid;place-items:center;font-size:11px}
+  .solo{font-size:10.5px;color:var(--muted);padding:10px;border-top:1px solid var(--border-soft)}
+
+  /* tablero */
+  .board-wrap{position:relative;flex:1;display:flex;align-items:center;justify-content:center;background:oklch(0.965 0.008 80);padding:16px}
+  .board{display:grid;grid-template-columns:repeat(8,64px);grid-template-rows:repeat(6,64px);border:1px solid var(--border);background:var(--card)}
+  .cell{position:relative;border-right:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft);display:grid;place-items:center;font-family:"Geist Mono",monospace;font-size:8.5px;color:oklch(0.88 0.005 80)}
+  .cell.wall{background:oklch(0.90 0.008 80)}
+  .cell.water{background:oklch(0.93 0.02 230)}
+  .cell:nth-child(8n){border-right:0}
+  .tok{width:42px;height:42px;display:grid;place-items:center;font-size:11px;font-weight:600;border:1px solid var(--border);background:var(--card);position:relative}
+  .tok.ally{border-color:var(--primary);box-shadow:inset 0 -3px 0 var(--primary)}
+  .tok.foe{border-color:var(--danger);color:var(--danger);box-shadow:inset 0 -3px 0 var(--danger)}
+  .tok.act{outline:1px solid var(--primary);outline-offset:2px}
+  .tok .hpmini{position:absolute;left:-2px;right:-2px;bottom:-6px;height:3px;background:var(--muted-bg);border:1px solid var(--border-soft)}
+  .tok .hpmini i{display:block;height:100%;background:var(--success)}
+  .tok.foe .hpmini i{background:var(--danger)}
+  .board-bar{position:absolute;top:10px;left:10px;display:flex;gap:5px}
+  .tool{border:1px solid var(--border);background:var(--card);padding:4px 7px;font-size:10.5px;display:flex;gap:5px;align-items:center}
+  .tool.on{border-color:var(--primary);color:var(--primary);background:var(--primary-soft)}
+  .measure{position:absolute;right:12px;bottom:12px;border:1px solid var(--border);background:var(--card);padding:6px 9px;font-family:"Geist Mono",monospace;font-size:11px}
+  .measure b{font-size:14px}
+
+  .caption{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px;font-size:12.5px;color:var(--fg-soft)}
+  .caption b{font-weight:600;color:var(--fg)}
+  .caption ul{list-style:none;display:flex;flex-direction:column;gap:3px}
+  .caption li::before{content:"·";color:var(--primary);margin-right:6px;font-weight:700}
+  code{font-family:"Geist Mono",monospace;font-size:.92em;background:#e8e3d9;padding:1px 4px}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Combate, registro y tablero</h1>
+  <p class="lead">Las cuatro ideas, puestas en pantalla. Todo lo que ves se puede derivar del estado que el motor ya tiene
+  (<code>combat.combatants[]</code> con <code>initiative</code>, <code>hp</code>, <code>kind</code>) y de los eventos ya emitidos —
+  nada de esto necesita que el LLM invente texto.</p>
+  <div class="rule"></div>
+
+  <!-- ============ 1: HUD ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">1</span>
+      <span class="vtitle">HUD de combate, registro y mesa</span>
+      <span class="vmeta">360px · 3 pestañas nuevas</span>
+    </div>
+    <p class="vnote">El hilo muestra un <b>banner de combate</b> cuando empieza (hoy el único aviso está dentro de la ficha). El HUD ordena la
+    iniciativa <b>sin rotar</b>: el turno activo queda fijo arriba, con el siguiente marcado. Los enemigos van en rojo, solo en el nombre,
+    la barra y el punto — no en toda la fila.</p>
+
+    <div class="device">
+      <div class="hdr">
+        <div class="logo"><span class="die">d20</span>Dungeons</div>
+        <button class="camp">Aguas Quietas <span class="chev">▾</span></button>
+        <span class="spacer"></span>
+        <div class="party"><span class="av on">A</span><span class="av">M</span><span class="av">T</span></div>
+        <div class="prefs"><span>♪</span><span>☾</span><span>⚙</span></div>
+      </div>
+      <div class="body">
+        <div class="chat">
+          <div class="msgs">
+            <div class="turn">
+              <div class="combat-card">
+                <div>
+                  <div class="ttl">Comenzó el combate</div>
+                  <div class="sub">3 enemigos · iniciativa de Alba</div>
+                </div>
+                <span class="spacer"></span>
+                <span class="big">⚔</span>
+              </div>
+            </div>
+            <div class="turn"><div>
+              <div class="who">Dungeon Master</div>
+              <div class="narr">El lobo gira sobre el barro y se te viene encima. Detrás, dos goblins levantan sus arcos.</div>
+              <div class="quote">«¡Alto! —chilla uno—. ¡Esta es nuestra orilla!»</div>
+            </div></div>
+            <div class="turn"><div class="you" style="margin-left:auto;max-width:70%;border:1px solid var(--border);background:var(--card);padding:7px 9px;font-size:12.5px">
+              Ataco al lobo con la daga.
+            </div></div>
+          </div>
+          <div class="composer"><div class="box">¿Qué hacés?</div><div class="send">Enviar</div></div>
+        </div>
+
+        <aside class="hud">
+          <div class="ribbon">
+            <div class="round">
+              <span class="k">Ronda</span><span class="v">2</span>
+              <span class="turn">TU TURNO</span>
+            </div>
+            <div class="init">
+              <div class="unit act ally"><span class="dot ally"></span><span class="nm">Alba</span><span class="hp"><i style="width:82%"></i></span><span class="ini">18</span></div>
+              <div class="unit foe"><span class="dot foe"></span><span class="nm">Goblin arquero</span><span class="hp foe"><i style="width:55%"></i></span><span class="ini">15</span></div>
+              <div class="unit ally next"><span class="dot ally"></span><span class="nm">Miro</span><span class="hp"><i style="width:64%"></i></span><span class="ini">14</span></div>
+              <div class="unit foe"><span class="dot foe"></span><span class="nm">Lobo</span><span class="hp foe low"><i style="width:22%"></i></span><span class="ini">12</span></div>
+              <div class="unit ally"><span class="dot ally"></span><span class="nm">Tessa</span><span class="hp"><i style="width:100%"></i></span><span class="ini">9</span></div>
+              <div class="unit foe dead"><span class="dot foe"></span><span class="nm">Goblin jefe</span><span class="hp foe"><i style="width:0%"></i></span><span class="ini">7</span></div>
+            </div>
+          </div>
+          <div class="tabs"><div class="tab">Ficha</div><div class="tab on">Registro</div><div class="tab">Diario</div><div class="tab">Mesa<span class="n">2</span></div></div>
+          <div class="hud-body">
+            <div class="log">
+              <div class="rd">Ronda 2</div>
+              <div class="ln roll"><span class="ic">◆</span><span>Alba atacó al Lobo con la daga</span><span class="dice">1d20+5 = 18 vs CA 13</span></div>
+              <div class="ln dmg"><span class="ic">✖</span><span>El Lobo recibió <span class="num">9</span> de daño cortante</span></div>
+              <div class="ln ok"><span class="ic">✓</span><span>Alba superó Salvación de Destreza</span><span class="dice">CD 12</span></div>
+              <div class="rd">Ronda 1</div>
+              <div class="ln cond"><span class="ic">●</span><span>Miro recibió Condición: Ardiendo</span></div>
+              <div class="ln dmg"><span class="ic">✖</span><span>Miro recibió <span class="num">4</span> de daño de fuego</span></div>
+              <div class="ln ok"><span class="ic">✓</span><span>Tessa lanzó Curar heridas sobre Miro: <span class="num">+8</span> PG</span></div>
+              <div class="ln dmg"><span class="ic">✖</span><span>Goblin jefe cayó</span></div>
+              <div class="ln cond"><span class="ic">●</span><span>Tessa recibió Condición: Bendecido</span></div>
+              <div class="ln roll"><span class="ic">◆</span><span>El Lobo falló ataque contra Alba</span><span class="dice">1d20+4 = 9 vs CA 15</span></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <div class="caption">
+      <div><b>Qué gana el jugador</b>
+        <ul><li>Sabe de quién es el turno sin abrir nada</li><li>Ve el daño y las condiciones en el momento, con la tirada al lado</li><li>Los enemigos se distinguen por color y por barra, no por leer un nombre</li></ul>
+      </div>
+      <div><b>Qué cuesta</b>
+        <ul><li>Formatear eventos: ya existe el <code>switch</code> de <code>event-toast.ts</code>, se reusa</li><li>Nada de LLM: el texto sale del evento tipado, así que nunca contradice al motor</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 2: TABLERO ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">2</span>
+      <span class="vtitle">Tablero por coordenadas (fase 1: pizarra compartida)</span>
+      <span class="vmeta">pantalla completa · sin reglas</span>
+    </div>
+    <p class="vnote">No entra en 360px: el tablero necesita overlay a pantalla completa. Fase 1 es <b>pizarra</b>: fichas con
+    <code>x,y</code> en el estado, drag de jugadores y DM, y una regla para medir. Sin línea de visión, sin muros, sin plantillas.
+    Fase 2 (validar movimiento contra <code>movementRemaining</code> y alcance de ataques) toca el motor y se decide después de usarlo.</p>
+
+    <div class="device">
+      <div class="hdr">
+        <div class="logo"><span class="die">d20</span>Dungeons</div>
+        <button class="camp">Aguas Quietas <span class="chev">▾</span></button>
+        <span class="spacer"></span>
+        <span class="badge">Tablero · Muelle de Aguas Quietas</span>
+        <div class="prefs"><span>⤢</span><span>✕</span></div>
+      </div>
+      <div class="board-wrap">
+        <div class="board-bar">
+          <span class="tool on">✥ Mover</span><span class="tool">↔ Medir</span><span class="tool">＋</span><span class="tool">－</span>
+        </div>
+        <div class="board">
+          <!-- 8x6 -->
+          <div class="cell">A1</div><div class="cell">B1</div><div class="cell">C1</div><div class="cell">D1</div><div class="cell wall">E1</div><div class="cell wall">F1</div><div class="cell">G1</div><div class="cell">H1</div>
+          <div class="cell">A2</div><div class="cell">B2</div><div class="cell">C2</div><div class="cell">D2</div><div class="cell wall">E2</div><div class="cell">F2</div><div class="cell">G2</div><div class="cell">H2</div>
+          <div class="cell">A3</div><div class="cell">B3</div><div class="cell"><span class="tok ally act">A<i class="hpmini"><i style="width:82%"></i></i></span></div><div class="cell">D3</div><div class="cell">E3</div><div class="cell"><span class="tok foe">G<i class="hpmini"><i style="width:55%"></i></i></span></div><div class="cell">G3</div><div class="cell">H3</div>
+          <div class="cell">A4</div><div class="cell"><span class="tok foe">L<i class="hpmini"><i style="width:22%"></i></i></span></div><div class="cell">C4</div><div class="cell">D4</div><div class="cell">E4</div><div class="cell">F4</div><div class="cell"><span class="tok ally">T</span></div><div class="cell">H4</div>
+          <div class="cell water">A5</div><div class="cell water">B5</div><div class="cell">C5</div><div class="cell"><span class="tok ally">M<i class="hpmini"><i style="width:64%"></i></i></span></div><div class="cell">E5</div><div class="cell">F5</div><div class="cell">G5</div><div class="cell">H5</div>
+          <div class="cell water">A6</div><div class="cell water">B6</div><div class="cell water">C6</div><div class="cell">D6</div><div class="cell">E6</div><div class="cell">F6</div><div class="cell">G6</div><div class="cell">H6</div>
+        </div>
+        <div class="measure">Lobo → Alba <b>3</b> casillas · 4,5 m</div>
+      </div>
+      <div class="composer" style="border-top:1px solid var(--border);padding:7px 10px;display:flex;align-items:center;gap:8px">
+        <span class="badge">Turno de Alba · movimiento 9 m</span>
+        <span class="spacer"></span>
+        <span class="tool">Cerrar tablero</span>
+      </div>
+    </div>
+
+    <div class="caption">
+      <div><b>Lo que sí resuelve</b>
+        <ul><li>"¿Dónde estoy yo y dónde el lobo?" — el pedido real detrás de "tablero"</li><li>Sirve aunque el DM sea LLM: la posición se le pasa como texto corto</li><li><code>speed</code> y <code>movementRemaining</code> ya existen en el combatiente</li></ul>
+      </div>
+      <div><b>Lo que no entra</b>
+        <ul><li>Muros, visión, niebla, plantillas de área: eso es un VTT (Foundry), no este producto</li><li>Validar cada paso contra el motor: fase 2, y solo si fase 1 se usa</li><li>Tablero dentro del HUD de 360px: no hay lugar</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="rule"></div>
+  <p class="lead"><b>Orden que propongo:</b> registro natural (barato y vistoso) → combate en el HUD → tablero fase 1 → chat de mesa.
+  El chat de grupo es el único que necesita infraestructura nueva (persistencia + tiempo real) y el que menos cambia la partida.</p>
+  <div class="rule"></div>
+
+  <!-- ============ 3: MESA ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">3</span>
+      <span class="vtitle">Pestaña "Mesa": chat solo de jugadores</span>
+      <span class="vmeta">360px · requiere 2+ humanos</span>
+    </div>
+    <p class="vnote">Lo importante del diseño: <b>nunca comparte el composer del DM</b>. Un mensaje para la mesa no puede terminar
+    en el prompt del LLM, ni al revés. Por eso va como pestaña con su propio input, y solo se muestra cuando hay más de un humano
+    en la sala (en solitario no existe).</p>
+
+    <div class="device" style="height:420px;max-width:460px">
+      <div class="hdr">
+        <div class="logo"><span class="die">d20</span>Aguas Quietas</div>
+        <span class="spacer"></span>
+        <div class="party"><span class="av on">A</span><span class="av">M</span><span class="av">T</span></div>
+      </div>
+      <div class="tabs"><div class="tab">Ficha</div><div class="tab">Registro</div><div class="tab">Diario</div><div class="tab on">Mesa<span class="n">2</span></div></div>
+      <div class="hud-body">
+        <div class="mesa">
+          <div class="list">
+            <div class="m"><span class="ava">M</span><div><div class="nm">Miro</div><div class="txt">Pará, ¿el lobo está a 3 o a 4? No me cierra el mapa.</div></div></div>
+            <div class="m"><span class="ava">T</span><div><div class="nm">Tessa</div><div class="txt">3. Pero tirá vos, yo estoy curando.</div></div></div>
+            <div class="m you"><span class="ava">A</span><div><div class="nm">Alba</div><div class="txt">Ya tiré, 18. Le entro.</div></div></div>
+            <div class="m"><span class="ava">M</span><div><div class="nm">Miro</div><div class="txt">Dale. Después me pasás la poción 🙏</div></div></div>
+          </div>
+          <div class="inp"><div class="box">Mensaje para la mesa…</div><div class="go">↵</div></div>
+          <div class="solo">El DM no lee este canal · se guarda en la campaña</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="caption">
+      <div><b>Lo que sí</b>
+        <ul><li>Reemplaza a Discord para el "che, ¿te quedan hechizos?"</li><li>Historial persistido: si entrás después, leés lo que pasó</li><li>El DM no lo ve, así que no contamina la ficción</li></ul>
+      </div>
+      <div><b>Lo que no</b>
+        <ul><li>En solitario no existe: no hay a quién hablarle</li><li>No reemplaza voz: para partidas largas Discord sigue ganando</li><li>Necesita transporte en tiempo real: es el único de los cuatro con infra nueva</li></ul>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

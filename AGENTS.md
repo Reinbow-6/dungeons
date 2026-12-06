@@ -30,6 +30,7 @@ Este documento define las invariantes técnicas y convenciones de trabajo para e
 
 ## 2. Convenciones de UI/UX y Frontend
 
+- **Contrato visual:** [DESIGN.md](DESIGN.md) es la fuente de verdad de tipografía, escala, color, geometría, motion y copy. Leerlo antes de tocar cualquier componente; este apartado solo resume lo estructural.
 - **Geometría arquitectónica recta:** `--radius: 0rem` en `apps/web/app/globals.css` y `rounded-none` en componentes, botones, tarjetas, modales, inputs y toasts, con bordes finos de `1px`. Única excepción permitida: micro-indicadores de estado circulares mínimos (`size-1.5` en pulso en vivo/grabación o el toggle de burbuja de avatares).
 - **Shell unificado:** Un único `<header>` (`44px`) en `apps/web/components/chat.tsx` sin cabeceras ni footers duplicados; `CampaignSidebar` como drawer hamburguesa modal (`@base-ui/react/dialog`) en todos los tamaños de pantalla, `WelcomeScreen` multipaso sin chatbox cuando `messages.length === 0`, y `GameSidebar` como HUD derecho colapsable (`Ficha | Diario`, más `Log` opcional en modo desarrollador) acoplado en `lg+` y overlay drawer bajo `1024px`.
 - **Reglas estrictas de React / ESLint:**
