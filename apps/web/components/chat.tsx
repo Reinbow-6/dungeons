@@ -1331,7 +1331,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         actorId?: string
         skill?: string
         dc?: number
-        purpose?: "check" | "investigate" | "save" | "attack"
+        purpose?: "check" | "investigate" | "save" | "attack" | "initiative" | "damage"
       },
       reason: "cancelled" | "timeout"
     ) => {

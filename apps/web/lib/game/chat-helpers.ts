@@ -219,7 +219,7 @@ export function buildCancelledDeclareCheckOutput(params: {
   checkId: string;
   skill?: string;
   dc?: number;
-  purpose?: "check" | "investigate" | "save" | "attack";
+  purpose?: "check" | "investigate" | "save" | "attack" | "initiative" | "damage";
   reason: DeclareCheckCancelReason;
   messageEs?: string;
 }): DeclareCheckToolOutput {
