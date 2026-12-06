@@ -1,8 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import {
   advanceCombatTurn,
   declareCheck,
   resolveCombatAttack,
+  resolveDamageRoll,
+  resolveInitiativeRoll,
   resolveInvestigate,
   resolveSave,
 } from "@dungeons/rules";
@@ -25,14 +27,19 @@ const DeclareCheckHttpSchema = z.object({
   sceneId: z.string().min(1),
   actorId: z.string().min(1),
   skill: z.string().min(1).optional(),
-  purpose: z.enum(["check", "investigate", "save", "attack"]).optional(),
+  purpose: z
+    .enum(["check", "investigate", "save", "attack", "initiative", "damage"])
+    .optional(),
   targetId: z.string().min(1).optional(),
   attackId: z.string().min(1).optional(),
+  diceExpression: z.string().min(1).optional(),
+  damageType: z.string().min(1).optional(),
   actionCost: z.enum(["action", "bonus_action", "reaction", "free"]).optional(),
   dc: z.number().int().min(1).max(40).optional(),
   dcRef: z.string().min(1).optional(),
   declaredTotal: z.number().int().optional(),
-  dieResults: z.array(z.number()),
+  dieResults: z.array(z.number()).optional(),
+  autoRoll: z.boolean().optional(),
   bonusDieRoll: z.number().int().min(1).max(12).optional(),
   damageDieResults: z.array(z.number().int().min(1).max(100)).optional(),
   mode: z.enum(["normal", "advantage", "disadvantage"]).optional(),
@@ -110,13 +117,25 @@ export async function POST(req: Request) {
     }
 
     const actor = loaded.state.characters[parsed.data.actorId];
-    if (actor?.rollAuthority === "engine-rolled") {
+    const isAutoRoll = Boolean(parsed.data.autoRoll);
+    if (actor?.rollAuthority === "engine-rolled" && !isAutoRoll) {
       return Response.json(
         {
           ok: false,
           code: "WRONG_MODE",
           messageEs:
             "Este personaje usa tiradas del motor: usá resolve_check en lugar de declare_check.",
+        },
+        { status: 422 },
+      );
+    }
+    if (actor?.rollAuthority === "player-declared" && isAutoRoll) {
+      return Response.json(
+        {
+          ok: false,
+          code: "WRONG_MODE",
+          messageEs:
+            "Este personaje usa dados físicos (player-declared): ingresá los valores de los dados manualmente.",
         },
         { status: 422 },
       );
@@ -129,17 +148,38 @@ export async function POST(req: Request) {
       purpose,
       targetId,
       attackId,
+      diceExpression,
+      damageType,
       actionCost,
       dc,
       dcRef,
       declaredTotal,
-      dieResults,
+      dieResults: rawDieResults,
       bonusDieRoll,
       damageDieResults,
       mode,
       checkId,
     } = parsed.data;
-    const skill = rawSkill ?? (purpose === "attack" ? "attack" : "");
+    const dieResults = rawDieResults ?? [];
+    if (!isAutoRoll && dieResults.length === 0) {
+      return Response.json(
+        {
+          ok: false,
+          code: "INVALID_INPUT",
+          messageEs: "Debés ingresar al menos un resultado de dado.",
+        },
+        { status: 400 },
+      );
+    }
+    const skill =
+      rawSkill ??
+      (purpose === "attack"
+        ? "attack"
+        : purpose === "initiative"
+          ? "initiative"
+          : purpose === "damage"
+            ? "damage"
+            : "");
     if (!skill) {
       return Response.json(
         {
@@ -152,13 +192,238 @@ export async function POST(req: Request) {
     }
 
     const resolverCtx = {
-      rng: {
-        next: () => 0.5,
-        nextInt: (min: number) => min,
-      },
+      rng: isAutoRoll
+        ? {
+            next: () => randomInt(0, 1_000_000) / 1_000_000,
+            nextInt: (min: number, max: number) => randomInt(min, max + 1),
+          }
+        : {
+            next: () => 0.5,
+            nextInt: (min: number) => min,
+          },
       createId: () => randomUUID(),
       now: () => new Date().toISOString(),
     };
+
+    if (purpose === "initiative") {
+      const initRes = resolveInitiativeRoll(
+        loaded.state,
+        {
+          sceneId,
+          actorId,
+          ...(mode ? { mode } : {}),
+          ...(!isAutoRoll
+            ? {
+                declared: {
+                  dieResults,
+                  ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+                },
+              }
+            : {}),
+          ...(checkId ? { checkId } : {}),
+        },
+        resolverCtx,
+      );
+
+      if (!initRes.ok) {
+        return Response.json(
+          {
+            ok: false,
+            code: initRes.code,
+            messageEs: initRes.messageEs,
+          },
+          { status: 422 },
+        );
+      }
+
+      let authoritativeState = initRes.nextState;
+      try {
+        const outcome = await commitEventWithRetry({
+          store,
+          campaignId: loaded.campaignId,
+          sessionId: loaded.sessionId,
+          guestId: guest.guestId,
+          event: initRes.event,
+          nextState: initRes.nextState,
+          expectedSeq: loaded.logHeadSeq,
+        });
+        if (outcome.reloaded) {
+          authoritativeState = outcome.state;
+        }
+      } catch (err) {
+        if (isStaleSeqError(err)) {
+          return Response.json(
+            {
+              ok: false,
+              code: "STALE_SEQ",
+              messageEs:
+                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+
+      const initResultPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "initiative" as const,
+        checkId: initRes.checkId,
+        skill: "initiative",
+        dc: 0,
+        declaredTotal: initRes.total,
+        dieResults: initRes.rolls,
+        naturalRoll: initRes.naturalRoll,
+        expectedModifier: initRes.modifier,
+        ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+        success: true,
+        margin: initRes.total,
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(
+            loaded.campaignId,
+            checkId,
+            initResultPayload,
+          );
+        } catch {
+          // Non-fatal shared message patch
+        }
+      }
+
+      const headers = new Headers();
+      if (guest.setCookieHeader) {
+        headers.set("Set-Cookie", guest.setCookieHeader);
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          result: initResultPayload,
+          state: authoritativeState,
+          event: initRes.event,
+        },
+        { status: 200, headers },
+      );
+    }
+
+    if (purpose === "damage") {
+      const effectiveTargetId = targetId ?? actorId;
+      if (!diceExpression) {
+        return Response.json(
+          {
+            ok: false,
+            code: "INVALID_INPUT",
+            messageEs: "Falta indicar `diceExpression` (ej. '1d8+3') para la tirada de daño.",
+          },
+          { status: 400 },
+        );
+      }
+
+      const dmgRes = resolveDamageRoll(
+        loaded.state,
+        {
+          sceneId,
+          sourceActorId: actorId,
+          targetActorId: effectiveTargetId,
+          diceExpression,
+          ...(damageType ? { damageType } : {}),
+          ...(!isAutoRoll ? { declared: { dieResults } } : {}),
+        },
+        resolverCtx,
+      );
+
+      if (!dmgRes.ok) {
+        return Response.json(
+          {
+            ok: false,
+            code: dmgRes.code,
+            messageEs: dmgRes.messageEs,
+          },
+          { status: 422 },
+        );
+      }
+
+      let authoritativeState = dmgRes.nextState;
+      try {
+        const outcome = await commitEventWithRetry({
+          store,
+          campaignId: loaded.campaignId,
+          sessionId: loaded.sessionId,
+          guestId: guest.guestId,
+          event: dmgRes.event,
+          nextState: dmgRes.nextState,
+          expectedSeq: loaded.logHeadSeq,
+        });
+        if (outcome.reloaded) {
+          authoritativeState = outcome.state;
+        }
+      } catch (err) {
+        if (isStaleSeqError(err)) {
+          return Response.json(
+            {
+              ok: false,
+              code: "STALE_SEQ",
+              messageEs:
+                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+
+      const targetChar = loaded.state.characters[effectiveTargetId];
+      const dmgResultPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "damage" as const,
+        checkId: checkId ?? dmgRes.event.id,
+        skill: "damage",
+        diceExpression,
+        dc: 0,
+        declaredTotal: dmgRes.damageRolled,
+        dieResults: dmgRes.rolls,
+        naturalRoll: dmgRes.rolls.reduce((a, b) => a + b, 0),
+        expectedModifier: dmgRes.modifier,
+        success: true,
+        margin: dmgRes.damageApplied,
+        targetId: effectiveTargetId,
+        targetName: targetChar?.name ?? effectiveTargetId,
+        damageApplied: dmgRes.damageApplied,
+        damageType: damageType ?? undefined,
+        damageRolls: dmgRes.rolls,
+        targetHpAfter: dmgRes.hpAfter,
+        targetDefeated: dmgRes.hpAfter <= 0,
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(
+            loaded.campaignId,
+            checkId,
+            dmgResultPayload,
+          );
+        } catch {
+          // Non-fatal shared message patch
+        }
+      }
+
+      const headers = new Headers();
+      if (guest.setCookieHeader) {
+        headers.set("Set-Cookie", guest.setCookieHeader);
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          result: dmgResultPayload,
+          state: authoritativeState,
+          event: dmgRes.event,
+        },
+        { status: 200, headers },
+      );
+    }
 
     if (purpose === "attack") {
       if (!targetId) {
@@ -353,11 +618,15 @@ export async function POST(req: Request) {
           ...(dc !== undefined ? { dc } : {}),
           ...(dcRef ? { dcRef } : {}),
           ...(mode ? { mode } : {}),
-          declared: {
-            dieResults,
-            ...(declaredTotal !== undefined ? { declaredTotal } : {}),
-            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-          },
+          ...(!isAutoRoll
+            ? {
+                declared: {
+                  dieResults,
+                  ...(declaredTotal !== undefined ? { declaredTotal } : {}),
+                  ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+                },
+              }
+            : {}),
           ...(checkId ? { checkId } : {}),
         },
         resolverCtx,

@@ -1972,6 +1972,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           onUpdateMemoryFact={isHost ? handleUpdateMemoryFact : undefined}
           onDeleteMemoryFact={isHost ? handleDeleteMemoryFact : undefined}
           onUpdateNpc={isHost ? handleUpdateNpc : undefined}
+          onManualRollResolved={(nextState, event) => {
+            setGameState(nextState)
+            setEvents((prev) => [...prev, event])
+          }}
         />
       </div>
 
@@ -1990,6 +1994,35 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         onKickMember={handleKickMember}
         onLeaveRoom={handleLeaveRoom}
         onRemoveQueuedEntry={handleRemoveQueuedAction}
+        availableModels={models.map((m) => ({ id: m.id, label: m.name }))}
+        currentModelId={effectiveModel}
+        currentReasoningEffort={settings.reasoningEffort}
+        currentRollMode={
+          Object.values(gameState?.characters ?? {}).some(
+            (c) => c.rollAuthority === "player-declared"
+          )
+            ? "hybrid"
+            : "digital"
+        }
+        onUpdateRoomSettings={async (patch) => {
+          if (!campaignId) return
+          const res = await fetch("/api/game/rooms", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "set_settings",
+              campaignId,
+              ...patch,
+            }),
+          })
+          const data = (await res.json()) as { ok?: boolean; room?: typeof roomState }
+          if (res.ok && data.ok && data.room) {
+            setRoomState(data.room)
+          }
+          if (patch.rollMode) {
+            await handleToggleMode(patch.rollMode)
+          }
+        }}
       />
 
       <JoinRoomDialog

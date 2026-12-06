@@ -54,6 +54,11 @@ export const campaigns = pgTable(
     roomCode: text("room_code"),
     roomChannelSecret: text("room_channel_secret"),
     roomPaused: boolean("room_paused").notNull().default(false),
+    roomSettings: jsonb("room_settings").$type<{
+      modelId: string | null;
+      reasoningEffort: string | null;
+      rollMode: "digital" | "hybrid";
+    } | null>(),
     turnLockOwnerGuestId: text("turn_lock_owner_guest_id"),
     turnLockActorId: text("turn_lock_actor_id"),
     turnLockExpiresAt: timestamp("turn_lock_expires_at", {

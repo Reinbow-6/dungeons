@@ -21,8 +21,10 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
 import {
+  DEFAULT_ROOM_SETTINGS,
   formatRoomCodeInput,
   isCampaignHost,
+  type RoomSettings,
   type RoomState,
 } from "@/lib/game/permissions"
 import { cn } from "@/lib/utils"
@@ -42,6 +44,11 @@ export function RoomManageDialog({
   onKickMember,
   onLeaveRoom,
   onRemoveQueuedEntry,
+  availableModels = [],
+  currentModelId,
+  currentReasoningEffort,
+  currentRollMode,
+  onUpdateRoomSettings,
 }: {
   open: boolean
   onClose: () => void
@@ -60,6 +67,11 @@ export function RoomManageDialog({
   onKickMember: (memberId: string) => Promise<void>
   onLeaveRoom: () => Promise<void>
   onRemoveQueuedEntry?: (entryId: string) => Promise<void>
+  availableModels?: Array<{ id: string; label: string }>
+  currentModelId?: string
+  currentReasoningEffort?: string
+  currentRollMode?: "digital" | "hybrid"
+  onUpdateRoomSettings?: (patch: Partial<RoomSettings>) => Promise<void>
 }) {
   const { playSound } = useSensoryUI()
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
@@ -165,6 +177,116 @@ export function RoomManageDialog({
           </div>
 
           <div className="flex flex-col gap-4 overflow-y-auto p-4">
+            {/* Reglas de sala: modelo, razonamiento y modo */}
+            <section
+              aria-label="Configuración de sala"
+              className="flex flex-col gap-2.5 rounded-none border border-border bg-background/60 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                  Reglas de sala
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {isHost ? "Control de anfitrión" : "Fijado por el anfitrión"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] text-muted-foreground">
+                    Modelo
+                  </span>
+                  <select
+                    aria-label="Modelo de la sala"
+                    disabled={!isHost || !onUpdateRoomSettings || busyAction !== null}
+                    value={
+                      room?.settings?.modelId ??
+                      currentModelId ??
+                      availableModels[0]?.id ??
+                      ""
+                    }
+                    onChange={(e) => {
+                      const nextModel = e.target.value || null
+                      if (onUpdateRoomSettings) {
+                        void runBusy("settings-model", () =>
+                          onUpdateRoomSettings({ modelId: nextModel })
+                        )
+                      }
+                    }}
+                    className="h-8 rounded-none border border-input bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {availableModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                    {availableModels.length === 0 && (
+                      <option value={room?.settings?.modelId ?? currentModelId ?? ""}>
+                        {room?.settings?.modelId ?? currentModelId ?? "Predeterminado"}
+                      </option>
+                    )}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] text-muted-foreground">
+                    Razonamiento
+                  </span>
+                  <select
+                    aria-label="Razonamiento de la sala"
+                    disabled={!isHost || !onUpdateRoomSettings || busyAction !== null}
+                    value={
+                      room?.settings?.reasoningEffort ??
+                      currentReasoningEffort ??
+                      "none"
+                    }
+                    onChange={(e) => {
+                      const nextReasoning = e.target.value || "none"
+                      if (onUpdateRoomSettings) {
+                        void runBusy("settings-reasoning", () =>
+                          onUpdateRoomSettings({ reasoningEffort: nextReasoning })
+                        )
+                      }
+                    }}
+                    className="h-8 rounded-none border border-input bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <option value="none">Desactivado</option>
+                    <option value="low">Bajo</option>
+                    <option value="medium">Medio</option>
+                    <option value="high">Alto</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] text-muted-foreground">
+                    Modo de tiradas
+                  </span>
+                  <select
+                    aria-label="Modo de tiradas de la sala"
+                    disabled={!isHost || !onUpdateRoomSettings || busyAction !== null}
+                    value={
+                      room?.settings?.rollMode ??
+                      currentRollMode ??
+                      DEFAULT_ROOM_SETTINGS.rollMode
+                    }
+                    onChange={(e) => {
+                      const nextMode =
+                        e.target.value === "hybrid" ? "hybrid" : "digital"
+                      if (onUpdateRoomSettings) {
+                        void runBusy("settings-mode", () =>
+                          onUpdateRoomSettings({ rollMode: nextMode })
+                        )
+                      }
+                    }}
+                    className="h-8 rounded-none border border-input bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <option value="digital">Digital</option>
+                    <option value="hybrid">Híbrido</option>
+                  </select>
+                </label>
+              </div>
+            </section>
+
             {/* Código de sala */}
             <section className="flex flex-col gap-2.5 rounded-none border border-border bg-background/60 p-3">
               <div className="flex items-center justify-between gap-2">
