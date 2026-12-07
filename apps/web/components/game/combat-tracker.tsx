@@ -3,12 +3,15 @@
 import { getEffectiveAc, type Combatant, type CombatState } from "@dungeons/rules";
 import { ChevronRight, Shield, Skull, Swords } from "lucide-react";
 
-function getHpBarColor(current: number, max: number): string {
-  if (current <= 0) return "bg-destructive";
-  const ratio = max > 0 ? current / max : 0;
-  if (ratio > 0.5) return "bg-emerald-500";
-  if (ratio > 0.25) return "bg-amber-500";
-  return "bg-rose-500";
+import { findNextCombatantIndex } from "@/components/game/combat-ribbon";
+
+function getHpBarColor(c: Combatant): string {
+  if (c.kind === "enemy") return "bg-destructive";
+  if (c.hp.current <= 0) return "bg-destructive";
+  const ratio = c.hp.max > 0 ? c.hp.current / c.hp.max : 0;
+  if (ratio > 0.5) return "bg-success";
+  if (ratio > 0.25) return "bg-primary";
+  return "bg-destructive";
 }
 
 function getKindBadge(kind: Combatant["kind"]): {
@@ -18,28 +21,24 @@ function getKindBadge(kind: Combatant["kind"]): {
   if (kind === "pc") {
     return {
       label: "PJ",
-      className:
-        "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
+      className: "border-primary/40 bg-primary/10 text-primary",
     };
   }
   if (kind === "ally") {
     return {
       label: "Aliado",
-      className:
-        "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+      className: "border-success/40 bg-success/10 text-success",
     };
   }
   if (kind === "neutral") {
     return {
       label: "Neutral",
-      className:
-        "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+      className: "border-border bg-muted text-muted-foreground",
     };
   }
   return {
     label: "Enemigo",
-    className:
-      "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30",
+    className: "border-border bg-background text-destructive",
   };
 }
 
@@ -57,16 +56,17 @@ export function CombatTracker({
   }
 
   const activeCombatant = combat.combatants[combat.turnIndex];
+  const nextIndex = findNextCombatantIndex(combat);
 
   return (
     <section
       aria-label="Rastreador de combate"
-      className="flex flex-col gap-2.5 rounded-none border border-rose-500/35 border-l-2 border-l-rose-500 bg-card/90 p-3"
+      className="flex flex-col gap-2.5 rounded-none border border-border border-l-2 border-l-destructive bg-card p-3"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex items-center gap-1.5">
-          <Swords className="size-3.5 text-rose-600 dark:text-rose-400" />
-          <h3 className="text-sm font-semibold">Combate activo</h3>
+          <Swords className="size-3.5 text-destructive" />
+          <h3 className="font-serif text-sm font-semibold tracking-tight">Combate activo</h3>
         </div>
         <div className="flex items-center gap-1.5">
           {onNextTurn && (
@@ -80,7 +80,7 @@ export function CombatTracker({
               {advancingTurn ? "Pasando…" : "Pasar turno"}
             </button>
           )}
-          <span className="rounded-none border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+          <span className="rounded-none border border-border bg-muted px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-foreground">
             Ronda {combat.round}
           </span>
         </div>
@@ -139,6 +139,8 @@ export function CombatTracker({
       <ul className="flex flex-col gap-1.5">
         {combat.combatants.map((c, idx) => {
           const isCurrentTurn = idx === combat.turnIndex && !c.defeated;
+          const isNextTurn = idx === nextIndex && !c.defeated;
+          const isEnemy = c.kind === "enemy";
           const hpPercent =
             c.hp.max > 0
               ? Math.max(0, Math.min(100, Math.round((c.hp.current / c.hp.max) * 100)))
@@ -159,7 +161,7 @@ export function CombatTracker({
               className={[
                 "flex flex-col gap-1.5 rounded-none border px-2.5 py-2 transition-colors",
                 isCurrentTurn
-                  ? "border-primary/60 border-l-2 border-l-primary bg-primary/5"
+                  ? "border-primary/40 border-l-2 border-l-primary bg-primary/[0.06] dark:bg-primary/[0.14]"
                   : "border-border bg-muted/20",
                 c.defeated ? "opacity-60" : "",
               ].join(" ")}
@@ -167,15 +169,25 @@ export function CombatTracker({
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span
-                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-none border border-border bg-muted font-mono text-[10px] font-semibold"
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-none border border-border bg-muted font-mono text-[10px] font-semibold tabular-nums"
                     title={`Iniciativa ${c.initiative}`}
                   >
                     {c.initiative}
                   </span>
+                  {isEnemy && !c.defeated && (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-destructive"
+                    />
+                  )}
                   <span
                     className={[
                       "truncate font-medium",
-                      c.defeated ? "line-through text-muted-foreground" : "",
+                      c.defeated
+                        ? "line-through text-muted-foreground"
+                        : isEnemy
+                          ? "text-destructive"
+                          : "text-foreground",
                     ].join(" ")}
                   >
                     {c.name}
@@ -193,8 +205,13 @@ export function CombatTracker({
                       Turno
                     </span>
                   )}
+                  {isNextTurn && (
+                    <span className="rounded-none border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      Siguiente
+                    </span>
+                  )}
                   {c.defeated && (
-                    <span className="inline-flex items-center gap-0.5 rounded-none border border-destructive/30 bg-destructive/15 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
+                    <span className="inline-flex items-center gap-0.5 rounded-none border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
                       <Skull className="size-2.5" />
                       Derrotado
                     </span>
@@ -205,11 +222,11 @@ export function CombatTracker({
               <div className="flex items-center gap-2">
                 <div className="h-1.5 flex-1 overflow-hidden rounded-none bg-muted">
                   <div
-                    className={`h-full rounded-none transition-all ${getHpBarColor(c.hp.current, c.hp.max)}`}
+                    className={`h-full rounded-none transition-all ${getHpBarColor(c)}`}
                     style={{ width: `${hpPercent}%` }}
                   />
                 </div>
-                <span className="shrink-0 font-mono text-[11px] font-medium">
+                <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums">
                   {c.hp.current}/{c.hp.max} PG
                 </span>
                 <span

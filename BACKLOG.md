@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-06** — cierra decisiones de Tanda 1 (`SYS-01` = *Dice*, `FEA-01` solo dados), retira `BUG-05` y `FEA-03`, y marca `UI-05` como `hecho`.
+Última actualización: **2026-12-06** — cierra Tanda 2 completa (`HUD-01`, `HUD-02`, `UI-03` variante A+C, `UI-04` y presencia en UI de `UI-05`).
 
 ---
 
@@ -122,37 +122,32 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
 ## Tanda 2 — HUD y navegación
 
-### HUD-01 · Registro de eventos en lenguaje natural
-- **Evidencia:** `apps/web/lib/game/event-toast.ts` ya traduce ~25 tipos de evento a frases
-  (`formatGameEventToast`). No hay vista de historial.
+### HUD-01 · Registro de eventos en lenguaje natural · `hecho`
+- **Evidencia:** `apps/web/lib/game/event-description.ts`, `apps/web/lib/game/event-toast.ts` y `apps/web/components/game/event-log.tsx`.
 - **Qué hacer:** extraer `describeGameEvent(event) → {texto, tono}` a un módulo compartido; usarlo
   en los toasts y en un `<EventLog>` nuevo. Filtra `visibility !== "public"`.
 - **Aceptación:** pestaña Registro agrupada por ronda, con color por tono (éxito/daño/condición/
   tirada) y la tirada al costado. Snapshot con 10 eventos reales. **Nunca texto generado por LLM.**
 - **Tamaño:** S–M.
 
-### HUD-02 · Combate visible: ribbon de iniciativa + banner
-- **Evidencia:** `CombatState` (`types.ts:388`) tiene `round`, `turnIndex`, `combatants[]` con
-  `initiative`, `hp`, `kind`. Hoy el único indicador está dentro de la ficha.
+### HUD-02 · Combate visible: ribbon de iniciativa + banner · `hecho`
+- **Evidencia:** `apps/web/components/game/combat-ribbon.tsx` (`CombatRibbon` + `CombatStartBanner`) y `apps/web/components/chat-message.tsx`.
 - **Qué hacer:** ribbon arriba del HUD con orden **fijo** por iniciativa (no rotar), activo
   destacado + "siguiente" marcado; enemigos en rojo solo en nombre/punto/barra; banner
   "Comenzó el combate" en el hilo.
 - **Aceptación:** en combate, el turno activo y los PG de cada enemigo se leen sin abrir la ficha.
 - **Tamaño:** M.
 
-### UI-03 · Reestructuración de navegación (A/B/C elegida)
-- **Evidencia:** `chat.tsx` maneja `sidebarOpen`, `campaignSidebarOpen`, `partyHudOpen`;
-  `CampaignSidebar` y `SettingsPanel` son dos drawers idénticos por la izquierda.
+### UI-03 · Reestructuración de navegación (variante A+C) · `hecho`
+- **Evidencia:** `apps/web/components/game/campaign-selector.tsx`, `apps/web/components/game/chat-header.tsx`, `apps/web/components/settings-panel.tsx` (modal centrado), `apps/web/components/chat.tsx` (sin `CampaignSidebar` ni `PartyHud` flotante).
 - **Qué hacer:** según la variante elegida en `docs/design-audit-2026-12-05/mockup-navegacion.html`:
   selector de campaña en el header, ajustes como modal centrado, party dentro del HUD, borrar el
   drawer de campañas. **Tamaño:** L.
 
-### UI-04 · "Usuario está escribiendo…" **en partida**
+### UI-04 · "Usuario está escribiendo…" **en partida** · `hecho`
 - **Definición del dueño:** en la mesa, no en un chat. Mismo lenguaje visual que el estado del
   narrador: quién está escribiendo, junto a su nombre/avatar en el HUD.
-- **Viabilidad: sí, y es barato.** `hooks/use-room-sync.ts:188-233` ya abre un canal Supabase
-  Realtime por sala con **broadcast** (`notifyPeers`) y **presence** (`channel.track`,
-  `presenceState`). No hace falta infraestructura nueva ni tabla.
+- **Evidencia:** `apps/web/lib/game/typing-presence.ts`, `apps/web/hooks/use-room-sync.ts`, `apps/web/components/prompt-form.tsx`, `CombatRibbon`, `GameSidebar` y `ChatHeader`.
 - **Qué hacer:** evento `typing` por el mismo canal, throttle 2 s, expira a los 5 s sin renovarse; se
   pinta junto al actor en el ribbon y en la lista de party. Solo con 2+ humanos (en local no aplica).
 - **Aceptación:** dos pestañas en la misma sala: escribir en una muestra "Miro está escribiendo…" en
@@ -165,8 +160,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 - **Alcance:** 8 escuelas × 3 tipos de efecto → set ≤ 24 íconos, más un glifo de tipo
   (ataque / salvación / utilidad). Avatares = inicial + color determinístico por id, con imagen
   opcional para PJ y PNJ de memoria.
-- **Qué hacer:** `<SpellIcon school type />` y `<Avatar id name src? />`; la reestructuración visual
-  que los hospeda va con UI-03, no antes.
+- **Evidencia:** `spell-icons.tsx`, `die-icon.tsx` y `avatar.tsx` integrados en `ChatHeader`, `GameSidebar`, `CharacterSheetDialog`, `CombatRibbon`, `EventLog`, `HybridCheckCard`, `PromptForm`, `ToolParts` y `ChatMessage`.
 - **Aceptación:** cualquier conjuro del catálogo resuelve ícono sin asset faltante; un PJ sin imagen
   muestra inicial + color estable entre sesiones. **Tamaño:** M (íconos) + S (avatar) + L (reestructuración).
 

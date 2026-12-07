@@ -1,3 +1,5 @@
+import { CORE_SPELLS_521 } from "@dungeons/rules";
+import { getSpell } from "@dungeons/srd";
 import type { SVGProps } from "react";
 
 import { cn } from "@/lib/utils";
@@ -191,6 +193,139 @@ export function SpellSchoolIcon({ school, ...props }: SpellSchoolIconProps) {
 
 export interface SpellEffectIconProps extends SVGProps<SVGSVGElement> {
   effect: SpellEffectType;
+}
+
+export const SPELL_SCHOOL_LABELS_ES: Record<SpellSchool, string> = {
+  abjuration: "Abjuración",
+  conjuration: "Conjuración",
+  divination: "Adivinación",
+  enchantment: "Encantamiento",
+  evocation: "Evocación",
+  illusion: "Ilusión",
+  necromancy: "Nigromancia",
+  transmutation: "Transmutación",
+};
+
+const VALID_SCHOOLS = new Set<string>(SPELL_SCHOOLS);
+const VALID_EFFECTS = new Set<string>(SPELL_EFFECT_TYPES);
+
+const BUFF_SPELL_SLUGS = new Set([
+  "aid",
+  "barkskin",
+  "beacon-of-hope",
+  "bless",
+  "blur",
+  "death-ward",
+  "enhance-ability",
+  "false-life",
+  "fly",
+  "freedom-of-movement",
+  "guidance",
+  "haste",
+  "heroism",
+  "invisibility",
+  "longstrider",
+  "mage-armor",
+  "mirror-image",
+  "pass-without-trace",
+  "protection-from-energy",
+  "protection-from-evil-and-good",
+  "resistance",
+  "sanctuary",
+  "shield",
+  "shield-of-faith",
+  "stoneskin",
+  "true-strike",
+]);
+
+const HEAL_KEYWORD_RE =
+  /\b(cure|heal|healing|restoration|revivify|regenerate|spare the dying|prayer of healing|mass healing)\b/i;
+
+export interface ResolvedSpellIconMeta {
+  school: SpellSchool;
+  effect: SpellEffectType;
+  schoolLabelEs: string;
+}
+
+/**
+ * Resolves a deterministic school + effect icon pair for any spell slug in
+ * CORE_SPELLS_521 or the SRD catalog, with safe fallbacks so no asset is missing.
+ */
+export function resolveSpellIconMeta(slug: string): ResolvedSpellIconMeta {
+  const normalized = slug.trim().toLowerCase();
+  const spec = CORE_SPELLS_521[normalized];
+  const srd = getSpell(normalized);
+
+  const rawSchool = srd?.school?.trim().toLowerCase();
+  let school: SpellSchool;
+  if (rawSchool && VALID_SCHOOLS.has(rawSchool)) {
+    school = rawSchool as SpellSchool;
+  } else if (spec?.kind === "utility") {
+    school = "transmutation";
+  } else {
+    school = "evocation";
+  }
+
+  const rawDamage = (spec?.damageType ?? srd?.damageType ?? "")
+    .trim()
+    .toLowerCase();
+  let effect: SpellEffectType;
+  if (rawDamage && VALID_EFFECTS.has(rawDamage)) {
+    effect = rawDamage as SpellEffectType;
+  } else if (
+    spec?.kind === "heal" ||
+    (srd && HEAL_KEYWORD_RE.test(srd.name))
+  ) {
+    effect = "heal";
+  } else if (spec?.appliedConditionOnFail) {
+    effect = "debuff";
+  } else if (BUFF_SPELL_SLUGS.has(normalized) || school === "abjuration") {
+    effect = "buff";
+  } else if (school === "enchantment" || school === "necromancy") {
+    effect = "debuff";
+  } else {
+    effect = "utility";
+  }
+
+  return {
+    school,
+    effect,
+    schoolLabelEs: SPELL_SCHOOL_LABELS_ES[school],
+  };
+}
+
+export interface SpellIconProps extends SVGProps<SVGSVGElement> {
+  slug?: string;
+  school?: SpellSchool;
+  effect?: SpellEffectType;
+  variant?: "school" | "effect";
+}
+
+/**
+ * Resolves and renders a spell glyph from either an explicit school/effect or a spell slug.
+ */
+export function SpellIcon({
+  slug,
+  school,
+  effect,
+  variant = "school",
+  ...props
+}: SpellIconProps) {
+  const resolved = slug ? resolveSpellIconMeta(slug) : null;
+  if (variant === "effect") {
+    return (
+      <SpellEffectIcon
+        effect={effect ?? resolved?.effect ?? "utility"}
+        {...props}
+      />
+    );
+  }
+  return (
+    <SpellSchoolIcon
+      school={school ?? resolved?.school ?? "evocation"}
+      {...props}
+    />
+  );
 }
 
 /**

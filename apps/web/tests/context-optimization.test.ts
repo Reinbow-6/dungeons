@@ -776,7 +776,7 @@ describe("Phase 3 & Phase 5: Dynamic tool filtering & <game_state> trims", () =>
     expect(combatKeys).toContain("combat_next_turn");
     expect(combatKeys).toContain("combat_end");
     expect(combatKeys).toContain("cast_spell");
-    expect(combatKeys).toContain("death_save");
+    expect(combatKeys).not.toContain("death_save");
     expect(combatKeys).toContain("declare_check");
     expect(combatKeys).not.toContain("combat_start");
     expect(combatKeys).not.toContain("take_rest");

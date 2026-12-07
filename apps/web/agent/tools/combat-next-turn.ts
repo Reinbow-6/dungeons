@@ -33,9 +33,13 @@ export function createCombatNextTurnTool(rt: DmToolRuntime) {
         res.expiredEffects.length > 0
           ? ` Expiraron: ${res.expiredEffects.map((e) => `${e.labelEs} (${e.targetName})`).join(", ")}.`
           : "";
+      const npcHint =
+        res.activeCombatant.kind !== "pc"
+          ? " Es turno de un NPC/enemigo: resolvelo AHORA antes de cerrar tu respuesta."
+          : "";
       return {
         ok: true,
-        messageEs: `Turno de ${res.activeCombatant.name} — Ronda ${res.round}${roundNote}.${expiredNote}`,
+        messageEs: `Turno de ${res.activeCombatant.name} — Ronda ${res.round}${roundNote}.${expiredNote}${npcHint}`,
         round: res.round,
         roundAdvanced: res.roundAdvanced,
         turnIndex: res.combat.turnIndex,

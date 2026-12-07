@@ -7,6 +7,16 @@ import {
   isRemoteRoomActive,
   type RoomState,
 } from "@/lib/game/permissions";
+import {
+  pruneTypingPeers,
+  removeTypingPeer,
+  shouldEmitTyping,
+  TYPING_THROTTLE_MS,
+  TYPING_TTL_MS,
+  upsertTypingPeer,
+  type TypingBroadcastPayload,
+  type TypingPeerEntry,
+} from "@/lib/game/typing-presence";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export interface RoomPeerSignal {
@@ -30,11 +40,14 @@ export interface UseRoomSyncResult {
   realtimeConnected: boolean;
   remoteDmBusy: boolean;
   remoteDmBusyActorId: string | null;
+  typingPeers: readonly TypingPeerEntry[];
   syncNow: (force?: boolean) => Promise<void>;
   notifyPeers: (signal: RoomPeerSignal) => void;
+  notifyTyping: (isTyping: boolean) => void;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_TYPING: readonly TypingPeerEntry[] = [];
 
 export function useRoomSync<TCampaign>(params: {
   campaignId: string | null;
@@ -47,9 +60,13 @@ export function useRoomSync<TCampaign>(params: {
     params;
 
   const active = Boolean(campaignId && room && isRemoteRoomActive(room));
+  const hasMultipleHumans = Boolean(active && (room?.members.length ?? 0) >= 2);
   const channelSecret = active ? (room?.roomChannelSecret ?? null) : null;
   const myMemberId = room?.myMemberId ?? "";
   const myActorId = room?.myActorId ?? null;
+  const myDisplayName =
+    room?.members.find((m) => m.isSelf || m.memberId === myMemberId)
+      ?.displayName ?? null;
   const currentVersion = room?.stateVersion ?? 0;
 
   const [presenceState, setPresenceState] = React.useState<{
@@ -62,6 +79,14 @@ export function useRoomSync<TCampaign>(params: {
     connected: false,
   });
 
+  const [typingState, setTypingState] = React.useState<{
+    topic: string | null;
+    peers: Record<string, TypingPeerEntry>;
+  }>({
+    topic: null,
+    peers: {},
+  });
+
   const [busyOverride, setBusyOverride] = React.useState<{
     campaignId: string | null;
     busy: boolean;
@@ -69,6 +94,14 @@ export function useRoomSync<TCampaign>(params: {
   } | null>(null);
 
   const channelRef = React.useRef<RealtimeChannel | null>(null);
+  const lastTypingSentAtRef = React.useRef(0);
+  const sentTypingActiveRef = React.useRef(false);
+  const myTypingMetaRef = React.useRef({
+    enabled: hasMultipleHumans,
+    memberId: myMemberId,
+    actorId: myActorId,
+    displayName: myDisplayName,
+  });
   const syncingRef = React.useRef(false);
   const pendingSyncRef = React.useRef(false);
   const isLocalBusyRef = React.useRef(isLocalBusy);
@@ -83,10 +116,20 @@ export function useRoomSync<TCampaign>(params: {
     campaignIdRef.current = campaignId;
     onSyncedRef.current = onSyncedCampaign;
     onRemovedRef.current = onRoomRemoved;
+    myTypingMetaRef.current = {
+      enabled: hasMultipleHumans,
+      memberId: myMemberId,
+      actorId: myActorId,
+      displayName: myDisplayName,
+    };
   }, [
     campaignId,
     currentVersion,
+    hasMultipleHumans,
     isLocalBusy,
+    myActorId,
+    myDisplayName,
+    myMemberId,
     onRoomRemoved,
     onSyncedCampaign,
   ]);
@@ -197,10 +240,39 @@ export function useRoomSync<TCampaign>(params: {
       .on("presence", { event: "sync" }, () => {
         if (cancelled) return;
         const raw = channel.presenceState();
+        const onlineSet = new Set(Object.keys(raw));
         setPresenceState({
           topic: activeTopic,
-          online: new Set(Object.keys(raw)),
+          online: onlineSet,
           connected: true,
+        });
+        setTypingState((prev) => {
+          if (prev.topic !== activeTopic) return prev;
+          const pruned = pruneTypingPeers(prev.peers, Date.now(), onlineSet);
+          return pruned === prev.peers ? prev : { topic: activeTopic, peers: pruned };
+        });
+      })
+      .on("broadcast", { event: "typing" }, (msg) => {
+        if (cancelled) return;
+        const payload = (msg.payload ?? {}) as Partial<TypingBroadcastPayload>;
+        if (!payload.memberId || payload.memberId === myMemberId) return;
+        const memberId = payload.memberId;
+        const now = Date.now();
+        setTypingState((prev) => {
+          const base = prev.topic === activeTopic ? prev.peers : {};
+          const nextPeers = payload.typing
+            ? upsertTypingPeer(
+                base,
+                {
+                  memberId,
+                  actorId: payload.actorId ?? null,
+                  displayName: payload.displayName ?? null,
+                },
+                now,
+                TYPING_TTL_MS,
+              )
+            : removeTypingPeer(base, memberId);
+          return { topic: activeTopic, peers: nextPeers };
         });
       })
       .on("broadcast", { event: "room_sync" }, (msg) => {
@@ -287,6 +359,33 @@ export function useRoomSync<TCampaign>(params: {
     };
   }, [active, campaignId, realtimeConnected, syncNow]);
 
+  const typingEntries = React.useMemo(() => {
+    if (!hasMultipleHumans || !activeTopic || typingState.topic !== activeTopic) {
+      return EMPTY_TYPING;
+    }
+    return Object.values(typingState.peers);
+  }, [activeTopic, hasMultipleHumans, typingState]);
+
+  // Expire stale typing indicators automatically at their 5s TTL without polling.
+  React.useEffect(() => {
+    if (!activeTopic || typingEntries.length === 0) return;
+    const earliest = typingEntries.reduce(
+      (min, entry) => (entry.expiresAt < min ? entry.expiresAt : min),
+      typingEntries[0]!.expiresAt,
+    );
+    const delayMs = Math.max(50, earliest - Date.now() + 25);
+    const timer = window.setTimeout(() => {
+      setTypingState((prev) => {
+        if (prev.topic !== activeTopic) return prev;
+        const pruned = pruneTypingPeers(prev.peers, Date.now());
+        return pruned === prev.peers ? prev : { topic: activeTopic, peers: pruned };
+      });
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [activeTopic, typingEntries]);
+
   const notifyPeers = React.useCallback((signal: RoomPeerSignal) => {
     const channel = channelRef.current;
     if (!channel) return;
@@ -294,6 +393,37 @@ export function useRoomSync<TCampaign>(params: {
       type: "broadcast",
       event: "room_sync",
       payload: signal,
+    });
+  }, []);
+
+  const notifyTyping = React.useCallback((isTyping: boolean) => {
+    const channel = channelRef.current;
+    const meta = myTypingMetaRef.current;
+    if (!channel || !meta.enabled || !meta.memberId) return;
+
+    const now = Date.now();
+    if (isTyping) {
+      if (!shouldEmitTyping(lastTypingSentAtRef.current, now, TYPING_THROTTLE_MS)) {
+        return;
+      }
+      lastTypingSentAtRef.current = now;
+      sentTypingActiveRef.current = true;
+    } else {
+      if (!sentTypingActiveRef.current) return;
+      lastTypingSentAtRef.current = 0;
+      sentTypingActiveRef.current = false;
+    }
+
+    const payload: TypingBroadcastPayload = {
+      memberId: meta.memberId,
+      actorId: meta.actorId,
+      displayName: meta.displayName,
+      typing: isTyping,
+    };
+    void channel.send({
+      type: "broadcast",
+      event: "typing",
+      payload,
     });
   }, []);
 
@@ -313,7 +443,9 @@ export function useRoomSync<TCampaign>(params: {
     realtimeConnected,
     remoteDmBusy: effectiveBusy && !isLocalBusy,
     remoteDmBusyActorId: effectiveBusy && !isLocalBusy ? effectiveBusyActorId : null,
+    typingPeers: typingEntries,
     syncNow,
     notifyPeers,
+    notifyTyping,
   };
 }

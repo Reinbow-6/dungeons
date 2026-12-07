@@ -312,7 +312,7 @@ export function buildDmDynamicTurnContext(
         ...(deathSavesLine ? [deathSavesLine] : []),
         ...(spellLine ? [spellLine] : []),
         ...(featuresSummary ? [`  - Rasgos y dotes: ${featuresSummary}`] : []),
-        `  - \`rollAuthority\`: \`${char.rollAuthority}\` (${char.rollAuthority === "player-declared" ? "MODO HÍBRIDO: usá `declare_check` (y `purpose: \"investigate\"` para buscar pistas)" : "MODO DIGITAL: usá `resolve_check` o `investigate`"})`,
+        `  - \`rollAuthority\`: \`${char.rollAuthority}\` (${char.rollAuthority === "player-declared" ? "MODO MANUAL: usá `declare_check` para TODA tirada física de este PJ" : "MODO AUTO: el motor tira los dados automáticamente"})`,
         `  - Competencias clave: ${mods}`,
         `  - Inventario: ${inv}`,
       ].join("\n");
@@ -384,8 +384,13 @@ export function buildDmDynamicTurnContext(
           ? `\n- **Economía turno actual:** Acción ${currentTurn.actionUsed ? "usada" : "libre"} · Adicional ${currentTurn.bonusActionUsed ? "usada" : "libre"} · Reacción ${currentTurn.reactionUsed ? "usada" : "libre"} · Mov ${currentTurn.movementRemaining ?? currentTurn.speed ?? 30} pies`
           : "";
 
+        const npcTurnHint =
+          currentTurn && currentTurn.kind !== "pc"
+            ? " — [TURNO DE NPC/ENEMIGO: resolvelo AHORA con combat_attack o combat_next_turn hasta que vuelva a ser turno de un PJ]"
+            : "";
+
         return `\n### Combate activo (Ronda ${activeCombat.round})
-- **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)` : "ninguno"}${econLine}
+- **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)${npcTurnHint}` : "ninguno"}${econLine}
 ${rows}
 `;
       })()
@@ -740,6 +745,7 @@ export function selectActiveDmTools(
     excluded.add("resolve_check");
     excluded.add("resolve_save");
     excluded.add("investigate");
+    excluded.add("death_save");
   }
   if (!hasPlayerDeclared) {
     excluded.add("declare_check");

@@ -163,10 +163,22 @@ export function createCombatStartTool(rt: DmToolRuntime) {
 
       await rt.commitEvent(res.event, res.nextState);
 
+      const pendingManualInitiatives = Object.values(state.characters)
+        .filter((c) => c.hp.current > 0 && c.rollAuthority === "player-declared")
+        .map((c) => ({ id: c.id, name: c.name }));
+
+      const messageEs =
+        pendingManualInitiatives.length > 0
+          ? `Combate iniciado (Ronda ${res.combat.round}). Personajes en modo Manual pendientes de iniciativa física: ${pendingManualInitiatives.map((p) => `${p.name} (${p.id})`).join(", ")}. Llamá AHORA a declare_check con purpose: "initiative" para cada uno ANTES de resolver ningún turno.`
+          : `Combate iniciado (Ronda ${res.combat.round}). Comienza el turno de ${res.activeCombatant.name} (iniciativa ${res.activeCombatant.initiative}).`;
+
       return {
         ok: true,
-        messageEs: `Combate iniciado (Ronda ${res.combat.round}). Comienza el turno de ${res.activeCombatant.name} (iniciativa ${res.activeCombatant.initiative}).`,
+        messageEs,
         round: res.combat.round,
+        ...(pendingManualInitiatives.length > 0
+          ? { pendingManualInitiatives }
+          : {}),
         activeCombatant: {
           id: res.activeCombatant.id,
           name: res.activeCombatant.name,

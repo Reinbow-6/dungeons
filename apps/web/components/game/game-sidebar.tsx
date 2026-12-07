@@ -38,6 +38,7 @@ import {
   CopyIcon,
   DownloadIcon,
   HistoryIcon,
+  ListOrderedIcon,
   LockIcon,
   Maximize2Icon,
   MoonIcon,
@@ -56,26 +57,34 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { Avatar } from "@/components/game/avatar"
 import { CharacterCreatorDialog } from "@/components/game/character-creator-dialog"
 import { CharacterSheetDialog } from "@/components/game/character-sheet-dialog"
 import { CombatTracker } from "@/components/game/combat-tracker"
+import { DieIcon, parseDieType } from "@/components/game/die-icon"
+import { EventLog } from "@/components/game/event-log"
 import {
   LevelUpDialog,
   type LevelUpConfirmPayload,
 } from "@/components/game/level-up-dialog"
-import { ManualRollCard } from "@/components/game/manual-roll-card"
 import {
   ShopDialog,
   type ShopTradePayload,
 } from "@/components/game/shop-dialog"
+import {
+  resolveSpellIconMeta,
+  SpellEffectIcon,
+  SpellSchoolIcon,
+} from "@/components/game/spell-icons"
 import { VOICE_ARCHETYPES } from "@/lib/tts-models"
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
+import { getActorOwnerMember, type RoomState } from "@/lib/game/permissions"
 import type { CharacterPresetId, CharacterPresetInfo } from "@/lib/game/presets"
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store"
 import { cn } from "@/lib/utils"
 
-type SidebarTab = "ficha" | "diario" | "log"
+type SidebarTab = "ficha" | "diario" | "registro" | "log"
 
 export interface EconomyActionPayload {
   action: "buy" | "sell" | "equip" | "unequip" | "transfer"
@@ -129,6 +138,10 @@ export function GameSidebar({
   showDevEventLog = false,
   isHost = true,
   isRemoteRoom = false,
+  roomState = null,
+  onlineMemberIds,
+  typingActorIds,
+  typingStatusLabel = null,
   onSelectActor,
   onAddPartyMember,
   onAddCustomPartyMember,
@@ -147,7 +160,6 @@ export function GameSidebar({
   onUpdateMemoryFact,
   onDeleteMemoryFact,
   onUpdateNpc,
-  onManualRollResolved,
 }: {
   open: boolean
   onClose: () => void
@@ -163,6 +175,10 @@ export function GameSidebar({
   showDevEventLog?: boolean
   isHost?: boolean
   isRemoteRoom?: boolean
+  roomState?: RoomState | null
+  onlineMemberIds?: ReadonlySet<string>
+  typingActorIds?: ReadonlySet<string>
+  typingStatusLabel?: string | null
   onSelectActor?: (actorId: string) => void
   onAddPartyMember?: (
     presetId: CharacterPresetId,
@@ -270,6 +286,12 @@ export function GameSidebar({
   const activeEvents = events.filter(
     (e) => e.revertedByEventId === null && e.type !== "ROLLBACK"
   )
+  const publicEventsCount = activeEvents.filter(
+    (e) => e.visibility === "public"
+  ).length
+  const tabButtonRefs = React.useRef<
+    Partial<Record<SidebarTab, HTMLButtonElement | null>>
+  >({})
   const closedRecaps = sessionSummaries.filter(
     (s) => s.summary.trim().length > 0
   )
@@ -497,13 +519,20 @@ export function GameSidebar({
                     {partyChars.map((ch) => {
                       const selected = ch.id === activeChar.id
                       const first = ch.name.trim().split(/\s+/)[0] ?? ch.name
+                      const isTyping = typingActorIds?.has(ch.id) ?? false
+                      const owner = isRemoteRoom
+                        ? getActorOwnerMember(roomState, ch.id)
+                        : undefined
+                      const isOnline = owner
+                        ? Boolean(owner.isSelf || onlineMemberIds?.has(owner.memberId))
+                        : false
                       return (
                         <div
                           key={ch.id}
                           className={cn(
                             "inline-flex items-center rounded-none border text-[11px] transition-colors",
                             selected
-                              ? "border-l-2 border-primary/55 border-l-primary bg-primary/10 font-semibold text-foreground"
+                              ? "border-l-2 border-primary/40 border-l-primary bg-primary/[0.06] font-semibold text-foreground dark:bg-primary/[0.14]"
                               : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
                           )}
                         >
@@ -513,17 +542,44 @@ export function GameSidebar({
                               playSound("interaction.subtle")
                               onSelectActor?.(ch.id)
                             }}
-                            className="rounded-none px-2 py-1 text-left"
+                            className="inline-flex items-center gap-1.5 rounded-none px-2 py-1 text-left"
                           >
+                            <Avatar
+                              id={ch.id}
+                              name={ch.name}
+                              size="xs"
+                              active={selected}
+                            />
+                            {owner && (
+                              <span
+                                title={
+                                  owner.displayName ||
+                                  (owner.role === "owner" ? "Anfitrión" : "Jugador")
+                                }
+                                className={cn(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  isOnline ? "bg-success" : "bg-muted-foreground/45"
+                                )}
+                              />
+                            )}
                             <span>{first}</span>
                             {ch.playerName ? (
-                              <span className="ml-1 font-normal opacity-75">
+                              <span className="font-normal opacity-75">
                                 ({ch.playerName})
                               </span>
                             ) : null}
-                            <span className="ml-1 font-mono text-[9.5px] opacity-80">
+                            <span className="font-mono text-[10px] tabular-nums opacity-80">
                               {ch.hp.current}/{ch.hp.max}
                             </span>
+                            {isTyping && (
+                              <span
+                                title={`${first} está escribiendo…`}
+                                className="inline-flex items-center gap-1 font-normal text-primary"
+                              >
+                                <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+                                <span className="text-[10px]">escribiendo…</span>
+                              </span>
+                            )}
                           </button>
                           {onRemovePartyMember && !combatActive && (
                             <button
@@ -532,7 +588,7 @@ export function GameSidebar({
                               aria-label={`Retirar a ${ch.name}`}
                               title={`Retirar a ${ch.name} de la mesa`}
                               onClick={() => void handleRemoveMember(ch.id)}
-                              className="rounded-none border-l border-border/60 px-1.5 py-1 text-muted-foreground hover:text-rose-500 disabled:opacity-40"
+                              className="rounded-none border-l border-border/60 px-1.5 py-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
                             >
                               <XIcon className="size-2.5" />
                             </button>
@@ -540,6 +596,17 @@ export function GameSidebar({
                         </div>
                       )
                     })}
+                  </div>
+                )}
+
+                {typingStatusLabel && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground"
+                  >
+                    <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+                    <span className="truncate">{typingStatusLabel}</span>
                   </div>
                 )}
 
@@ -690,13 +757,23 @@ export function GameSidebar({
                       Expandir
                     </Button>
                   </div>
-                  <h3 className="truncate font-serif text-base font-semibold tracking-tight text-primary">
-                    {activeChar.name}
-                  </h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    {activeChar.species} · {activeChar.className} Nv.{" "}
-                    {activeChar.level}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <Avatar
+                      id={activeChar.id}
+                      name={activeChar.name}
+                      size="md"
+                      active
+                    />
+                    <div className="min-w-0">
+                      <h3 className="truncate font-serif text-base font-semibold tracking-tight text-primary">
+                        {activeChar.name}
+                      </h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        {activeChar.species} · {activeChar.className} Nv.{" "}
+                        {activeChar.level}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Segmented Mode Control (Digital | Híbrido) — Modo global de mesa */}
@@ -741,7 +818,7 @@ export function GameSidebar({
                         : "text-muted-foreground hover:text-foreground"
                     )}
                   >
-                    Digital
+                    Auto
                   </button>
                   <button
                     type="button"
@@ -770,7 +847,7 @@ export function GameSidebar({
                         : "text-muted-foreground hover:text-foreground"
                     )}
                   >
-                    Híbrido
+                    Manual
                   </button>
                 </div>
               </div>
@@ -869,7 +946,7 @@ export function GameSidebar({
                 </div>
 
                 <div className="flex flex-col items-center justify-center rounded-none bg-background/85 p-1.5">
-                  <span className="text-[9px] tracking-wider text-muted-foreground uppercase">
+                  <span className="text-[10px] tracking-[0.12em] text-muted-foreground uppercase">
                     DG
                   </span>
                   <span className="font-mono text-xs font-semibold tabular-nums">
@@ -877,7 +954,11 @@ export function GameSidebar({
                       ? `${activeChar.hitDice.current}/${activeChar.hitDice.max}`
                       : "1/1"}
                   </span>
-                  <span className="font-mono text-[9px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-muted-foreground">
+                    <DieIcon
+                      die={parseDieType(activeChar.hitDice?.die ?? "d8")}
+                      className="size-2.5 text-dice"
+                    />
                     {activeChar.hitDice?.die ?? "d8"}
                   </span>
                 </div>
@@ -1083,92 +1164,115 @@ export function GameSidebar({
             </section>
           )}
 
-          {/* Barra de pestañas unificada: Ficha | Diario (+ Log solo Dev) */}
-          {state && (
-            <div className="flex flex-col">
-              <div
-                role="tablist"
-                aria-label="Secciones de campaña"
-                className={cn(
-                  "grid border-b border-border bg-muted/35",
-                  showDevEventLog ? "grid-cols-3" : "grid-cols-2"
-                )}
-              >
-                {(
-                  [
-                    { id: "ficha", label: "Ficha", icon: UserIcon },
-                    {
-                      id: "diario",
-                      label: "Diario",
-                      count: unlockedIds.length + memoryFacts.length,
-                      icon: BookOpenIcon,
-                    },
-                    ...(showDevEventLog
-                      ? [
-                          {
-                            id: "log" as const,
-                            label: "Log",
-                            count: activeEvents.length,
-                            icon: HistoryIcon,
-                          },
-                        ]
-                      : []),
-                  ] as Array<{
-                    id: SidebarTab
-                    label: string
-                    count?: number
-                    icon: typeof UserIcon
-                  }>
-                ).map((tab) => {
-                  const Icon = tab.icon
-                  const selected = effectiveTab === tab.id
-                  return (
-                    <button
-                      key={tab.id}
-                      role="tab"
-                      type="button"
-                      aria-selected={selected}
-                      onClick={() => {
-                        if (effectiveTab !== tab.id) {
-                          playSound("navigation.tab")
-                          setActiveTab(tab.id)
-                        }
-                      }}
-                      className={cn(
-                        "flex min-h-9 items-center justify-center gap-1.5 rounded-none border-b-2 px-2 py-1.5 text-[11px] font-medium transition-colors",
-                        selected
-                          ? "border-primary bg-card/80 text-foreground"
-                          : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                      )}
-                    >
-                      <Icon className="size-3.5 shrink-0" />
-                      <span>{tab.label}</span>
-                      {typeof tab.count === "number" && tab.count > 0 && (
-                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                          {tab.count}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
+          {/* Barra de pestañas unificada: Ficha | Diario | Registro (+ Log solo Dev) */}
+          {state &&
+            (() => {
+              const tabs: Array<{
+                id: SidebarTab
+                label: string
+                count?: number
+                icon: typeof UserIcon
+              }> = [
+                { id: "ficha", label: "Ficha", icon: UserIcon },
+                {
+                  id: "diario",
+                  label: "Diario",
+                  count: unlockedIds.length + memoryFacts.length,
+                  icon: BookOpenIcon,
+                },
+                {
+                  id: "registro",
+                  label: "Registro",
+                  count: publicEventsCount,
+                  icon: ListOrderedIcon,
+                },
+                ...(showDevEventLog
+                  ? [
+                      {
+                        id: "log" as const,
+                        label: "Log",
+                        count: activeEvents.length,
+                        icon: HistoryIcon,
+                      },
+                    ]
+                  : []),
+              ]
 
-              <div className="p-3">
+              return (
+                <div className="flex flex-col">
+                  <div
+                    role="tablist"
+                    aria-label="Secciones de campaña"
+                    onKeyDown={(e) => {
+                      const idx = tabs.findIndex((t) => t.id === effectiveTab)
+                      if (idx < 0) return
+                      let nextIdx = -1
+                      if (e.key === "ArrowRight") {
+                        nextIdx = (idx + 1) % tabs.length
+                      } else if (e.key === "ArrowLeft") {
+                        nextIdx = (idx - 1 + tabs.length) % tabs.length
+                      } else if (e.key === "Home") {
+                        nextIdx = 0
+                      } else if (e.key === "End") {
+                        nextIdx = tabs.length - 1
+                      }
+                      if (nextIdx >= 0) {
+                        e.preventDefault()
+                        const nextTab = tabs[nextIdx]!
+                        playSound("navigation.tab")
+                        setActiveTab(nextTab.id)
+                        tabButtonRefs.current[nextTab.id]?.focus()
+                      }
+                    }}
+                    className="flex flex-nowrap overflow-x-auto border-b border-border bg-muted/35"
+                  >
+                    {tabs.map((tab) => {
+                      const Icon = tab.icon
+                      const selected = effectiveTab === tab.id
+                      return (
+                        <button
+                          key={tab.id}
+                          id={`hud-tab-${tab.id}`}
+                          ref={(el) => {
+                            tabButtonRefs.current[tab.id] = el
+                          }}
+                          role="tab"
+                          type="button"
+                          tabIndex={selected ? 0 : -1}
+                          aria-selected={selected}
+                          onClick={() => {
+                            if (effectiveTab !== tab.id) {
+                              playSound("navigation.tab")
+                              setActiveTab(tab.id)
+                            }
+                          }}
+                          className={cn(
+                            "relative flex min-h-9 flex-1 shrink-0 items-center justify-center gap-1 rounded-none px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            selected
+                              ? "bg-card text-foreground after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-primary after:content-['']"
+                              : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                          )}
+                        >
+                          <Icon className="size-3.5 shrink-0" />
+                          <span>{tab.label}</span>
+                          {typeof tab.count === "number" && tab.count > 0 && (
+                            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                              {tab.count}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div
+                    role="tabpanel"
+                    aria-labelledby={`hud-tab-${effectiveTab}`}
+                    className="p-3"
+                  >
                 {/* Contenido de la pestaña Ficha */}
                 {effectiveTab === "ficha" && activeChar && campaignId && (
                   <section className="flex flex-col gap-3 rounded-none border border-border bg-card/85 p-3">
-                    {state && (
-                      <ManualRollCard
-                        campaignId={campaignId}
-                        sceneId={state.sceneId}
-                        actor={activeChar}
-                        targets={Object.values(state.characters).map((c) => ({
-                          id: c.id,
-                          name: c.name,
-                        }))}
-                        onResolved={onManualRollResolved}
-                      />
-                    )}
                     {/* Progresión (XP / Nivel) + Oro / Mercado */}
                     {(() => {
                       const xp = activeChar.xp ?? 0
@@ -1336,7 +1440,9 @@ export function GameSidebar({
                                 const spec = CORE_SPELLS_521[slug]
                                 const srdSpell = getSpell(slug)
                                 const label = spellDisplayName(slug)
-                                const isCantrip = (spec?.level ?? srdSpell?.level ?? 0) === 0
+                                const spellLvl = spec?.level ?? srdSpell?.level ?? 0
+                                const isCantrip = spellLvl === 0
+                                const iconMeta = resolveSpellIconMeta(slug)
                                 const firstPcHandle =
                                   activeChar.name.trim().split(/\s+/)[0] ??
                                   activeChar.id
@@ -1363,12 +1469,20 @@ export function GameSidebar({
                                         `/hechizo ${slug}${targetSuffix}`
                                       )
                                     }
-                                    title={`${spec?.summaryEs ?? `Lanzar ${label}`} · Escribe /hechizo ${slug} en el chat`}
-                                    className="rounded-none border border-violet-500/30 bg-background/70 px-1.5 py-0.5 text-[10.5px] text-foreground/90 transition-colors hover:border-violet-400/60 hover:bg-violet-500/10"
+                                    title={`${label} (${iconMeta.schoolLabelEs}) · ${spec?.summaryEs ?? `Lanzar ${label}`} · /hechizo ${slug}`}
+                                    className="inline-flex items-center gap-1 rounded-none border border-dice/40 bg-background/80 px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:border-dice hover:bg-dice/10"
                                   >
-                                    {label}
-                                    <span className="ml-1 font-mono text-[9px] text-muted-foreground">
-                                      {isCantrip ? "T" : `N${spec?.level}`}
+                                    <SpellSchoolIcon
+                                      school={iconMeta.school}
+                                      className="size-3 shrink-0 text-dice"
+                                    />
+                                    <span>{label}</span>
+                                    <SpellEffectIcon
+                                      effect={iconMeta.effect}
+                                      className="size-2.5 shrink-0 text-muted-foreground"
+                                    />
+                                    <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                                      {isCantrip ? "T" : `N${spellLvl}`}
                                     </span>
                                   </button>
                                 )
@@ -2217,22 +2331,30 @@ export function GameSidebar({
                                           className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-2.5 text-[11px]"
                                         >
                                           <div className="flex items-start justify-between gap-2">
-                                            <div className="min-w-0">
-                                              <div className="flex flex-wrap items-center gap-1.5">
-                                                <span className="font-serif text-xs font-semibold text-foreground">
-                                                  {npc.name}
-                                                </span>
-                                                {inScene && (
-                                                  <span className="rounded-none border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-700 uppercase dark:text-emerald-300">
-                                                    En escena
+                                            <div className="flex min-w-0 items-start gap-2">
+                                              <Avatar
+                                                id={npc.id}
+                                                name={npc.name}
+                                                size="xs"
+                                                className="mt-0.5"
+                                              />
+                                              <div className="min-w-0">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <span className="font-serif text-xs font-semibold text-foreground">
+                                                    {npc.name}
                                                   </span>
+                                                  {inScene && (
+                                                    <span className="rounded-none border border-success/40 bg-success/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-success uppercase">
+                                                      En escena
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                {npc.roleEs && (
+                                                  <p className="text-[10px] text-muted-foreground">
+                                                    {npc.roleEs}
+                                                  </p>
                                                 )}
                                               </div>
-                                              {npc.roleEs && (
-                                                <p className="text-[10px] text-muted-foreground">
-                                                  {npc.roleEs}
-                                                </p>
-                                              )}
                                             </div>
 
                                             <div className="flex shrink-0 items-center gap-1">
@@ -2530,6 +2652,11 @@ export function GameSidebar({
                     )
                   })()}
 
+                {/* Contenido de la pestaña Registro (eventos públicos en lenguaje natural) */}
+                {effectiveTab === "registro" && (
+                  <EventLog events={events} characters={state.characters} />
+                )}
+
                 {/* Contenido de la pestaña Log & Rollback (solo modo Dev) */}
                 {effectiveTab === "log" && showDevEventLog && (
                   <section className="flex flex-col gap-2 rounded-none border border-border bg-card/85 p-3">
@@ -2600,7 +2727,8 @@ export function GameSidebar({
                 )}
               </div>
             </div>
-          )}
+              )
+            })()}
         </div>
       </aside>
       <CharacterSheetDialog

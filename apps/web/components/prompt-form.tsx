@@ -18,6 +18,11 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
+import {
+  resolveSpellIconMeta,
+  SpellSchoolIcon,
+  type SpellSchool,
+} from "@/components/game/spell-icons";
 import { ModelSelect } from "@/components/model-select";
 import {
   InputGroup,
@@ -47,6 +52,7 @@ interface AutocompleteOption {
   label: string;
   detail: string;
   badge?: string;
+  spellSchool?: SpellSchool;
   kind: "command" | "mention";
   apply: (currentInput: string) => string;
 }
@@ -73,6 +79,7 @@ export function PromptForm({
   disabledReasonEs = null,
   hostOverrideActive = false,
   onToggleHostOverride,
+  onTypingChange,
   formRef,
   onSubmit,
   onStop,
@@ -94,6 +101,7 @@ export function PromptForm({
   disabledReasonEs?: string | null;
   hostOverrideActive?: boolean;
   onToggleHostOverride?: () => void;
+  onTypingChange?: (isTyping: boolean) => void;
   formRef?: React.Ref<PromptFormHandle>;
   onSubmit: (text: string) => void;
   onStop: () => void;
@@ -242,14 +250,16 @@ export function PromptForm({
           const srdSpell = getSpell(slug);
           const displayName = spellDisplayName(slug);
           const level = spec?.level ?? srdSpell?.level;
+          const iconMeta = resolveSpellIconMeta(slug);
           return {
             id: `spell:${slug}`,
             label: `/hechizo ${displayName}`,
             detail:
               level !== undefined
-                ? `${displayName} · ${level === 0 ? "Truco" : `Nivel ${level}`}`
-                : displayName,
+                ? `${displayName} · ${iconMeta.schoolLabelEs} · ${level === 0 ? "Truco" : `Nivel ${level}`}`
+                : `${displayName} · ${iconMeta.schoolLabelEs}`,
             badge: level === 0 ? "Truco" : level !== undefined ? `Nv.${level}` : undefined,
+            spellSchool: iconMeta.school,
             kind: "command" as const,
             apply: () => `/hechizo ${slug} `,
           };
@@ -313,6 +323,7 @@ export function PromptForm({
     const text = input.trim();
     if (!text || isBusy || phase !== "idle" || Boolean(disabledReasonEs)) return;
     playSound("interaction.confirm");
+    onTypingChange?.(false);
     onSubmit(text);
     setInput("");
     setSelectedIndex(0);
@@ -386,12 +397,20 @@ export function PromptForm({
                       : "border-l-transparent text-foreground/90 hover:bg-accent/50",
                   )}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-[11.5px] font-semibold">
-                      {opt.label}
-                    </div>
-                    <div className="truncate text-[10.5px] text-muted-foreground">
-                      {opt.detail}
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    {opt.spellSchool && (
+                      <SpellSchoolIcon
+                        school={opt.spellSchool}
+                        className="size-3.5 shrink-0 text-dice"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-xs font-semibold">
+                        {opt.label}
+                      </div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {opt.detail}
+                      </div>
                     </div>
                   </div>
                   {opt.badge && (
@@ -503,8 +522,10 @@ export function PromptForm({
           value={input}
           disabled={phase !== "idle" || Boolean(disabledReasonEs)}
           onChange={(event) => {
-            setInput(event.target.value);
+            const nextVal = event.target.value;
+            setInput(nextVal);
             setSelectedIndex(0);
+            onTypingChange?.(nextVal.trim().length > 0);
           }}
           onKeyDown={(event) => {
             if (autocompleteOptions.length > 0) {

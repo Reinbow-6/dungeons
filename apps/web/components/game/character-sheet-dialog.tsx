@@ -31,7 +31,6 @@ import {
   BackpackIcon,
   BookOpenIcon,
   CoinsIcon,
-  DicesIcon,
   HeartPulseIcon,
   ShieldIcon,
   SparklesIcon,
@@ -39,6 +38,13 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { Avatar } from "@/components/game/avatar";
+import { DieIcon, parseDieType } from "@/components/game/die-icon";
+import {
+  resolveSpellIconMeta,
+  SpellEffectIcon,
+  SpellSchoolIcon,
+} from "@/components/game/spell-icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -164,7 +170,14 @@ export function CharacterSheetDialog({
         >
           {/* Header */}
           <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border bg-card/90 px-5 py-3.5">
-            <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-3">
+              <Avatar
+                id={character.id}
+                name={character.name}
+                size="md"
+                active
+              />
+              <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Dialog.Title
                   id="character-sheet-modal-title"
@@ -180,7 +193,7 @@ export function CharacterSheetDialog({
                       : "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
                   )}
                 >
-                  {isHybrid ? "Papel / Híbrido" : "Digital"}
+                  {isHybrid ? "Manual" : "Auto"}
                 </span>
                 {character.hp.current <= 0 &&
                   (character.deathSaves?.failures ?? 0) >= 3 && (
@@ -194,6 +207,7 @@ export function CharacterSheetDialog({
                 {character.backgroundEs ? ` · ${character.backgroundEs}` : ""}
                 {character.playerName ? ` · Jugador: ${character.playerName}` : ""}
               </p>
+              </div>
             </div>
             <Dialog.Close
               aria-label="Cerrar ficha expandida"
@@ -241,9 +255,15 @@ export function CharacterSheetDialog({
                   {character.hp.temp > 0 ? ` (+${character.hp.temp})` : ""}
                 </p>
                 {character.hitDice && (
-                  <p className="font-mono text-[10px] text-muted-foreground">
-                    DG: {character.hitDice.current}/{character.hitDice.max}{" "}
-                    {character.hitDice.die}
+                  <p className="inline-flex items-center gap-1 font-mono text-[10px] tabular-nums text-muted-foreground">
+                    <DieIcon
+                      die={parseDieType(character.hitDice.die)}
+                      className="size-3 text-dice"
+                    />
+                    <span>
+                      DG: {character.hitDice.current}/{character.hitDice.max}{" "}
+                      {character.hitDice.die}
+                    </span>
                   </p>
                 )}
               </div>
@@ -500,7 +520,7 @@ export function CharacterSheetDialog({
               <div className="flex flex-col gap-4 md:col-span-7">
                 <section className="rounded-none border border-border bg-card/80 p-3">
                   <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    <DicesIcon className="size-3.5 text-primary" />
+                    <DieIcon die="d20" className="size-3.5 text-dice" />
                     <span>Habilidades (18)</span>
                   </h3>
                   <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
@@ -572,12 +592,16 @@ export function CharacterSheetDialog({
                         <span className="font-medium text-foreground">
                           {atk.nameEs}
                         </span>
-                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                          {formatMod(atk.attackBonus)} al impacto ·{" "}
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+                          <span>{formatMod(atk.attackBonus)} al impacto ·</span>
+                          <DieIcon
+                            die={parseDieType(atk.damageDice)}
+                            className="size-3.5 text-dice"
+                          />
                           <span className="text-foreground">
                             {atk.damageDice}
-                          </span>{" "}
-                          {atk.damageType}
+                          </span>
+                          <span>{atk.damageType}</span>
                         </span>
                       </div>
                     ))}
@@ -624,20 +648,36 @@ export function CharacterSheetDialog({
                           {character.knownSpells.map((slug) => {
                             const spec = CORE_SPELLS_521[slug];
                             const spellLevel = spec?.level ?? getSpell(slug)?.level;
+                            const iconMeta = resolveSpellIconMeta(slug);
                             return (
                               <div
                                 key={slug}
                                 className="flex items-center justify-between gap-2 rounded-none border border-border/60 bg-background/60 px-2.5 py-1 text-xs"
                               >
-                                <span className="font-medium">
-                                  {spellDisplayName(slug)}
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <SpellSchoolIcon
+                                    school={iconMeta.school}
+                                    className="size-3.5 shrink-0 text-dice"
+                                  />
+                                  <span className="truncate font-medium">
+                                    {spellDisplayName(slug)}
+                                  </span>
+                                  <span className="hidden text-[10px] text-muted-foreground sm:inline">
+                                    {iconMeta.schoolLabelEs}
+                                  </span>
                                 </span>
-                                <span className="font-mono text-[10px] text-muted-foreground">
-                                  {spellLevel !== undefined
-                                    ? spellLevel === 0
-                                      ? "Truco"
-                                      : `Nv.${spellLevel}`
-                                    : slug}
+                                <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                                  <SpellEffectIcon
+                                    effect={iconMeta.effect}
+                                    className="size-3 text-muted-foreground"
+                                  />
+                                  <span>
+                                    {spellLevel !== undefined
+                                      ? spellLevel === 0
+                                        ? "Truco"
+                                        : `Nv.${spellLevel}`
+                                      : slug}
+                                  </span>
                                 </span>
                               </div>
                             );

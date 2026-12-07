@@ -31,6 +31,7 @@ import {
 import { isCharacterDead } from './rest-and-death.js';
 import type { ResolverContext } from './resolvers.js';
 import {
+  parseDiceExpression,
   RollModeSchema,
   rollD20,
   rollDice,
@@ -442,6 +443,14 @@ export const ResolveCastSpellInputSchema = z
     targetId: z.string().min(1).optional(),
     actionCost: CombatActionCostSchema.optional(),
     mode: RollModeSchema.optional(),
+    declared: z
+      .object({
+        attackDieResults: z.array(z.number().int().min(1).max(20)).min(1).max(2).optional(),
+        effectDieResults: z.array(z.number().int().min(1).max(100)).min(1).optional(),
+        deferEffect: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     visibility: VisibilitySchema.optional(),
     spellMetaFallback: SpellFallbackMetaSchema.optional(),
   })
@@ -461,6 +470,8 @@ export type CastSpellErrorCode =
   | 'TARGET_REQUIRED'
   | 'UNKNOWN_TARGET'
   | 'ALREADY_DEAD'
+  | 'WRONG_MODE'
+  | 'DIE_OUT_OF_RANGE'
   | ActionEconomyErrorCode;
 
 export type ResolveCastSpellResult =
@@ -503,6 +514,7 @@ export type ResolveCastSpellResult =
       healingRolls?: number[];
       healingDiceUsed?: string;
       healingApplied?: number;
+      effectPending?: boolean;
       targetHpBefore?: number;
       targetHpAfter?: number;
       targetConditionApplied?: Condition5e;
@@ -819,6 +831,51 @@ export function resolveCastSpell(
     );
   };
 
+  const spellNeedsPlayerDice =
+    spec.kind === 'attack' ||
+    spec.kind === 'auto_hit' ||
+    (spec.kind === 'save' && Boolean(spec.baseDice)) ||
+    (spec.kind === 'heal' && Boolean(computeEffectiveDice()));
+
+  if (
+    caster.rollAuthority === 'player-declared' &&
+    spellNeedsPlayerDice &&
+    !input.declared
+  ) {
+    return {
+      ok: false,
+      code: 'WRONG_MODE',
+      messageEs: `${caster.name} juega en modo Manual: para lanzar ${spec.nameEs} pedile la tirada física usando declare_check con purpose: "spell" y spellId: "${spec.id}".`,
+    };
+  }
+
+  let effectPending = false;
+
+  const parseDeclaredDice = (
+    expr: string,
+    declaredRolls: readonly number[],
+    projectiles = 1,
+  ): { ok: true; rolls: number[]; total: number } | { ok: false; messageEs: string } => {
+    const parsedExpr = parseDiceExpression(expr);
+    const expectedCount = parsedExpr.count * projectiles;
+    if (declaredRolls.length !== expectedCount) {
+      return {
+        ok: false,
+        messageEs: `Se esperaban ${expectedCount} dado(s) d${parsedExpr.sides} para ${spec.nameEs}, pero se recibieron ${declaredRolls.length}.`,
+      };
+    }
+    for (const d of declaredRolls) {
+      if (!Number.isInteger(d) || d < 1 || d > parsedExpr.sides) {
+        return {
+          ok: false,
+          messageEs: `Dado fuera de rango (${d}): debe estar entre 1 y ${parsedExpr.sides} para ${spec.nameEs}.`,
+        };
+      }
+    }
+    const sum = declaredRolls.reduce((acc, v) => acc + v, 0) + parsedExpr.modifier * projectiles;
+    return { ok: true, rolls: [...declaredRolls], total: Math.max(0, sum) };
+  };
+
   if (spec.kind === 'attack') {
     const targetEffects = targetChar
       ? getConditionPenalty(targetChar, state.ruleset)
@@ -879,7 +936,28 @@ export function resolveCastSpell(
         targetEffects.imposesDisadvantageToAttackers ||
         spellAttackRes.imposesDisadvantage,
     });
-    const roll = rollD20(ctx.rng, effectiveMode);
+    let roll: { rolls: number[]; chosen: number };
+    if (input.declared?.attackDieResults) {
+      const expectedCount = effectiveMode === 'normal' ? 1 : 2;
+      if (input.declared.attackDieResults.length !== expectedCount) {
+        return {
+          ok: false,
+          code: 'DIE_OUT_OF_RANGE',
+          messageEs: `Se esperaban ${expectedCount} dado(s) d20 para el ataque de ${spec.nameEs}.`,
+        };
+      }
+      const first = input.declared.attackDieResults[0]!;
+      const second = input.declared.attackDieResults[1] ?? first;
+      const chosen =
+        effectiveMode === 'advantage'
+          ? Math.max(first, second)
+          : effectiveMode === 'disadvantage'
+            ? Math.min(first, second)
+            : first;
+      roll = { rolls: [...input.declared.attackDieResults], chosen };
+    } else {
+      roll = rollD20(ctx.rng, effectiveMode);
+    }
     dieResults = roll.rolls;
     const isCritical = roll.chosen === 20;
     const isAutoMiss = roll.chosen === 1;
@@ -907,19 +985,30 @@ export function resolveCastSpell(
           : isCritical
             ? doubleDiceExpression(baseExpr)
             : baseExpr;
-      const rollsCollected: number[] = [];
-      let sum = 0;
       const singleExpr = isCritical ? doubleDiceExpression(baseExpr) : baseExpr;
-      for (let i = 0; i < projectiles; i += 1) {
-        const res = rollDice(singleExpr, ctx.rng);
-        rollsCollected.push(...res.rolls);
-        sum += Math.max(0, res.total);
+      if (input.declared?.deferEffect) {
+        effectPending = true;
+      } else if (input.declared?.effectDieResults) {
+        const res = parseDeclaredDice(singleExpr, input.declared.effectDieResults, projectiles);
+        if (!res.ok) {
+          return { ok: false, code: 'DIE_OUT_OF_RANGE', messageEs: res.messageEs };
+        }
+        damageRolls = res.rolls;
+        rawDamage = Math.max(0, res.total + (spec.addsSpellMod ? stats.abilityMod : 0));
+      } else {
+        const rollsCollected: number[] = [];
+        let sum = 0;
+        for (let i = 0; i < projectiles; i += 1) {
+          const res = rollDice(singleExpr, ctx.rng);
+          rollsCollected.push(...res.rolls);
+          sum += Math.max(0, res.total);
+        }
+        if (spec.addsSpellMod) {
+          sum += stats.abilityMod;
+        }
+        damageRolls = rollsCollected;
+        rawDamage = Math.max(0, sum);
       }
-      if (spec.addsSpellMod) {
-        sum += stats.abilityMod;
-      }
-      damageRolls = rollsCollected;
-      rawDamage = Math.max(0, sum);
     }
   } else if (spec.kind === 'auto_hit') {
     const projectiles =
@@ -927,15 +1016,24 @@ export function resolveCastSpell(
       (spec.projectilesPerUpcast ?? 0) * extraUpcastLevels;
     const singleExpr = spec.baseDice ?? '1d4+1';
     damageDiceUsed = `${projectiles}×(${singleExpr})`;
-    const rollsCollected: number[] = [];
-    let sum = 0;
-    for (let i = 0; i < projectiles; i += 1) {
-      const res = rollDice(singleExpr, ctx.rng);
-      rollsCollected.push(...res.rolls);
-      sum += Math.max(0, res.total);
+    if (input.declared?.effectDieResults) {
+      const res = parseDeclaredDice(singleExpr, input.declared.effectDieResults, projectiles);
+      if (!res.ok) {
+        return { ok: false, code: 'DIE_OUT_OF_RANGE', messageEs: res.messageEs };
+      }
+      damageRolls = res.rolls;
+      rawDamage = res.total;
+    } else {
+      const rollsCollected: number[] = [];
+      let sum = 0;
+      for (let i = 0; i < projectiles; i += 1) {
+        const res = rollDice(singleExpr, ctx.rng);
+        rollsCollected.push(...res.rolls);
+        sum += Math.max(0, res.total);
+      }
+      damageRolls = rollsCollected;
+      rawDamage = Math.max(0, sum);
     }
-    damageRolls = rollsCollected;
-    rawDamage = Math.max(0, sum);
   } else if (spec.kind === 'save') {
     const saveAbility: Ability = spec.saveAbility ?? 'dex';
     const targetEffects = targetChar
@@ -995,9 +1093,19 @@ export function resolveCastSpell(
 
     if (spec.baseDice) {
       damageDiceUsed = computeEffectiveDice()!;
-      const dmgRes = rollDice(damageDiceUsed, ctx.rng);
-      damageRolls = dmgRes.rolls;
-      const rolled = Math.max(0, dmgRes.total);
+      let rolled: number;
+      if (input.declared?.effectDieResults) {
+        const res = parseDeclaredDice(damageDiceUsed, input.declared.effectDieResults);
+        if (!res.ok) {
+          return { ok: false, code: 'DIE_OUT_OF_RANGE', messageEs: res.messageEs };
+        }
+        damageRolls = res.rolls;
+        rolled = res.total;
+      } else {
+        const dmgRes = rollDice(damageDiceUsed, ctx.rng);
+        damageRolls = dmgRes.rolls;
+        rolled = Math.max(0, dmgRes.total);
+      }
       if (!saved) {
         rawDamage = rolled;
       } else if (spec.halfOnSave) {
@@ -1017,9 +1125,18 @@ export function resolveCastSpell(
       healingDiceUsed = spec.addsSpellMod
         ? `${baseExpr}+${stats.abilityMod}`
         : baseExpr;
-      const healRes = rollDice(baseExpr, ctx.rng);
-      healingRolls = healRes.rolls;
-      totalHeal += healRes.total + (spec.addsSpellMod ? stats.abilityMod : 0);
+      if (input.declared?.effectDieResults) {
+        const res = parseDeclaredDice(baseExpr, input.declared.effectDieResults);
+        if (!res.ok) {
+          return { ok: false, code: 'DIE_OUT_OF_RANGE', messageEs: res.messageEs };
+        }
+        healingRolls = res.rolls;
+        totalHeal += res.total + (spec.addsSpellMod ? stats.abilityMod : 0);
+      } else {
+        const healRes = rollDice(baseExpr, ctx.rng);
+        healingRolls = healRes.rolls;
+        totalHeal += healRes.total + (spec.addsSpellMod ? stats.abilityMod : 0);
+      }
     }
     if (spec.flatBonus) {
       totalHeal += spec.flatBonus + 5 * extraUpcastLevels;
@@ -1387,6 +1504,7 @@ export function resolveCastSpell(
     ...(healingRolls ? { healingRolls } : {}),
     ...(healingDiceUsed ? { healingDiceUsed } : {}),
     ...(healingApplied !== undefined ? { healingApplied } : {}),
+    ...(effectPending ? { effectPending: true } : {}),
     ...(targetHpBefore !== undefined ? { targetHpBefore, targetHpAfter } : {}),
     ...(targetConditionApplied ? { targetConditionApplied } : {}),
     ...(targetConcentrationCheck ? { targetConcentrationCheck } : {}),

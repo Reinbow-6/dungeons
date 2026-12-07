@@ -17,13 +17,12 @@ import * as React from "react"
 
 import { useAuthAccess } from "@/components/auth-dialog"
 import { ChatMessage } from "@/components/chat-message"
-import { CampaignSidebar } from "@/components/game/campaign-sidebar"
 import { ChatHeader } from "@/components/game/chat-header"
+import { CombatRibbon } from "@/components/game/combat-ribbon"
 import { ContextMeter } from "@/components/game/context-meter"
 import { EpilogueCard } from "@/components/game/epilogue-card"
 import { GameSidebar } from "@/components/game/game-sidebar"
 import { HybridCheckCard } from "@/components/game/hybrid-check-card"
-import { PartyHud } from "@/components/game/party-hud"
 import { JoinRoomDialog, RoomManageDialog } from "@/components/game/room-dialog"
 import { TensionMeter } from "@/components/game/tension-meter"
 import { extractTurnOutcomeSummary } from "@/components/game/tool-parts"
@@ -81,6 +80,7 @@ import {
   isRemoteRoomActive,
   type RoomState,
 } from "@/lib/game/permissions"
+import { formatTypingLabel } from "@/lib/game/typing-presence"
 import type { CharacterPresetInfo } from "@/lib/game/presets"
 import type {
   CampaignSummary,
@@ -200,18 +200,18 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     null
   )
   const promptFormRef = React.useRef<PromptFormHandle | null>(null)
-  // HUD lateral derecho persistido; drawer de campañas efímero
+  // HUD lateral derecho persistido; selector de campañas en el header
   const sidebarPrefs = React.useSyncExternalStore(
     subscribeSidebarPrefs,
     getSidebarSnapshot,
     getSidebarServerSnapshot
   )
   const sidebarOpen = sidebarPrefs.hudOpen
-  const [campaignSidebarOpen, setCampaignSidebarOpen] = React.useState(false)
-  const campaignSidebarOpenRef = React.useRef(campaignSidebarOpen)
+  const [campaignMenuOpen, setCampaignMenuOpen] = React.useState(false)
+  const campaignMenuOpenRef = React.useRef(campaignMenuOpen)
   React.useEffect(() => {
-    campaignSidebarOpenRef.current = campaignSidebarOpen
-  }, [campaignSidebarOpen])
+    campaignMenuOpenRef.current = campaignMenuOpen
+  }, [campaignMenuOpen])
   const setSidebarOpen = React.useCallback(
     (value: boolean | ((prev: boolean) => boolean)) => {
       writeSidebarPrefs((prev) => ({
@@ -224,7 +224,6 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     []
   )
   const [loadingCampaigns, setLoadingCampaigns] = React.useState(false)
-  const [partyHudOpen, setPartyHudOpen] = React.useState(true)
   const [selectedActorId, setSelectedActorId] = React.useState<string | null>(
     null
   )
@@ -526,8 +525,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         playSoundRef.current(next ? "overlay.open" : "overlay.close")
       } else if (event.altKey && event.key.toLowerCase() === "c") {
         event.preventDefault()
-        const next = !campaignSidebarOpenRef.current
-        setCampaignSidebarOpen(next)
+        const next = !campaignMenuOpenRef.current
+        setCampaignMenuOpen(next)
         playSoundRef.current(next ? "overlay.open" : "overlay.close")
         if (next) {
           void fetchCampaignsList()
@@ -549,10 +548,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         }
       } else if (event.key === "Escape" && !event.defaultPrevented) {
         const current = getSidebarSnapshot()
-        if (current.hudOpen || campaignSidebarOpenRef.current) {
+        if (current.hudOpen || campaignMenuOpenRef.current) {
           playSoundRef.current("overlay.close")
           writeSidebarPrefs(() => ({ hudOpen: false }))
-          setCampaignSidebarOpen(false)
+          setCampaignMenuOpen(false)
         }
       }
     }
@@ -673,7 +672,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const handleGoToWelcome = React.useCallback(() => {
     resetToEmptyCampaign()
     setSidebarOpen(false)
-    setCampaignSidebarOpen(false)
+    setCampaignMenuOpen(false)
     setWelcomeResetKey((prev) => prev + 1)
     void fetchCampaignsList()
     void fetchAdventurePacks()
@@ -706,8 +705,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     realtimeConnected,
     remoteDmBusy,
     remoteDmBusyActorId,
+    typingPeers,
     syncNow,
     notifyPeers,
+    notifyTyping,
   } = useRoomSync<CampaignApiPayload>({
     campaignId,
     room: roomState,
@@ -968,7 +969,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     setPausedMode,
     setPausedQueue,
     setSidebarOpen,
-    setCampaignSidebarOpen,
+    setCampaignMenuOpen,
     seedingIntro,
     setSeedingIntro,
     setStreamingIntroId,
@@ -1331,7 +1332,16 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         actorId?: string
         skill?: string
         dc?: number
-        purpose?: "check" | "investigate" | "save" | "attack" | "initiative" | "damage"
+        purpose?:
+          | "check"
+          | "investigate"
+          | "save"
+          | "attack"
+          | "initiative"
+          | "damage"
+          | "death_save"
+          | "spell"
+          | "short_rest"
       },
       reason: "cancelled" | "timeout"
     ) => {
@@ -1495,21 +1505,58 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     allowHostOverride: true,
   })
 
+  const typingActorIds = React.useMemo(() => {
+    const ids = new Set<string>()
+    for (const peer of typingPeers) {
+      if (peer.actorId) ids.add(peer.actorId)
+    }
+    return ids
+  }, [typingPeers])
+
+  const typingStatusLabel = React.useMemo(() => {
+    if (typingPeers.length === 0) return null
+    return formatTypingLabel(
+      typingPeers.map((peer) => {
+        const char = peer.actorId
+          ? gameState?.characters[peer.actorId]
+          : undefined
+        const shortName = char?.name.trim().split(/\s+/)[0] ?? char?.name
+        return {
+          actorName: shortName,
+          displayName: peer.displayName,
+        }
+      })
+    )
+  }, [gameState?.characters, typingPeers])
+
   return (
     <div className="tavern-backdrop flex h-svh min-h-0 flex-1 flex-col overflow-hidden">
       <ChatHeader
-        campaignSidebarOpen={campaignSidebarOpen}
-        campaignsCount={campaignsList.length}
-        onGoHome={handleGoToWelcome}
-        onToggleCampaignSidebar={() => {
-          const next = !campaignSidebarOpen
-          setCampaignSidebarOpen(next)
+        campaignMenuOpen={campaignMenuOpen}
+        onCampaignMenuOpenChange={(next) => {
+          setCampaignMenuOpen(next)
           playSound(next ? "overlay.open" : "overlay.close")
           if (next) {
             void fetchCampaignsList()
             void fetchAdventurePacks()
           }
         }}
+        campaigns={campaignsList}
+        campaignsCount={campaignsList.length}
+        loadingCampaigns={loadingCampaigns}
+        adventurePacks={adventurePacks}
+        selectedAdventureId={selectedAdventureId}
+        showDevMeta={settings.showDevEventLog}
+        onSelectAdventure={(id) => {
+          setSelectedAdventureId(id)
+        }}
+        onImportPack={handleImportPack}
+        onDeletePack={handleDeletePack}
+        onSelectCampaign={handleSelectCampaign}
+        onDeleteCampaign={handleDeleteCampaign}
+        onDeleteAllCampaigns={handleDeleteAllCampaigns}
+        onOpenJoinRoom={() => setJoinDialogOpen(true)}
+        onGoHome={handleGoToWelcome}
         hasActiveConversation={hasActiveConversation}
         sceneOrAdventureTitle={currentScene?.titleEs ?? activeAdventureTitle}
         questStageProgress={
@@ -1526,10 +1573,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         realtimeConnected={realtimeConnected}
         onOpenRoomDialog={() => setRoomDialogOpen(true)}
         hasGameAndActiveChar={Boolean(activeChar && gameState)}
-        partyHudOpen={partyHudOpen}
-        onTogglePartyHud={() => setPartyHudOpen((prev) => !prev)}
         partyChars={partyChars}
         activeCharId={activeChar?.id ?? null}
+        typingActorIds={typingActorIds}
+        onSelectActor={(actorId) => setSelectedActorId(actorId)}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => {
           const next = !sidebarOpen
@@ -1538,54 +1585,23 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         }}
       />
 
-      {/* Shell principal: drawer modal izquierdo + columna central + HUD derecho */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <CampaignSidebar
-          open={campaignSidebarOpen}
-          onClose={() => setCampaignSidebarOpen(false)}
-          activeCampaignId={campaignId}
-          campaigns={campaignsList}
-          loadingCampaigns={loadingCampaigns}
-          presets={presets}
-          adventurePacks={adventurePacks}
-          selectedAdventureId={selectedAdventureId}
-          showDevMeta={settings.showDevEventLog}
-          onSelectAdventure={(id) => {
-            setSelectedAdventureId(id)
-          }}
-          onImportPack={handleImportPack}
-          onDeletePack={handleDeletePack}
-          onSelectCampaign={handleSelectCampaign}
-          onNewCampaign={handleNewCampaign}
-          onGoToWelcome={handleGoToWelcome}
-          onDeleteCampaign={handleDeleteCampaign}
-          onDeleteAllCampaigns={handleDeleteAllCampaigns}
-          onOpenJoinRoom={() => setJoinDialogOpen(true)}
+      {hasActiveConversation && gameState?.combat?.active && (
+        <CombatRibbon
+          combat={gameState.combat}
+          onNextTurn={canAdvanceCombatTurn ? handleAdvanceCombatTurn : undefined}
+          advancingTurn={advancingCombatTurn}
+          onSelectActor={(actorId) => setSelectedActorId(actorId)}
+          typingActorIds={typingActorIds}
         />
+      )}
 
+      {/* Shell principal: columna central + HUD derecho único */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Columna editorial principal */}
         <main
           id="main-content"
           className="relative mx-auto flex min-h-0 min-w-0 flex-1 flex-col"
         >
-          {/* Party HUD estilo RPG apilado en el margen derecho */}
-          {hasActiveConversation &&
-            partyHudOpen &&
-            !sidebarOpen &&
-            activeChar &&
-            gameState && (
-              <PartyHud
-                partyChars={partyChars}
-                activeCharId={activeChar.id}
-                combatActivePcId={combatActivePcId}
-                gameState={gameState}
-                isRemote={isRemote}
-                roomState={roomState}
-                onlineMemberIds={onlineMemberIds}
-                onSelectActor={(actorId) => setSelectedActorId(actorId)}
-                onOpenSidebar={() => setSidebarOpen(true)}
-              />
-            )}
           {!hasActiveConversation ? (
             <WelcomeScreen
               key={welcomeResetKey}
@@ -1599,7 +1615,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               onImportPack={handleImportPack}
               onResumeCampaign={handleSelectCampaign}
               onOpenCampaignsDrawer={() => {
-                setCampaignSidebarOpen(true)
+                setCampaignMenuOpen(true)
                 void fetchCampaignsList()
                 void fetchAdventurePacks()
               }}
@@ -1888,6 +1904,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             purpose={pendingDeclareCheck.input.purpose}
                             targetId={pendingDeclareCheck.input.targetId}
                             attackId={pendingDeclareCheck.input.attackId}
+                            spellId={pendingDeclareCheck.input.spellId}
+                            slotLevel={pendingDeclareCheck.input.slotLevel}
+                            hitDiceToSpend={
+                              pendingDeclareCheck.input.hitDiceToSpend
+                            }
                             actionCost={pendingDeclareCheck.input.actionCost}
                             targetName={pendingDeclareTarget?.name}
                             targetAc={pendingDeclareTarget?.ac}
@@ -2019,7 +2040,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               <div className="flex flex-col rounded-none">
                 {(showContextMeter ||
                   (showTensionMeter && gameState) ||
-                  activeTurnStatus !== null) && (
+                  activeTurnStatus !== null ||
+                  typingStatusLabel !== null) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x border-t border-border bg-card/70 px-2.5 py-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {showContextMeter && (
@@ -2035,6 +2057,16 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                           )}
                           isStreaming={isBusy}
                         />
+                      )}
+                      {typingStatusLabel && (
+                        <span
+                          role="status"
+                          aria-live="polite"
+                          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground"
+                        >
+                          <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+                          <span>{typingStatusLabel}</span>
+                        </span>
                       )}
                     </div>
                     {activeTurnStatus && (
@@ -2071,6 +2103,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                       ? () => setHostOverrideActive((prev) => !prev)
                       : undefined
                   }
+                  onTypingChange={notifyTyping}
                   onSubmit={(text) => {
                     setStreamingIntroId(null)
                     void submitPrompt(text)
@@ -2140,6 +2173,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             gameState && messages.length > 0 ? handleCopyChronicle : undefined
           }
           isRemoteRoom={isRemote}
+          roomState={roomState}
+          onlineMemberIds={onlineMemberIds}
+          typingActorIds={typingActorIds}
+          typingStatusLabel={typingStatusLabel}
           onAddMemoryFact={handleAddMemoryFact}
           onUpdateMemoryFact={isHost ? handleUpdateMemoryFact : undefined}
           onDeleteMemoryFact={isHost ? handleDeleteMemoryFact : undefined}

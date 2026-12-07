@@ -676,7 +676,7 @@ export function WelcomeScreen({
                   )}
                 >
                   <span className="text-xs font-semibold text-foreground">
-                    Digital
+                    Auto
                   </span>
                   <span className="text-[11px] text-muted-foreground">
                     El motor tira los dados automáticamente.
@@ -697,7 +697,7 @@ export function WelcomeScreen({
                   )}
                 >
                   <span className="text-xs font-semibold text-foreground">
-                    Híbrido
+                    Manual
                   </span>
                   <span className="text-[11px] text-muted-foreground">
                     Tirás dados físicos reales y cargás el resultado.
@@ -1015,8 +1015,8 @@ export function WelcomeScreen({
                   </span>
                   <span className="mt-0.5 block text-xs font-medium text-foreground">
                     {mode === "hybrid"
-                      ? "Híbrido (dados físicos en mesa)"
-                      : "Digital (tiradas automáticas en el motor)"}
+                      ? "Manual (dados físicos en mesa)"
+                      : "Auto (tiradas automáticas en el motor)"}
                   </span>
                 </div>
                 <button

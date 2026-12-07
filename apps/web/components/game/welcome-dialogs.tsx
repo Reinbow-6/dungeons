@@ -26,7 +26,7 @@ const HOW_TO_PLAY_STEPS = [
     step: "02",
     title: "Escribí o dictá qué intenta tu grupo",
     description:
-      "Describí libremente qué querés investigar, negociar o atacar. En modo Digital el motor resuelve los dados; en Híbrido tirás tus dados físicos reales.",
+      "Describí libremente qué querés investigar, negociar o atacar. En modo Auto el motor resuelve los dados; en Manual tirás tus dados físicos reales.",
     placeholderLabel: "Captura pendiente: escena narrativa y tirada",
     icon: DicesIcon,
   },
@@ -63,7 +63,7 @@ const CHANGELOG_ENTRIES = [
     tag: "Aventuras",
     title: "Módulos importables (.json) y mesa local 1–4",
     summary:
-      "Importá aventuras propias y jugá por turnos o en grupo desde la misma pantalla con modo Digital o Híbrido.",
+      "Importá aventuras propias y jugá por turnos o en grupo desde la misma pantalla con modo Auto o Manual.",
   },
 ] as const;
 

@@ -3,18 +3,19 @@
 import type { Character, RulesetProfile } from "@dungeons/rules";
 import {
   ChevronDownIcon,
-  DicesIcon,
   SparklesIcon,
   UsersIcon,
 } from "lucide-react";
 import * as React from "react";
 
 import type { SuggestedActionItem } from "@/agent/types";
+import { CombatStartBanner } from "@/components/game/combat-ribbon";
 import {
   DiceRollCard,
   type ResolvedDiceRollToolPart,
   isDiceRollToolPart,
 } from "@/components/game/dice-roll-card";
+import { DieIcon } from "@/components/game/die-icon";
 import { SuggestedActions } from "@/components/game/suggested-actions";
 import {
   DmToolPartView,
@@ -192,7 +193,7 @@ function CollapsibleEngineTrace({
         }}
         className="inline-flex min-h-7 items-center gap-1.5 rounded-none border border-border/70 border-l-2 border-l-amber-500/70 bg-card/60 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <DicesIcon className="size-3 text-amber-600 dark:text-amber-400/80" />
+        <DieIcon die="d20" className="size-3.5 text-dice" />
         <span>
           {dmParts.length > 0
             ? `${dmParts.length} resolución${dmParts.length > 1 ? "es" : ""} del motor`
@@ -467,16 +468,38 @@ export const ChatMessage = React.memo(function ChatMessage({
 
           return blocks.map((block, index) => {
             if (Array.isArray(block)) {
+              const combatStartParts = block.filter(
+                (
+                  part,
+                ): part is Extract<
+                  StepPart,
+                  { type: "tool-combat_start"; state: "output-available" }
+                > =>
+                  part.type === "tool-combat_start" &&
+                  part.state === "output-available" &&
+                  part.output.ok,
+              );
               const diceParts = block.filter(
                 (part): part is ResolvedDiceRollToolPart =>
                   isDiceRollToolPart(part) && part.output?.ok !== false,
               );
               const traceParts = block.filter(
                 (part) =>
-                  !(isDiceRollToolPart(part) && part.output?.ok !== false),
+                  !(isDiceRollToolPart(part) && part.output?.ok !== false) &&
+                  !(
+                    part.type === "tool-combat_start" &&
+                    part.state === "output-available" &&
+                    part.output.ok
+                  ),
               );
               return (
                 <React.Fragment key={index}>
+                  {combatStartParts.map((cp) => (
+                    <CombatStartBanner
+                      key={cp.toolCallId}
+                      output={cp.output}
+                    />
+                  ))}
                   {diceParts.map((dp) => (
                     <DiceRollCard key={dp.toolCallId} part={dp} />
                   ))}

@@ -8,7 +8,6 @@ import {
   BookmarkIcon,
   CoinsIcon,
   CrosshairIcon,
-  DicesIcon,
   FlagIcon,
   HeartPulseIcon,
   Loader2Icon,
@@ -25,6 +24,12 @@ import {
 } from "lucide-react";
 
 import { spellDisplayName } from "@dungeons/srd";
+
+import { DieIcon } from "@/components/game/die-icon";
+import {
+  resolveSpellIconMeta,
+  SpellSchoolIcon,
+} from "@/components/game/spell-icons";
 
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import {
@@ -64,12 +69,18 @@ const LABELS: Record<DmToolPart["type"], string> = {
   "tool-economy_transaction": "Economía y equipo",
 };
 
-function ToolCategoryIcon({ type }: { type: DmToolPart["type"] }) {
+function ToolCategoryIcon({
+  type,
+  spellId,
+}: {
+  type: DmToolPart["type"];
+  spellId?: string;
+}) {
   const cls = "size-3.5 text-muted-foreground";
   switch (type) {
     case "tool-resolve_check":
     case "tool-declare_check":
-      return <DicesIcon className={cls} />;
+      return <DieIcon die="d20" className="size-3.5 text-dice" />;
     case "tool-resolve_save":
       return <ShieldCheckIcon className={cls} />;
     case "tool-investigate":
@@ -98,7 +109,14 @@ function ToolCategoryIcon({ type }: { type: DmToolPart["type"] }) {
     case "tool-update_npc":
       return <BookmarkIcon className={cls} />;
     case "tool-cast_spell":
-      return <Wand2Icon className={cls} />;
+      return spellId ? (
+        <SpellSchoolIcon
+          school={resolveSpellIconMeta(spellId).school}
+          className="size-3.5 text-dice"
+        />
+      ) : (
+        <Wand2Icon className={cls} />
+      );
     case "tool-take_rest":
       return <MoonIcon className={cls} />;
     case "tool-death_save":
@@ -810,15 +828,20 @@ export function DmToolPartView({
 
   const summary = summarizeTool(part);
 
+  const spellIdForIcon =
+    part.type === "tool-cast_spell"
+      ? (part.output?.spellId ?? part.input?.spellId)
+      : undefined;
+
   return (
     <TraceCollapsible>
       <TraceCollapsibleTrigger className="rounded-none">
         <TraceLine status={summary.isError ? "error" : undefined}>
           <TraceIcon>
             {summary.isError ? (
-              <XCircleIcon className="size-3.5 text-rose-500" />
+              <XCircleIcon className="size-3.5 text-destructive" />
             ) : (
-              <ToolCategoryIcon type={part.type} />
+              <ToolCategoryIcon type={part.type} spellId={spellIdForIcon} />
             )}
           </TraceIcon>
           <TraceTitle className="flex flex-wrap items-center">

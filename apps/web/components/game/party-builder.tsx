@@ -461,8 +461,8 @@ export function PartyBuilder({
             value={mode}
             onChange={(e) => setMode(e.target.value as "digital" | "hybrid")}
           >
-            <option value="digital">Digital (dados IA)</option>
-            <option value="hybrid">Híbrido (papel + dado)</option>
+            <option value="digital">Auto (dados motor)</option>
+            <option value="hybrid">Manual (dados físicos)</option>
           </select>
         </label>
 

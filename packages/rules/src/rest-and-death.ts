@@ -62,6 +62,12 @@ export const ResolveTakeRestInputSchema = z
     actorId: z.string().min(1),
     restType: z.enum(['short', 'long']),
     hitDiceToSpend: z.number().int().min(0).max(20).optional(),
+    declared: z
+      .object({
+        hitDiceRolls: z.array(z.number().int().min(1).max(12)).min(1),
+      })
+      .strict()
+      .optional(),
     visibility: VisibilitySchema.optional(),
   })
   .strict();
@@ -71,7 +77,9 @@ export type TakeRestErrorCode =
   | 'INVALID_INPUT'
   | 'INVALID_SCENE'
   | 'UNKNOWN_ACTOR'
-  | 'IN_COMBAT';
+  | 'IN_COMBAT'
+  | 'WRONG_MODE'
+  | 'DIE_OUT_OF_RANGE';
 
 export type ResolveTakeRestResult =
   | {
@@ -123,6 +131,7 @@ function computeCharacterRestOutcome(
   restType: 'short' | 'long',
   hitDiceToSpend: number | undefined,
   rng: ResolverContext['rng'],
+  declaredHitDiceRolls?: readonly number[],
 ): CharacterRestOutcome {
   const poolBefore = inferHitDie(actor);
   const hpBefore = actor.hp.current;
@@ -166,9 +175,15 @@ function computeCharacterRestOutcome(
 
     for (let i = 0; i < toSpend; i += 1) {
       if (hpBefore + healed >= actor.hp.max) break;
-      const roll = rollDice(`1${poolBefore.die}`, rng);
-      hitDiceRolls.push(...roll.rolls);
-      healed += Math.max(1, roll.total + conMod);
+      const declaredRoll = declaredHitDiceRolls?.[i];
+      if (declaredRoll !== undefined) {
+        hitDiceRolls.push(declaredRoll);
+        healed += Math.max(1, declaredRoll + conMod);
+      } else {
+        const roll = rollDice(`1${poolBefore.die}`, rng);
+        hitDiceRolls.push(...roll.rolls);
+        healed += Math.max(1, roll.total + conMod);
+      }
       hitDiceSpent += 1;
     }
 
@@ -367,11 +382,49 @@ export function resolveTakeRest(
     };
   }
 
+  if (input.restType === 'short') {
+    const poolBefore = inferHitDie(actor);
+    const desired =
+      input.hitDiceToSpend !== undefined
+        ? input.hitDiceToSpend
+        : actor.hp.current < actor.hp.max
+          ? 1
+          : 0;
+    const toSpend = Math.max(0, Math.min(desired, poolBefore.current));
+    if (toSpend > 0 && actor.rollAuthority === 'player-declared' && !input.declared) {
+      return {
+        ok: false,
+        code: 'WRONG_MODE',
+        messageEs: `${actor.name} juega en modo Manual: pedile los Dados de Golpe físicos (${toSpend}${poolBefore.die}) usando declare_check con purpose: "short_rest".`,
+      };
+    }
+    if (input.declared) {
+      const sides = Number.parseInt(poolBefore.die.slice(1), 10);
+      if (input.declared.hitDiceRolls.length < toSpend) {
+        return {
+          ok: false,
+          code: 'DIE_OUT_OF_RANGE',
+          messageEs: `Se esperaban ${toSpend} dado(s) ${poolBefore.die} para el descanso corto.`,
+        };
+      }
+      for (const d of input.declared.hitDiceRolls) {
+        if (!Number.isInteger(d) || d < 1 || d > sides) {
+          return {
+            ok: false,
+            code: 'DIE_OUT_OF_RANGE',
+            messageEs: `El Dado de Golpe (${d}) debe estar entre 1 y ${sides} (${poolBefore.die}).`,
+          };
+        }
+      }
+    }
+  }
+
   const outcome = computeCharacterRestOutcome(
     actor,
     input.restType,
     input.hitDiceToSpend,
     ctx.rng,
+    input.declared?.hitDiceRolls,
   );
   const {
     hpBefore,
@@ -392,7 +445,7 @@ export function resolveTakeRest(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'REST_TAKEN',
-    source: 'engine',
+    source: input.declared ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: actor.id,
     checkId: null,
@@ -638,6 +691,12 @@ export const ResolveDeathSaveInputSchema = z
     sceneId: z.string().min(1),
     actorId: z.string().min(1),
     mode: RollModeSchema.optional(),
+    declared: z
+      .object({
+        dieResults: z.array(z.number().int().min(1).max(20)).min(1).max(2),
+      })
+      .strict()
+      .optional(),
     visibility: VisibilitySchema.optional(),
   })
   .strict();
@@ -649,7 +708,9 @@ export type DeathSaveErrorCode =
   | 'UNKNOWN_ACTOR'
   | 'NOT_DYING'
   | 'ALREADY_STABLE'
-  | 'ALREADY_DEAD';
+  | 'ALREADY_DEAD'
+  | 'WRONG_MODE'
+  | 'DIE_OUT_OF_RANGE';
 
 export type DeathSaveOutcome =
   | 'critical_recovery'
@@ -740,7 +801,37 @@ export function resolveDeathSave(
     };
   }
 
-  const roll = rollD20(ctx.rng, input.mode ?? 'normal');
+  if (actor.rollAuthority === 'player-declared' && !input.declared) {
+    return {
+      ok: false,
+      code: 'WRONG_MODE',
+      messageEs: `${actor.name} juega en modo Manual: pedile la tirada física de salvación contra la muerte (1d20) usando declare_check con purpose: "death_save".`,
+    };
+  }
+
+  const effectiveMode = input.mode ?? 'normal';
+  let roll: { rolls: number[]; chosen: number };
+  if (input.declared) {
+    const expectedCount = effectiveMode === 'normal' ? 1 : 2;
+    if (input.declared.dieResults.length !== expectedCount) {
+      return {
+        ok: false,
+        code: 'DIE_OUT_OF_RANGE',
+        messageEs: `Se esperaban ${expectedCount} dado(s) d20 para la salvación contra la muerte.`,
+      };
+    }
+    const first = input.declared.dieResults[0]!;
+    const second = input.declared.dieResults[1] ?? first;
+    const chosen =
+      effectiveMode === 'advantage'
+        ? Math.max(first, second)
+        : effectiveMode === 'disadvantage'
+          ? Math.min(first, second)
+          : first;
+    roll = { rolls: [...input.declared.dieResults], chosen };
+  } else {
+    roll = rollD20(ctx.rng, effectiveMode);
+  }
   const exhaustionMod = getConditionPenalty(actor, state.ruleset).d20Modifier;
   const total = roll.chosen + exhaustionMod;
 

@@ -2,27 +2,43 @@
 
 import type { Character } from "@dungeons/rules";
 import {
-  FlameIcon,
-  MenuIcon,
   PanelRightIcon,
   Share2Icon,
   SlidersHorizontalIcon,
-  UsersIcon,
 } from "lucide-react";
 import Link from "next/link";
 
 import { AuthButton } from "@/components/auth-dialog";
+import { Avatar } from "@/components/game/avatar";
+import { CampaignSelector } from "@/components/game/campaign-selector";
+import { DieIcon } from "@/components/game/die-icon";
 import { SoundToggle } from "@/components/sound-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
+import type { AdventurePackSummary } from "@/lib/game/adventure-packs";
 import type { RoomState } from "@/lib/game/permissions";
+import type { CampaignSummary } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 
-interface ChatHeaderProps {
-  campaignSidebarOpen: boolean;
-  onToggleCampaignSidebar: () => void;
+export interface ChatHeaderProps {
+  campaignMenuOpen: boolean;
+  onCampaignMenuOpenChange: (open: boolean) => void;
+  campaigns?: readonly CampaignSummary[];
   campaignsCount?: number;
+  loadingCampaigns?: boolean;
+  adventurePacks?: readonly AdventurePackSummary[];
+  selectedAdventureId?: string;
+  showDevMeta?: boolean;
+  onSelectAdventure?: (adventureId: string) => void;
+  onImportPack?: (
+    rawPack: unknown,
+  ) => Promise<{ ok: boolean; errorEs?: string }>;
+  onDeletePack?: (slug: string) => Promise<boolean>;
+  onSelectCampaign?: (campaignId: string) => Promise<void>;
+  onDeleteCampaign?: (campaignId: string) => Promise<void>;
+  onDeleteAllCampaigns?: () => Promise<void>;
+  onOpenJoinRoom?: () => void;
   onGoHome?: () => void;
   hasActiveConversation: boolean;
   sceneOrAdventureTitle: string;
@@ -33,18 +49,30 @@ interface ChatHeaderProps {
   realtimeConnected: boolean;
   onOpenRoomDialog: () => void;
   hasGameAndActiveChar: boolean;
-  partyHudOpen: boolean;
-  onTogglePartyHud: () => void;
   partyChars: readonly Character[];
   activeCharId: string | null;
+  typingActorIds?: ReadonlySet<string>;
+  onSelectActor?: (actorId: string) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
 }
 
 export function ChatHeader({
-  campaignSidebarOpen,
-  onToggleCampaignSidebar,
-  campaignsCount = 0,
+  campaignMenuOpen,
+  onCampaignMenuOpenChange,
+  campaigns = [],
+  campaignsCount,
+  loadingCampaigns = false,
+  adventurePacks = [],
+  selectedAdventureId,
+  showDevMeta = false,
+  onSelectAdventure,
+  onImportPack,
+  onDeletePack,
+  onSelectCampaign,
+  onDeleteCampaign,
+  onDeleteAllCampaigns,
+  onOpenJoinRoom,
   onGoHome,
   hasActiveConversation,
   sceneOrAdventureTitle,
@@ -55,10 +83,10 @@ export function ChatHeader({
   realtimeConnected,
   onOpenRoomDialog,
   hasGameAndActiveChar,
-  partyHudOpen,
-  onTogglePartyHud,
   partyChars,
   activeCharId,
+  typingActorIds,
+  onSelectActor,
   sidebarOpen,
   onToggleSidebar,
 }: ChatHeaderProps) {
@@ -67,29 +95,6 @@ export function ChatHeader({
   return (
     <header className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-background px-2 sm:gap-2 sm:px-3.5">
       <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-        <button
-          type="button"
-          onClick={onToggleCampaignSidebar}
-          title="Menú de campañas (Alt+C)"
-          aria-label="Abrir menú de campañas (Alt+C)"
-          aria-controls="campaign-list-sidebar"
-          aria-expanded={campaignSidebarOpen}
-          className={cn(
-            "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-none border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            !hasActiveConversation && campaignsCount > 0 ? "px-2" : "w-7",
-            campaignSidebarOpen
-              ? "border-primary bg-primary/10 text-primary"
-              : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-          )}
-        >
-          <MenuIcon className="size-4 shrink-0" />
-          {!hasActiveConversation && campaignsCount > 0 && (
-            <span className="hidden font-mono text-[10.5px] font-medium sm:inline">
-              Partidas ({campaignsCount})
-            </span>
-          )}
-        </button>
-
         <Link
           href="/"
           onClick={(e) => {
@@ -99,37 +104,40 @@ export function ChatHeader({
               onGoHome();
             }
           }}
-          className="flex shrink-0 items-center gap-1.5 transition-opacity hover:opacity-85"
+          className="flex shrink-0 items-center gap-1.5 border-r border-border pr-2 transition-opacity hover:opacity-85"
         >
           <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-none border border-primary/40 bg-primary/10 text-primary">
-            <FlameIcon className="size-3.5" />
+            <DieIcon die="d20" className="size-3.5" />
           </span>
-          <span className="hidden font-serif text-sm font-semibold tracking-tight text-foreground min-[360px]:inline sm:text-base">
+          <span className="hidden font-serif text-sm font-semibold tracking-tight text-foreground min-[380px]:inline sm:text-base">
             Dungeons
           </span>
         </Link>
 
+        <CampaignSelector
+          open={campaignMenuOpen}
+          onOpenChange={onCampaignMenuOpenChange}
+          hasActiveConversation={hasActiveConversation}
+          activeLabel={sceneOrAdventureTitle}
+          questStageProgress={questStageProgress}
+          activeCampaignId={campaignId}
+          campaigns={campaigns}
+          campaignsCount={campaignsCount}
+          loadingCampaigns={loadingCampaigns}
+          adventurePacks={adventurePacks}
+          selectedAdventureId={selectedAdventureId}
+          showDevMeta={showDevMeta}
+          onSelectAdventure={onSelectAdventure}
+          onImportPack={onImportPack}
+          onDeletePack={onDeletePack}
+          onSelectCampaign={onSelectCampaign}
+          onGoToWelcome={onGoHome}
+          onDeleteCampaign={onDeleteCampaign}
+          onDeleteAllCampaigns={onDeleteAllCampaigns}
+          onOpenJoinRoom={onOpenJoinRoom}
+        />
+
         <AuthButton className="h-7 rounded-none px-2 text-xs" />
-
-        {hasActiveConversation && (
-          <>
-            <span
-              aria-hidden="true"
-              className="hidden h-4 w-px shrink-0 bg-border md:inline-block"
-            />
-
-            <div className="hidden min-w-0 items-center gap-2 md:flex">
-              <span className="truncate font-serif text-sm font-medium text-foreground">
-                {sceneOrAdventureTitle}
-              </span>
-              {questStageProgress && (
-                <span className="hidden shrink-0 rounded-none border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground lg:inline-flex">
-                  Etapa {questStageProgress.current}/{questStageProgress.total}
-                </span>
-              )}
-            </div>
-          </>
-        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
@@ -151,10 +159,10 @@ export function ChatHeader({
                 : "Abrir sala remota con código"
             }
             className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-7",
               roomState?.roomCode
-                ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+                ? "border-success/40 bg-success/10 text-success"
+                : "border-border bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground",
             )}
           >
             {roomState?.roomCode ? (
@@ -162,13 +170,13 @@ export function ChatHeader({
                 <span
                   className={cn(
                     "size-1.5 rounded-full",
-                    realtimeConnected ? "bg-emerald-500" : "bg-amber-500",
+                    realtimeConnected ? "bg-success" : "bg-primary",
                   )}
                 />
-                <span className="hidden font-mono text-[10.5px] sm:inline">
+                <span className="hidden font-mono text-[11px] sm:inline">
                   {roomState.roomCode.slice(0, 4)}
                 </span>
-                <span className="font-mono text-[10.5px] tabular-nums">
+                <span className="font-mono text-[11px] tabular-nums">
                   {onlineCount}
                 </span>
               </>
@@ -180,65 +188,65 @@ export function ChatHeader({
             )}
           </button>
         )}
-        {hasActiveConversation && hasGameAndActiveChar && (
-          <button
-            type="button"
-            onClick={() => {
-              playSound("interaction.subtle");
-              onTogglePartyHud();
-            }}
-            aria-pressed={partyHudOpen}
-            aria-label={
-              partyHudOpen
-                ? "Ocultar party estilo RPG"
-                : "Mostrar party estilo RPG"
-            }
-            title={
-              partyHudOpen
-                ? `Ocultar grupo (${partyChars.length} PJ)`
-                : `Mostrar grupo (${partyChars.length} PJ)`
-            }
-            className={cn(
-              "inline-flex h-7 items-center gap-1 rounded-full border px-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              partyHudOpen
-                ? "border-primary/60 bg-primary/15 text-primary"
-                : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-            )}
+
+        {hasActiveConversation && hasGameAndActiveChar && partyChars.length > 0 && (
+          <div
+            role="group"
+            aria-label="Integrantes del grupo"
+            className="hidden items-center gap-1 sm:flex"
           >
-            <span className="flex items-center -space-x-1.5">
-              {partyChars.slice(0, 3).map((ch) => {
-                const initial = ch.name.trim().slice(0, 1).toUpperCase() || "J";
-                const isActive = ch.id === activeCharId;
-                return (
-                  <span
-                    key={ch.id}
-                    className={cn(
-                      "inline-flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold",
-                      isActive
-                        ? "z-10 border-primary bg-primary text-primary-foreground"
-                        : "border-background bg-muted text-foreground",
-                    )}
-                  >
-                    {initial}
-                  </span>
-                );
-              })}
-            </span>
-            {partyChars.length > 3 && (
-              <span className="pr-0.5 font-mono text-[10px] font-semibold tabular-nums">
-                +{partyChars.length - 3}
-              </span>
-            )}
-            {partyChars.length === 1 && (
-              <UsersIcon className="hidden size-3 opacity-70 sm:inline-block" />
-            )}
-          </button>
+            {partyChars.slice(0, 5).map((ch) => {
+              const isActive = ch.id === activeCharId;
+              const isTyping = typingActorIds?.has(ch.id) ?? false;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  aria-label={
+                    isTyping
+                      ? `${ch.name} está escribiendo`
+                      : `Seleccionar a ${ch.name}`
+                  }
+                  title={
+                    isTyping
+                      ? `${ch.name} está escribiendo…`
+                      : isActive
+                        ? `${ch.name} · Abrir o cerrar ficha (Alt+H)`
+                        : `Cambiar a ${ch.name}`
+                  }
+                  onClick={() => {
+                    if (!isActive && onSelectActor) {
+                      playSound("interaction.subtle");
+                      onSelectActor(ch.id);
+                    } else {
+                      onToggleSidebar();
+                    }
+                  }}
+                  className="relative inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Avatar
+                    id={ch.id}
+                    name={ch.name}
+                    size="xs"
+                    active={isActive}
+                  />
+                  {isTyping && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -right-0.5 -bottom-0.5 size-1.5 animate-pulse rounded-full bg-primary ring-1 ring-background"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         )}
 
         <div
           role="group"
           aria-label="Preferencias de la mesa"
-          className="inline-flex items-center rounded-none border border-border bg-card/60"
+          className="inline-flex items-center rounded-none border border-border bg-card"
         >
           <SoundToggle />
           <ThemeToggle />
@@ -262,15 +270,15 @@ export function ChatHeader({
           <button
             type="button"
             onClick={onToggleSidebar}
-            title="Ver ficha y diario de campaña (Alt+H)"
+            title="Ver ficha, diario y registro (Alt+H)"
             aria-label="Abrir panel de ficha (Alt+H)"
             aria-controls="campaign-hud-panel"
             aria-expanded={sidebarOpen}
             className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-7",
               sidebarOpen
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-border bg-card/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-border bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground",
             )}
           >
             <PanelRightIcon className="size-3.5 shrink-0" />

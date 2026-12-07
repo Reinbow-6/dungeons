@@ -92,7 +92,7 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
     expect(promptDigital).toContain("escena_01_orilla");
     expect(promptDigital).toContain("escena_03_parlamento");
     expect(promptDigital).toContain("investigation: +4");
-    expect(promptDigital).toContain("MODO DIGITAL");
+    expect(promptDigital).toContain("MODO AUTO");
 
     const hybrid = await setupRuntime({ mode: "hybrid", presetId: "pc_lira" });
     const promptHybrid = buildDmSystemPrompt(
@@ -100,7 +100,7 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
       hybrid.rt.getEvents(),
     );
     expect(promptHybrid).toContain("player-declared");
-    expect(promptHybrid).toContain("MODO HÍBRIDO");
+    expect(promptHybrid).toContain("MODO MANUAL");
     expect(promptHybrid).toContain("Lira Vael");
   });
 

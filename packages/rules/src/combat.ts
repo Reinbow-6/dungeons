@@ -735,6 +735,7 @@ export const ResolveCombatAttackInputSchema = z
         attackDieResults: z.array(z.number()),
         bonusDieRoll: z.number().int().min(1).max(12).optional(),
         damageDieResults: z.array(z.number()).optional(),
+        deferDamage: z.boolean().optional(),
       })
       .strict()
       .optional(),
@@ -766,6 +767,7 @@ export type ResolveCombatAttackResult =
       hit: boolean;
       isCritical: boolean;
       isCriticalMiss: boolean;
+      damagePending?: boolean;
       damageType: string;
       damageExpressionUsed: string | null;
       damageRolls: number[];
@@ -1103,13 +1105,16 @@ export function resolveCombatAttack(
   let rawDamage = 0;
   let damageRelation: DamageRelation = 'normal';
   let damageApplied = 0;
+  const damagePending = Boolean(hit && input.declared?.deferDamage);
 
   if (hit) {
     try {
       damageExpressionUsed = isCritical
         ? doubleDiceExpression(attack.damageDice)
         : attack.damageDice;
-      if (
+      if (damagePending) {
+        // Two-step manual flow: attack hit is verified first, damage dice follow
+      } else if (
         input.declared?.damageDieResults &&
         input.declared.damageDieResults.length > 0
       ) {
@@ -1149,16 +1154,18 @@ export function resolveCombatAttack(
       throw err;
     }
 
-    const dmgRel = resolveDamageRelation(rawDamage, attack.damageType, {
-      immunities: target.immunities,
-      vulnerabilities: target.vulnerabilities,
-      resistances: [
-        ...(target.resistances ?? []),
-        ...(targetChar?.resistances ?? []),
-      ],
-    });
-    damageRelation = dmgRel.relation;
-    damageApplied = dmgRel.damageApplied;
+    if (!damagePending) {
+      const dmgRel = resolveDamageRelation(rawDamage, attack.damageType, {
+        immunities: target.immunities,
+        vulnerabilities: target.vulnerabilities,
+        resistances: [
+          ...(target.resistances ?? []),
+          ...(targetChar?.resistances ?? []),
+        ],
+      });
+      damageRelation = dmgRel.relation;
+      damageApplied = dmgRel.damageApplied;
+    }
   }
 
   const nextCombat = cloneCombatStateLocal(state.combat);
@@ -1415,6 +1422,7 @@ export function resolveCombatAttack(
     hit,
     isCritical,
     isCriticalMiss,
+    ...(damagePending ? { damagePending: true } : {}),
     damageType: attack.damageType,
     damageExpressionUsed,
     damageRolls,

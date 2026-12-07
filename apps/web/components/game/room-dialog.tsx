@@ -280,8 +280,8 @@ export function RoomManageDialog({
                     }}
                     className="h-8 rounded-none border border-input bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    <option value="digital">Digital</option>
-                    <option value="hybrid">Híbrido</option>
+                    <option value="digital">Auto</option>
+                    <option value="hybrid">Manual</option>
                   </select>
                 </label>
               </div>

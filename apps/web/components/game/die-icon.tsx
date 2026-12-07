@@ -13,6 +13,17 @@ export const DIE_TYPES: readonly DieType[] = [
   "d20",
 ];
 
+/**
+ * Extracts a canonical polyhedral die type from a dice notation string
+ * (e.g. "2d6+3" -> "d6", "1d8" -> "d8"), defaulting to "d20".
+ */
+export function parseDieType(expression?: string | null): DieType {
+  if (!expression) return "d20";
+  const match = /(?:^|[^a-z])\d*d(4|6|8|10|12|20)\b/i.exec(expression);
+  if (!match) return "d20";
+  return `d${match[1]}` as DieType;
+}
+
 interface DieShape {
   outline: string;
   facets: string;

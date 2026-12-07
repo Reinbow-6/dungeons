@@ -2,11 +2,14 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   advanceCombatTurn,
   declareCheck,
+  resolveCastSpell,
   resolveCombatAttack,
   resolveDamageRoll,
+  resolveDeathSave,
   resolveInitiativeRoll,
   resolveInvestigate,
   resolveSave,
+  resolveTakeRest,
 } from "@dungeons/rules";
 import { z } from "zod";
 
@@ -65,10 +68,23 @@ const DeclareCheckHttpSchema = z.object({
   actorId: z.string().min(1),
   skill: z.string().min(1).optional(),
   purpose: z
-    .enum(["check", "investigate", "save", "attack", "initiative", "damage"])
+    .enum([
+      "check",
+      "investigate",
+      "save",
+      "attack",
+      "initiative",
+      "damage",
+      "death_save",
+      "spell",
+      "short_rest",
+    ])
     .optional(),
   targetId: z.string().min(1).optional(),
   attackId: z.string().min(1).optional(),
+  spellId: z.string().min(1).optional(),
+  slotLevel: z.number().int().min(0).max(9).optional(),
+  hitDiceToSpend: z.number().int().min(1).max(20).optional(),
   diceExpression: z.string().min(1).optional(),
   damageType: z.string().min(1).optional(),
   actionCost: z.enum(["action", "bonus_action", "reaction", "free"]).optional(),
@@ -79,6 +95,9 @@ const DeclareCheckHttpSchema = z.object({
   autoRoll: z.boolean().optional(),
   bonusDieRoll: z.number().int().min(1).max(12).optional(),
   damageDieResults: z.array(z.number().int().min(1).max(100)).optional(),
+  deferDamage: z.boolean().optional(),
+  effectDieResults: z.array(z.number().int().min(1).max(100)).optional(),
+  deferEffect: z.boolean().optional(),
   mode: z.enum(["normal", "advantage", "disadvantage"]).optional(),
   checkId: z.string().min(1).optional(),
 });
@@ -281,6 +300,9 @@ export async function POST(req: Request) {
       purpose,
       targetId,
       attackId,
+      spellId,
+      slotLevel,
+      hitDiceToSpend,
       diceExpression,
       damageType,
       actionCost,
@@ -290,11 +312,18 @@ export async function POST(req: Request) {
       dieResults: rawDieResults,
       bonusDieRoll,
       damageDieResults,
+      deferDamage,
+      effectDieResults,
+      deferEffect,
       mode,
       checkId,
     } = parsed.data;
     const dieResults = rawDieResults ?? [];
-    if (!isAutoRoll && dieResults.length === 0) {
+    if (
+      !isAutoRoll &&
+      dieResults.length === 0 &&
+      (!effectDieResults || effectDieResults.length === 0)
+    ) {
       return Response.json(
         {
           ok: false,
@@ -573,6 +602,283 @@ export async function POST(req: Request) {
       );
     }
 
+    if (purpose === "death_save") {
+      const dsRes = resolveDeathSave(
+        loaded.state,
+        {
+          sceneId,
+          actorId,
+          ...(mode ? { mode } : {}),
+          declared: { dieResults },
+        },
+        resolverCtx,
+      );
+      if (!dsRes.ok) {
+        return Response.json(
+          { ok: false, code: dsRes.code, messageEs: dsRes.messageEs },
+          { status: 422 },
+        );
+      }
+      let authoritativeState = dsRes.nextState;
+      try {
+        const outcome = await commitEventWithRetry({
+          store,
+          campaignId: loaded.campaignId,
+          sessionId: loaded.sessionId,
+          guestId: guest.guestId,
+          event: dsRes.event,
+          nextState: dsRes.nextState,
+          expectedSeq: loaded.logHeadSeq,
+        });
+        if (outcome.reloaded) authoritativeState = outcome.state;
+      } catch (err) {
+        if (isStaleSeqError(err)) {
+          return Response.json(
+            {
+              ok: false,
+              code: "STALE_SEQ",
+              messageEs:
+                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+      const success =
+        dsRes.outcome === "success" ||
+        dsRes.outcome === "stabilized" ||
+        dsRes.outcome === "critical_recovery";
+      const dsPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "death_save" as const,
+        checkId: checkId ?? dsRes.event.id,
+        skill: "death_save",
+        dc: 10,
+        declaredTotal: dsRes.total,
+        dieResults: dsRes.rolls,
+        naturalRoll: dsRes.naturalRoll,
+        expectedModifier: dsRes.modifier,
+        success,
+        margin: dsRes.total - 10,
+        messageEs: `Salvación contra la muerte: ${dsRes.outcome} (Éxitos ${dsRes.deathSavesAfter.successes}/3, Fallos ${dsRes.deathSavesAfter.failures}/3, PG ${dsRes.hpAfter}).`,
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(loaded.campaignId, checkId, dsPayload);
+        } catch {
+          // Non-fatal
+        }
+      }
+      const headers = new Headers();
+      if (guest.setCookieHeader) headers.set("Set-Cookie", guest.setCookieHeader);
+      return Response.json(
+        { ok: true, result: dsPayload, state: authoritativeState, event: dsRes.event },
+        { status: 200, headers },
+      );
+    }
+
+    if (purpose === "short_rest") {
+      const restRes = resolveTakeRest(
+        loaded.state,
+        {
+          sceneId,
+          actorId,
+          restType: "short",
+          ...(hitDiceToSpend !== undefined ? { hitDiceToSpend } : {}),
+          declared: { hitDiceRolls: dieResults },
+        },
+        resolverCtx,
+      );
+      if (!restRes.ok) {
+        return Response.json(
+          { ok: false, code: restRes.code, messageEs: restRes.messageEs },
+          { status: 422 },
+        );
+      }
+      let authoritativeState = restRes.nextState;
+      try {
+        const outcome = await commitEventWithRetry({
+          store,
+          campaignId: loaded.campaignId,
+          sessionId: loaded.sessionId,
+          guestId: guest.guestId,
+          event: restRes.event,
+          nextState: restRes.nextState,
+          expectedSeq: loaded.logHeadSeq,
+        });
+        if (outcome.reloaded) authoritativeState = outcome.state;
+      } catch (err) {
+        if (isStaleSeqError(err)) {
+          return Response.json(
+            {
+              ok: false,
+              code: "STALE_SEQ",
+              messageEs:
+                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+      const restPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "short_rest" as const,
+        checkId: checkId ?? restRes.event.id,
+        skill: "short_rest",
+        dc: 0,
+        declaredTotal: restRes.hpHealed,
+        dieResults: restRes.hitDiceRolls,
+        naturalRoll: restRes.hitDiceRolls.reduce((a, b) => a + b, 0),
+        expectedModifier: 0,
+        success: true,
+        margin: restRes.hpHealed,
+        messageEs: `Descanso corto: +${restRes.hpHealed} PG (${restRes.hpBefore} → ${restRes.hpAfter}). Dados de Golpe restantes: ${restRes.hitDiceAfter.current}/${restRes.hitDiceAfter.max}.`,
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(loaded.campaignId, checkId, restPayload);
+        } catch {
+          // Non-fatal
+        }
+      }
+      const headers = new Headers();
+      if (guest.setCookieHeader) headers.set("Set-Cookie", guest.setCookieHeader);
+      return Response.json(
+        { ok: true, result: restPayload, state: authoritativeState, event: restRes.event },
+        { status: 200, headers },
+      );
+    }
+
+    if (purpose === "spell") {
+      if (!spellId) {
+        return Response.json(
+          { ok: false, code: "INVALID_INPUT", messageEs: "Falta indicar `spellId` para el conjuro." },
+          { status: 400 },
+        );
+      }
+      const spellRes = resolveCastSpell(
+        loaded.state,
+        {
+          sceneId,
+          casterId: actorId,
+          spellId,
+          ...(slotLevel !== undefined ? { slotLevel } : {}),
+          ...(targetId ? { targetId } : {}),
+          ...(actionCost ? { actionCost } : {}),
+          ...(mode ? { mode } : {}),
+          declared: {
+            ...(dieResults.length > 0 && !effectDieResults
+              ? { attackDieResults: dieResults }
+              : {}),
+            ...(dieResults.length > 0 && effectDieResults
+              ? { attackDieResults: dieResults, effectDieResults }
+              : {}),
+            ...(dieResults.length === 0 && effectDieResults
+              ? { effectDieResults }
+              : {}),
+            ...(deferEffect ? { deferEffect: true } : {}),
+          },
+        },
+        resolverCtx,
+      );
+      if (!spellRes.ok) {
+        return Response.json(
+          { ok: false, code: spellRes.code, messageEs: spellRes.messageEs },
+          { status: 422 },
+        );
+      }
+      if (spellRes.effectPending) {
+        const headers = new Headers();
+        if (guest.setCookieHeader) headers.set("Set-Cookie", guest.setCookieHeader);
+        return Response.json(
+          {
+            ok: true,
+            effectPending: true,
+            spellNameEs: spellRes.spellNameEs,
+            attackRoll: spellRes.attackRoll,
+            damageExpression: spellRes.damageDiceUsed ?? null,
+            damageType: spellRes.damageType ?? null,
+            targetName: spellRes.targetName ?? null,
+          },
+          { status: 200, headers },
+        );
+      }
+      let authoritativeState = spellRes.nextState;
+      try {
+        const outcome = await commitEventWithRetry({
+          store,
+          campaignId: loaded.campaignId,
+          sessionId: loaded.sessionId,
+          guestId: guest.guestId,
+          event: spellRes.event,
+          nextState: spellRes.nextState,
+          expectedSeq: loaded.logHeadSeq,
+        });
+        if (outcome.reloaded) authoritativeState = outcome.state;
+      } catch (err) {
+        if (isStaleSeqError(err)) {
+          return Response.json(
+            {
+              ok: false,
+              code: "STALE_SEQ",
+              messageEs:
+                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+      const spellPayload = {
+        ok: true,
+        code: "OK",
+        purpose: "spell" as const,
+        checkId: checkId ?? spellRes.event.id,
+        skill: spellRes.spellId,
+        dc: spellRes.attackRoll?.targetAc ?? spellRes.spellSaveDc,
+        declaredTotal:
+          spellRes.attackRoll?.total ??
+          spellRes.damageApplied ??
+          spellRes.healingApplied ??
+          0,
+        dieResults:
+          spellRes.attackRoll?.rolls ??
+          spellRes.damageRolls ??
+          spellRes.healingRolls ??
+          dieResults,
+        naturalRoll: spellRes.attackRoll?.naturalRoll ?? 0,
+        expectedModifier: spellRes.spellAttackBonus,
+        success: spellRes.attackRoll ? spellRes.attackRoll.hit : true,
+        margin: spellRes.attackRoll
+          ? spellRes.attackRoll.total - spellRes.attackRoll.targetAc
+          : (spellRes.damageApplied ?? spellRes.healingApplied ?? 0),
+        targetId: spellRes.targetId,
+        targetName: spellRes.targetName,
+        damageApplied: spellRes.damageApplied,
+        damageType: spellRes.damageType,
+        damageRolls: spellRes.damageRolls,
+        targetHpAfter: spellRes.targetHpAfter,
+        messageEs: spellRes.summaryEs,
+      };
+      if (checkId) {
+        try {
+          await store.patchAssistantToolOutput(loaded.campaignId, checkId, spellPayload);
+        } catch {
+          // Non-fatal
+        }
+      }
+      const headers = new Headers();
+      if (guest.setCookieHeader) headers.set("Set-Cookie", guest.setCookieHeader);
+      return Response.json(
+        { ok: true, result: spellPayload, state: authoritativeState, event: spellRes.event },
+        { status: 200, headers },
+      );
+    }
+
     if (purpose === "attack") {
       if (!targetId) {
         return Response.json(
@@ -608,6 +914,7 @@ export async function POST(req: Request) {
             ...(damageDieResults && damageDieResults.length > 0
               ? { damageDieResults }
               : {}),
+            ...(deferDamage ? { deferDamage: true } : {}),
           },
         },
         resolverCtx,
@@ -621,6 +928,30 @@ export async function POST(req: Request) {
             messageEs: atkRes.messageEs,
           },
           { status: 422 },
+        );
+      }
+
+      if (atkRes.damagePending) {
+        const headers = new Headers();
+        if (guest.setCookieHeader) {
+          headers.set("Set-Cookie", guest.setCookieHeader);
+        }
+        return Response.json(
+          {
+            ok: true,
+            damagePending: true,
+            hit: true,
+            isCritical: atkRes.isCritical,
+            attackTotal: atkRes.attackTotal,
+            naturalRoll: atkRes.naturalRoll,
+            attackBonus: atkRes.attackBonus,
+            targetAc: atkRes.targetAc,
+            targetName: atkRes.targetName,
+            attackNameEs: atkRes.attackNameEs,
+            damageExpression: atkRes.damageExpressionUsed,
+            damageType: atkRes.damageType,
+          },
+          { status: 200, headers },
         );
       }
 

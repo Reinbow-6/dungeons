@@ -77,7 +77,7 @@ export interface UseCampaignActionsParams {
   setPausedMode: React.Dispatch<React.SetStateAction<boolean>>;
   setPausedQueue: React.Dispatch<React.SetStateAction<PausedQueueDraft[]>>;
   setSidebarOpen: (value: boolean | ((prev: boolean) => boolean)) => void;
-  setCampaignSidebarOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setCampaignMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   seedingIntro: boolean;
   setSeedingIntro: React.Dispatch<React.SetStateAction<boolean>>;
   setStreamingIntroId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -146,7 +146,7 @@ export function useCampaignActions({
   setPausedMode,
   setPausedQueue,
   setSidebarOpen,
-  setCampaignSidebarOpen,
+  setCampaignMenuOpen,
   seedingIntro,
   setSeedingIntro,
   setStreamingIntroId,
@@ -424,7 +424,7 @@ export function useCampaignActions({
     );
     setPausedMode(false);
     setPausedQueue([]);
-    setCampaignSidebarOpen(false);
+    setCampaignMenuOpen(false);
     playSound("navigation.forward");
     void fetchCampaignsList();
     if (data.messages.length === 0) {

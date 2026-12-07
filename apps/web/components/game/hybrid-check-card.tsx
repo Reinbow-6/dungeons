@@ -4,7 +4,6 @@ import type { Character, GameEvent, GameState } from "@dungeons/rules"
 import {
   ArrowRightIcon,
   CheckIcon,
-  DicesIcon,
   LoaderCircleIcon,
   SparklesIcon,
   XIcon,
@@ -12,6 +11,11 @@ import {
 import * as React from "react"
 
 import type { DeclareCheckToolOutput } from "@/agent/types"
+import { DieIcon, parseDieType } from "@/components/game/die-icon"
+import {
+  resolveSpellIconMeta,
+  SpellSchoolIcon,
+} from "@/components/game/spell-icons"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -26,10 +30,22 @@ export interface HybridCheckCardProps {
   actorName?: string
   playerName?: string
   queuePosition?: { current: number; total: number }
-  purpose?: "check" | "investigate" | "save" | "attack" | "initiative" | "damage"
+  purpose?:
+    | "check"
+    | "investigate"
+    | "save"
+    | "attack"
+    | "initiative"
+    | "damage"
+    | "death_save"
+    | "spell"
+    | "short_rest"
   skill?: string
   targetId?: string
   attackId?: string
+  spellId?: string
+  slotLevel?: number
+  hitDiceToSpend?: number
   diceExpression?: string
   damageType?: string
   actionCost?: "action" | "bonus_action" | "reaction" | "free"
@@ -97,9 +113,18 @@ function findActiveBonusDie(
     | "attack"
     | "initiative"
     | "damage"
+    | "death_save"
+    | "spell"
+    | "short_rest"
     | undefined,
 ): { label: string; dice: string; maxSides: number } | null {
-  if (!actor?.activeEffects?.length || purpose === "damage") return null
+  if (
+    !actor?.activeEffects?.length ||
+    purpose === "damage" ||
+    purpose === "short_rest"
+  ) {
+    return null
+  }
   const targetKind =
     purpose === "save" ? "save" : purpose === "attack" ? "attack" : "check"
   for (const eff of actor.activeEffects) {
@@ -131,6 +156,9 @@ export function HybridCheckCard({
   skill,
   targetId,
   attackId,
+  spellId,
+  slotLevel,
+  hitDiceToSpend,
   diceExpression,
   damageType,
   actionCost,
@@ -156,7 +184,16 @@ export function HybridCheckCard({
   const [die1, setDie1] = React.useState("")
   const [die2, setDie2] = React.useState("")
   const [bonusDieInput, setBonusDieInput] = React.useState("")
-  const [damageInput, setDamageInput] = React.useState("")
+  const [pendingSecondStep, setPendingSecondStep] = React.useState<{
+    kind: "attack_damage" | "spell_damage"
+    attackDieResults: number[]
+    bonusDieRoll?: number
+    isCritical: boolean
+    attackTotal: number
+    targetName?: string
+    damageExpression: string
+    damageType?: string
+  } | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
   const [cancelling, setCancelling] = React.useState(false)
   const [remainingSeconds, setRemainingSeconds] = React.useState(() =>
@@ -247,28 +284,12 @@ export function HybridCheckCard({
       bonusDieRoll = parsedBonus
     }
 
-    let damageDieResults: number[] | undefined
-    if (purpose === "attack" && damageInput.trim() !== "") {
-      const tokens = damageInput
-        .trim()
-        .split(/[\s,;+]+/)
-        .filter(Boolean)
-      const parsedNums = tokens.map((t) => Number(t))
-      if (
-        parsedNums.length === 0 ||
-        parsedNums.some((n) => !Number.isInteger(n) || n < 1 || n > 100)
-      ) {
-        playSound("notification.warning")
-        setErrorMsg("Ingresá los dados de daño como enteros separados por coma (ej. 6 o 4, 3).")
-        return
-      }
-      damageDieResults = parsedNums
-    }
-
     setErrorMsg(null)
     setExpectedRange(null)
     setSubmitting(true)
     try {
+      const isSecondStepAttack = pendingSecondStep?.kind === "attack_damage"
+      const isSecondStepSpell = pendingSecondStep?.kind === "spell_damage"
       const res = await fetch("/api/game/declare-check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -280,15 +301,34 @@ export function HybridCheckCard({
           ...(purpose ? { purpose } : {}),
           ...(targetId ? { targetId } : {}),
           ...(attackId ? { attackId } : {}),
+          ...(spellId ? { spellId } : {}),
+          ...(slotLevel !== undefined ? { slotLevel } : {}),
+          ...(hitDiceToSpend !== undefined ? { hitDiceToSpend } : {}),
           ...(diceExpression ? { diceExpression } : {}),
           ...(damageType ? { damageType } : {}),
           ...(actionCost ? { actionCost } : {}),
           ...(dc !== undefined ? { dc } : {}),
           ...(dcRef ? { dcRef } : {}),
-          ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-          ...(damageDieResults ? { damageDieResults } : {}),
+          ...(isSecondStepAttack
+            ? {
+                dieResults: pendingSecondStep.attackDieResults,
+                ...(pendingSecondStep.bonusDieRoll !== undefined
+                  ? { bonusDieRoll: pendingSecondStep.bonusDieRoll }
+                  : {}),
+                damageDieResults: dieResults,
+              }
+            : isSecondStepSpell
+              ? {
+                  dieResults: pendingSecondStep.attackDieResults,
+                  effectDieResults: dieResults,
+                }
+              : {
+                  ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+                  ...(purpose === "attack" ? { deferDamage: true } : {}),
+                  ...(purpose === "spell" ? { deferEffect: true } : {}),
+                  dieResults,
+                }),
           mode,
-          dieResults,
           ...(checkId ? { checkId } : {}),
         }),
       })
@@ -298,6 +338,14 @@ export function HybridCheckCard({
         code?: string
         messageEs?: string
         expectedRange?: { min: number; max: number }
+        damagePending?: boolean
+        effectPending?: boolean
+        isCritical?: boolean
+        attackTotal?: number
+        targetName?: string | null
+        damageExpression?: string | null
+        damageType?: string | null
+        attackRoll?: { total: number; isCritical: boolean }
         result?: DeclareCheckToolOutput
         state?: GameState
         event?: GameEvent
@@ -312,6 +360,41 @@ export function HybridCheckCard({
         return
       }
 
+      if (res.ok && data.ok && data.damagePending) {
+        playSound(data.isCritical ? "hero.milestone" : "notification.success")
+        setPendingSecondStep({
+          kind: "attack_damage",
+          attackDieResults: dieResults,
+          bonusDieRoll,
+          isCritical: Boolean(data.isCritical),
+          attackTotal: data.attackTotal ?? 0,
+          targetName: data.targetName ?? targetName,
+          damageExpression: data.damageExpression ?? damageDice ?? "1d6",
+          damageType: data.damageType ?? damageType,
+        })
+        setDie1("")
+        setDie2("")
+        return
+      }
+
+      if (res.ok && data.ok && data.effectPending) {
+        playSound(
+          data.attackRoll?.isCritical ? "hero.milestone" : "notification.success",
+        )
+        setPendingSecondStep({
+          kind: "spell_damage",
+          attackDieResults: dieResults,
+          isCritical: Boolean(data.attackRoll?.isCritical),
+          attackTotal: data.attackRoll?.total ?? 0,
+          targetName: data.targetName ?? targetName,
+          damageExpression: data.damageExpression ?? "1d8",
+          damageType: data.damageType ?? damageType,
+        })
+        setDie1("")
+        setDie2("")
+        return
+      }
+
       if (!res.ok || !data.ok || !data.result || !data.state || !data.event) {
         playSound("notification.error")
         setErrorMsg(data.messageEs ?? "El motor rechazó la tirada declarada.")
@@ -319,6 +402,7 @@ export function HybridCheckCard({
         return
       }
 
+      setPendingSecondStep(null)
       playSound(
         data.result.naturalRoll === 20
           ? "hero.milestone"
@@ -343,7 +427,11 @@ export function HybridCheckCard({
     e.preventDefault()
     if (submitting || verifiedCheck) return
 
-    if (purpose === "damage") {
+    if (
+      pendingSecondStep ||
+      purpose === "damage" ||
+      purpose === "short_rest"
+    ) {
       const tokens = die1
         .trim()
         .split(/[\s,;+]+/)
@@ -355,7 +443,7 @@ export function HybridCheckCard({
       ) {
         playSound("notification.warning")
         setErrorMsg(
-          "Ingresá los resultados brutos de los dados de daño separados por coma (ej. 6 o 4, 3)."
+          "Ingresá los resultados brutos de los dados separados por coma (ej. 6 o 4, 3)."
         )
         return
       }
@@ -406,6 +494,15 @@ export function HybridCheckCard({
     onVerified(verifiedCheck.result, verifiedCheck.state, verifiedCheck.event)
   }
 
+  const activeDie = pendingSecondStep
+    ? parseDieType(pendingSecondStep.damageExpression)
+    : purpose === "damage"
+      ? parseDieType(diceExpression ?? damageDice)
+      : purpose === "short_rest"
+        ? parseDieType(actor?.hitDice?.die ?? "d8")
+        : "d20"
+  const spellMeta = spellId ? resolveSpellIconMeta(spellId) : null
+
   const content = (
     <section
       aria-label={`Tirada física de ${skill}`}
@@ -414,15 +511,17 @@ export function HybridCheckCard({
       <div className="border-b border-border bg-amber-500/[0.06] px-4 py-4 sm:px-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
-            <span className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-300">
+            <span className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-dice/40 bg-dice/10 text-dice">
               {verifiedCheck ? (
                 verifiedCheck.result.success ? (
                   <SparklesIcon className="size-5" aria-hidden="true" />
                 ) : (
-                  <DicesIcon className="size-5" aria-hidden="true" />
+                  <DieIcon die={activeDie} className="size-5" />
                 )
+              ) : spellMeta ? (
+                <SpellSchoolIcon school={spellMeta.school} className="size-5" />
               ) : (
-                <DicesIcon className="size-5" aria-hidden="true" />
+                <DieIcon die={activeDie} className="size-5" />
               )}
             </span>
             <div className="min-w-0">
@@ -807,101 +906,133 @@ export function HybridCheckCard({
             </span>
           </div>
 
-          <div
-            className={`grid gap-3 ${needsTwoDice ? "grid-cols-2" : "grid-cols-1"}`}
-          >
-            {[0, ...(needsTwoDice ? [1] : [])].map((index) => {
-              const value = index === 0 ? die1 : die2
-              const setValue = index === 0 ? setDie1 : setDie2
+          {pendingSecondStep && (
+            <div className="rounded-none border border-primary/40 bg-primary/10 px-3 py-2 text-xs text-foreground">
+              <span className="font-semibold text-primary">
+                {pendingSecondStep.isCritical ? "¡Crítico!" : "¡Impacto!"}
+              </span>{" "}
+              (total {pendingSecondStep.attackTotal}
+              {pendingSecondStep.targetName
+                ? ` vs ${pendingSecondStep.targetName}`
+                : ""}
+              ). Ahora tirá el daño:{" "}
+              <span className="font-mono font-semibold">
+                {pendingSecondStep.damageExpression}
+              </span>
+              {pendingSecondStep.isCritical ? " (dados dobles por crítico)" : ""}
+              .
+            </div>
+          )}
 
-              return (
-                <label
-                  key={index}
-                  className="group flex min-w-0 flex-col gap-2 rounded-none border border-border bg-background/60 p-3 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]"
-                >
-                  <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                    <span>
-                      Dado físico {needsTwoDice ? `#${index + 1}` : "d20"}
+          {pendingSecondStep ||
+          purpose === "damage" ||
+          purpose === "short_rest" ? (
+            <label className="group flex min-w-0 flex-col gap-2 rounded-none border border-border bg-background/60 p-3 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]">
+              <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span>
+                  {pendingSecondStep
+                    ? `Dados de daño (${pendingSecondStep.damageExpression})`
+                    : purpose === "short_rest"
+                      ? "Dados de Golpe físicos"
+                      : `Dados de daño (${diceExpression ?? "físicos"})`}
+                </span>
+                <span className="font-mono text-[10px]">
+                  Solo resultados de dados (ej. 6 o 4, 3)
+                </span>
+              </span>
+              <Input
+                type="text"
+                placeholder="Ej: 6 o 4, 3"
+                aria-label="Resultados de los dados físicos"
+                aria-invalid={Boolean(errorMsg)}
+                aria-describedby={
+                  errorMsg ? "hybrid-check-error" : undefined
+                }
+                autoComplete="off"
+                className="h-14 rounded-none border-0 bg-transparent text-center font-mono text-2xl font-bold tabular-nums shadow-none placeholder:text-muted-foreground/30 focus-visible:ring-0"
+                value={die1}
+                onChange={(event) => {
+                  setDie1(event.target.value)
+                  setErrorMsg(null)
+                  setExpectedRange(null)
+                }}
+                disabled={submitting}
+              />
+            </label>
+          ) : (
+            <div
+              className={`grid gap-3 ${needsTwoDice ? "grid-cols-2" : "grid-cols-1"}`}
+            >
+              {[0, ...(needsTwoDice ? [1] : [])].map((index) => {
+                const value = index === 0 ? die1 : die2
+                const setValue = index === 0 ? setDie1 : setDie2
+
+                return (
+                  <label
+                    key={index}
+                    className="group flex min-w-0 flex-col gap-2 rounded-none border border-border bg-background/60 p-3 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]"
+                  >
+                    <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                      <span>
+                        Dado físico {needsTwoDice ? `#${index + 1}` : "d20"}
+                      </span>
+                      <span className="font-mono text-[10px]">1–20</span>
                     </span>
-                    <span className="font-mono text-[10px]">1–20</span>
-                  </span>
-                  <span className="relative">
-                    <Input
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={20}
-                      step={1}
-                      placeholder="—"
-                      aria-label={`Resultado del dado d20${needsTwoDice ? ` número ${index + 1}` : ""}`}
-                      aria-invalid={Boolean(errorMsg)}
-                      aria-describedby={
-                        errorMsg ? "hybrid-check-error" : undefined
-                      }
-                      autoComplete="off"
-                      className="h-16 rounded-none border-0 bg-transparent text-center font-mono text-4xl font-bold tabular-nums shadow-none placeholder:text-muted-foreground/25 focus-visible:ring-0"
-                      value={value}
-                      onChange={(event) => {
-                        setValue(event.target.value)
-                        setErrorMsg(null)
-                        setExpectedRange(null)
-                      }}
-                      disabled={submitting}
-                    />
-                  </span>
-                </label>
-              )
-            })}
-          </div>
+                    <span className="relative">
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={20}
+                        step={1}
+                        placeholder="—"
+                        aria-label={`Resultado del dado d20${needsTwoDice ? ` número ${index + 1}` : ""}`}
+                        aria-invalid={Boolean(errorMsg)}
+                        aria-describedby={
+                          errorMsg ? "hybrid-check-error" : undefined
+                        }
+                        autoComplete="off"
+                        className="h-16 rounded-none border-0 bg-transparent text-center font-mono text-4xl font-bold tabular-nums shadow-none placeholder:text-muted-foreground/25 focus-visible:ring-0"
+                        value={value}
+                        onChange={(event) => {
+                          setValue(event.target.value)
+                          setErrorMsg(null)
+                          setExpectedRange(null)
+                        }}
+                        disabled={submitting}
+                      />
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          )}
 
-          {(activeBonusDie || purpose === "attack") && (
+          {activeBonusDie && !pendingSecondStep && (
             <div className="grid gap-3 sm:grid-cols-2">
-              {activeBonusDie && (
-                <label className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-3">
-                  <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                    <span>Dado extra ({activeBonusDie.label})</span>
-                    <span className="font-mono text-[10px]">
-                      {activeBonusDie.dice} (opcional)
-                    </span>
+              <label className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-3">
+                <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                  <span>Dado extra ({activeBonusDie.label})</span>
+                  <span className="font-mono text-[10px]">
+                    {activeBonusDie.dice} (opcional)
                   </span>
-                  <Input
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={activeBonusDie.maxSides}
-                    step={1}
-                    placeholder="Vacío = motor tira"
-                    value={bonusDieInput}
-                    onChange={(e) => {
-                      setBonusDieInput(e.target.value)
-                      setErrorMsg(null)
-                    }}
-                    disabled={submitting}
-                    className="h-9 rounded-none font-mono text-sm tabular-nums"
-                  />
-                </label>
-              )}
-              {purpose === "attack" && (
-                <label className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-3">
-                  <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                    <span>Dados de daño físicos</span>
-                    <span className="font-mono text-[10px]">
-                      {damageDice ? `${damageDice} (opcional)` : "opcional"}
-                    </span>
-                  </span>
-                  <Input
-                    type="text"
-                    placeholder="Ej: 6 o 4, 3 (vacío = motor tira)"
-                    value={damageInput}
-                    onChange={(e) => {
-                      setDamageInput(e.target.value)
-                      setErrorMsg(null)
-                    }}
-                    disabled={submitting}
-                    className="h-9 rounded-none font-mono text-sm tabular-nums"
-                  />
-                </label>
-              )}
+                </span>
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={activeBonusDie.maxSides}
+                  step={1}
+                  placeholder="Vacío = motor tira"
+                  value={bonusDieInput}
+                  onChange={(e) => {
+                    setBonusDieInput(e.target.value)
+                    setErrorMsg(null)
+                  }}
+                  disabled={submitting}
+                  className="h-9 rounded-none font-mono text-sm tabular-nums"
+                />
+              </label>
             </div>
           )}
 
@@ -949,7 +1080,7 @@ export function HybridCheckCard({
                 title={`Tirar ${needsTwoDice ? "2d20" : "1d20"} digitalmente por vos`}
                 className="rounded-none border-primary/45 bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary"
               >
-                <DicesIcon data-icon="inline-start" />
+                <DieIcon die={activeDie} className="size-4" />
                 Tirar por mí
               </Button>
               <Button
@@ -968,7 +1099,7 @@ export function HybridCheckCard({
                   </>
                 ) : (
                   <>
-                    <DicesIcon data-icon="inline-start" />
+                    <DieIcon die={activeDie} className="size-4" />
                     Validar resultado
                   </>
                 )}

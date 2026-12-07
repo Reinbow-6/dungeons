@@ -235,11 +235,11 @@ export function SettingsPanel() {
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px] transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/55 overscroll-contain transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <Dialog.Popup
           role="dialog"
           aria-modal="true"
-          className="fixed inset-y-0 left-0 z-50 flex w-[412px] max-w-[94vw] flex-col rounded-none border-r border-border bg-sidebar/95 text-xs shadow-2xl backdrop-blur-xl transition-transform duration-200 ease-out outline-none data-ending-style:-translate-x-full data-starting-style:-translate-x-full"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[85svh] w-[min(94vw,540px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-card text-xs text-card-foreground shadow-xl outline-none overscroll-contain transition-[opacity,transform] duration-150 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
         >
           {/* Cabecera */}
           <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5">
@@ -252,8 +252,8 @@ export function SettingsPanel() {
                   className={cn(
                     "rounded-none border px-2 py-0.5 font-mono text-[10px] font-medium",
                     isGuest
-                      ? "border-border/80 bg-muted/70 text-muted-foreground"
-                      : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                      ? "border-border bg-muted/70 text-muted-foreground"
+                      : "border-success/40 bg-success/10 text-success",
                   )}
                 >
                   {authLoading
@@ -345,7 +345,7 @@ export function SettingsPanel() {
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
                         {model.badge && !locked && (
-                          <span className="inline-flex items-center rounded-none border border-primary/40 bg-primary/10 px-1 py-0.5 font-mono text-[9px] font-medium text-primary">
+                          <span className="inline-flex items-center rounded-none border border-primary/40 bg-primary/10 px-1 py-0.5 font-mono text-[10px] font-medium text-primary">
                             {model.badge}
                           </span>
                         )}
@@ -437,7 +437,7 @@ export function SettingsPanel() {
               className="flex flex-col gap-2.5 rounded-none border border-border/80 bg-card/85 p-3"
             >
               <div className="flex items-center gap-1.5">
-                <BrainIcon className="size-3.5 text-violet-600 dark:text-violet-400" />
+                <BrainIcon className="size-3.5 text-dice" />
                 <h3
                   id="settings-reasoning-title"
                   className="font-serif text-sm font-semibold text-foreground"
@@ -502,7 +502,7 @@ export function SettingsPanel() {
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <Volume2Icon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <Volume2Icon className="size-3.5 text-success" />
                   <h3
                     id="settings-tts-title"
                     className="font-serif text-sm font-semibold text-foreground"
@@ -583,7 +583,7 @@ export function SettingsPanel() {
                               className={cn(
                                 "flex min-h-10 items-center justify-between gap-2 rounded-none border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                 active
-                                  ? "border-emerald-500/45 bg-emerald-500/10 text-foreground"
+                                  ? "border-success/40 bg-success/10 text-foreground"
                                   : "border-border/70 bg-background/60 text-foreground/90 hover:border-border hover:bg-muted/50",
                               )}
                             >
@@ -591,7 +591,7 @@ export function SettingsPanel() {
                                 {ttsModel.name}
                               </span>
                               {active && (
-                                <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-none bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                                <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-none bg-success/20 text-success">
                                   <CheckIcon className="size-2.5" />
                                 </span>
                               )}
@@ -757,7 +757,7 @@ export function SettingsPanel() {
               className="flex flex-col gap-2.5 rounded-none border border-border/80 bg-card/85 p-3"
             >
               <div className="flex items-center gap-1.5">
-                <WrenchIcon className="size-3.5 text-sky-600 dark:text-sky-400" />
+                <WrenchIcon className="size-3.5 text-primary" />
                 <h3
                   id="settings-dev-title"
                   className="font-serif text-sm font-semibold text-foreground"
@@ -883,9 +883,9 @@ export function SettingsPanel() {
 
           {/* Pie */}
           <div className="flex items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
-            <span className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">
-              <SparklesIcon className="size-3 text-primary/80" />
-              Preferencias guardadas localmente
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <SparklesIcon className="size-3 text-primary" />
+              <span>Esc · P para abrir/cerrar</span>
             </span>
             <Button
               type="button"

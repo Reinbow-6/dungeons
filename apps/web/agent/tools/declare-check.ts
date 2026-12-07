@@ -11,7 +11,7 @@ import { CheckTargetZod, RollModeZod } from "./runtime";
  */
 export const declareCheckTool = tool({
   description:
-    "Solicita al jugador que tire su dado físico real e ingrese el resultado por teclado (Modo Híbrido). Nunca envíes números de dado ni totales. Usá purpose: 'check' (pruebas de habilidad), 'investigate' (buscar pistas), 'save' (tiradas de salvación pasando la característica str|dex|con|int|wis|cha en skill), 'attack' (ataques en combate pasando targetId y opcionalmente attackId), 'initiative' (tirada de iniciativa) o 'damage' (tirada de daño pasando targetId y diceExpression, p. ej. '1d8+3'). IMPORTANTE: bonificadores como Guía (+1d4) o Bendición (+1d4) los aplica el motor y NO dan ventaja (dejá mode: 'normal').",
+    "Solicita al jugador que tire su dado físico real e ingrese el resultado por teclado (Modo Manual). Nunca envíes números de dado ni totales. Usá purpose: 'check' (pruebas de habilidad), 'investigate' (buscar pistas), 'save' (salvación de característica pasando str|dex|con|int|wis|cha en skill), 'attack' (ataques en combate pasando targetId y opcionalmente attackId; si acierta la UI pide el daño en un segundo paso), 'initiative' (iniciativa al iniciar combate), 'damage' (daño suelto pasando targetId y diceExpression), 'death_save' (salvación contra la muerte en 0 PG), 'spell' (conjuros con tirada de ataque, daño o curación pasando spellId y opcionalmente targetId/slotLevel) o 'short_rest' (Dados de Golpe en descanso corto pasando opcionalmente hitDiceToSpend). IMPORTANTE: bonificadores como Guía (+1d4) o Bendición (+1d4) los aplica el motor y NO dan ventaja (dejá mode: 'normal').",
   inputSchema: z
     .object({
       sceneId: z.string().min(1),
@@ -20,21 +20,50 @@ export const declareCheckTool = tool({
         "Habilidad o característica (obligatorio para 'check', 'investigate' y 'save').",
       ),
       purpose: z
-        .enum(["check", "investigate", "save", "attack", "initiative", "damage"])
+        .enum([
+          "check",
+          "investigate",
+          "save",
+          "attack",
+          "initiative",
+          "damage",
+          "death_save",
+          "spell",
+          "short_rest",
+        ])
         .optional()
         .describe(
-          "Tipo de tirada física: 'check' (defecto), 'investigate' (pistas), 'save' (salvación), 'attack' (ataque en combate), 'initiative' (iniciativa) o 'damage' (daño).",
+          "Tipo de tirada física: 'check' (defecto), 'investigate', 'save', 'attack', 'initiative', 'damage', 'death_save', 'spell' o 'short_rest'.",
         ),
       targetId: z
         .string()
         .min(1)
         .optional()
-        .describe("Para purpose: 'attack' o 'damage'. ID del objetivo."),
+        .describe("Para purpose: 'attack', 'damage' o 'spell'. ID del objetivo."),
       attackId: z
         .string()
         .min(1)
         .optional()
         .describe("Opcional para purpose: 'attack'. ID del arma o ataque a usar."),
+      spellId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Solo para purpose: 'spell'. Slug del conjuro (p. ej. 'fire-bolt', 'cure-wounds')."),
+      slotLevel: z
+        .number()
+        .int()
+        .min(0)
+        .max(9)
+        .optional()
+        .describe("Opcional para purpose: 'spell'. Nivel de espacio de conjuro usado."),
+      hitDiceToSpend: z
+        .number()
+        .int()
+        .min(1)
+        .max(20)
+        .optional()
+        .describe("Opcional para purpose: 'short_rest'. Cantidad de Dados de Golpe a gastar (defecto 1)."),
       diceExpression: z
         .string()
         .min(1)
@@ -74,11 +103,14 @@ export const declareCheckTool = tool({
         d.purpose === "attack" ||
         d.purpose === "initiative" ||
         d.purpose === "damage" ||
+        d.purpose === "death_save" ||
+        d.purpose === "spell" ||
+        d.purpose === "short_rest" ||
         d.dc !== undefined ||
         d.dcRef !== undefined,
       {
         message:
-          "Debés indicar una CD numérica (`dc`), una referencia de escena (`dcRef`), `purpose: \"investigate\"`, `\"attack\"`, `\"initiative\"` o `\"damage\"`.",
+          "Debés indicar una CD numérica (`dc`), una referencia de escena (`dcRef`) o un `purpose` que no requiera CD.",
       },
     )
     .refine(
@@ -94,10 +126,19 @@ export const declareCheckTool = tool({
       },
     )
     .refine(
+      (d) => d.purpose !== "spell" || Boolean(d.spellId),
+      {
+        message: "Para `purpose: \"spell\"` debés indicar `spellId`.",
+      },
+    )
+    .refine(
       (d) =>
         d.purpose === "attack" ||
         d.purpose === "initiative" ||
         d.purpose === "damage" ||
+        d.purpose === "death_save" ||
+        d.purpose === "spell" ||
+        d.purpose === "short_rest" ||
         Boolean(d.skill),
       {
         message: "Debés indicar `skill` (habilidad o característica).",
@@ -112,7 +153,17 @@ export const declareCheckTool = tool({
       .optional(),
     messageEs: z.string().optional(),
     purpose: z
-      .enum(["check", "investigate", "save", "attack", "initiative", "damage"])
+      .enum([
+        "check",
+        "investigate",
+        "save",
+        "attack",
+        "initiative",
+        "damage",
+        "death_save",
+        "spell",
+        "short_rest",
+      ])
       .optional(),
     diceExpression: z.string().optional(),
     checkId: z.string(),

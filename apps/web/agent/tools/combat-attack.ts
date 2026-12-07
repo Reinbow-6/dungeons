@@ -111,7 +111,7 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
           await rt.commitEvent(turnRes.event, turnRes.nextState, expectedSeq);
           nextActiveCombatantName = turnRes.activeCombatant.name;
           turnAutoAdvanced = true;
-          messageEs += ` · Siguiente turno: ${turnRes.activeCombatant.name} (Ronda ${turnRes.round}).`;
+          messageEs += ` · Siguiente turno: ${turnRes.activeCombatant.name} (Ronda ${turnRes.round}).${turnRes.activeCombatant.kind !== "pc" ? " Es turno de un NPC/enemigo: resolvelo AHORA antes de cerrar tu respuesta." : ""}`;
         }
       }
 
