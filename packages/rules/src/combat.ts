@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AdventureCreature } from './adventure-pack.js';
+import { createInitialBoardLayout } from './board.js';
 import {
   buildRollTags,
   collectCombatEndPurge,
@@ -12,6 +13,7 @@ import {
 } from './effects.js';
 import {
   applyDelta,
+  cloneCombatState as cloneCombatStateLocal,
   type GameEvent,
   type GameStateDelta,
 } from './events.js';
@@ -254,23 +256,6 @@ export function deriveCharacterAttacks(character: Character): CombatantAttack[] 
   }
 
   return derived;
-}
-
-function cloneCombatStateLocal(combat: CombatState): CombatState {
-  return {
-    active: combat.active,
-    round: combat.round,
-    turnIndex: combat.turnIndex,
-    combatants: combat.combatants.map((c) => ({
-      ...c,
-      hp: { ...c.hp },
-      attacks: c.attacks.map((a) => ({ ...a })),
-      vulnerabilities: [...c.vulnerabilities],
-      immunities: [...c.immunities],
-      ...(c.resistances ? { resistances: [...c.resistances] } : {}),
-      ...(c.conditions ? { conditions: [...c.conditions] } : {}),
-    })),
-  };
 }
 
 function kindTieRank(kind: CombatantKind): number {
@@ -665,7 +650,12 @@ export function startCombat(
     return a.combatant.id.localeCompare(b.combatant.id, 'en');
   });
 
-  const combatants = rolledEntries.map((r) => r.combatant);
+  const rawCombatants = rolledEntries.map((r) => r.combatant);
+  const initialBoard = createInitialBoardLayout(rawCombatants);
+  const combatants = rawCombatants.map((c) => ({
+    ...c,
+    position: initialBoard.positions[c.id] ?? { x: 0, y: 0 },
+  }));
   const initiativeRolls = rolledEntries.map((r) => r.entry);
   const firstAliveIdx = combatants.findIndex((c) => !c.defeated);
   const turnIndex = firstAliveIdx >= 0 ? firstAliveIdx : 0;
@@ -676,6 +666,7 @@ export function startCombat(
     round: 1,
     turnIndex,
     combatants,
+    board: initialBoard.board,
   };
 
   const nextSeq = state.lastSeq + 1;
@@ -1471,7 +1462,8 @@ export type AdvanceCombatTurnResult =
         | 'INVALID_INPUT'
         | 'INVALID_SCENE'
         | 'NO_ACTIVE_COMBAT'
-        | 'NO_ACTIVE_COMBATANTS';
+        | 'NO_ACTIVE_COMBATANTS'
+        | 'ALL_PCS_DEFEATED';
       messageEs: string;
     };
 
@@ -1533,6 +1525,16 @@ export function advanceCombatTurn(
       ok: false,
       code: 'NO_ACTIVE_COMBATANTS',
       messageEs: 'Todos los combatientes están derrotados. Finalizá el combate con combat_end.',
+    };
+  }
+
+  const pcsInCombat = state.combat.combatants.filter((c) => c.kind === 'pc');
+  if (pcsInCombat.length > 0 && pcsInCombat.every((c) => c.defeated)) {
+    return {
+      ok: false,
+      code: 'ALL_PCS_DEFEATED',
+      messageEs:
+        'Todos los personajes jugadores están derrotados. Finalizá el combate con combat_end y narrá el desenlace.',
     };
   }
 

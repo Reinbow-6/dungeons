@@ -6,6 +6,7 @@ import {
 import { collectRestPurge } from './effects.js';
 import {
   applyDelta,
+  cloneCombatState,
   type GameEvent,
   type GameStateDelta,
 } from './events.js';
@@ -1193,20 +1194,7 @@ export function resolveHeal(
   }
 
   if (activeCombat && actorCombatantIdx >= 0) {
-    const nextCombat = {
-      active: activeCombat.active,
-      round: activeCombat.round,
-      turnIndex: activeCombat.turnIndex,
-      combatants: activeCombat.combatants.map((c) => ({
-        ...c,
-        hp: { ...c.hp },
-        attacks: c.attacks.map((a) => ({ ...a })),
-        vulnerabilities: [...c.vulnerabilities],
-        immunities: [...c.immunities],
-        ...(c.resistances ? { resistances: [...c.resistances] } : {}),
-        ...(c.conditions ? { conditions: [...c.conditions] } : {}),
-      })),
-    };
+    const nextCombat = cloneCombatState(activeCombat);
     consumeCombatActionEconomy(
       nextCombat.combatants[actorCombatantIdx]!,
       actionCost,

@@ -37,10 +37,12 @@ import {
   CompassIcon,
   CopyIcon,
   DownloadIcon,
+  Grid3x3Icon,
   HistoryIcon,
   ListOrderedIcon,
   LockIcon,
   Maximize2Icon,
+  Minimize2Icon,
   MoonIcon,
   PencilIcon,
   PlusIcon,
@@ -76,6 +78,11 @@ import {
   SpellEffectIcon,
   SpellSchoolIcon,
 } from "@/components/game/spell-icons"
+import {
+  TacticalBoard,
+  type BoardClientAction,
+} from "@/components/game/tactical-board"
+import type { WorkspaceSurface } from "@/lib/game/chat-helpers"
 import { VOICE_ARCHETYPES } from "@/lib/tts-models"
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
@@ -84,7 +91,7 @@ import type { CharacterPresetId, CharacterPresetInfo } from "@/lib/game/presets"
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store"
 import { cn } from "@/lib/utils"
 
-type SidebarTab = "ficha" | "diario" | "registro" | "log"
+type DiarioSubTab = "diario" | "registro" | "log"
 
 export interface EconomyActionPayload {
   action: "buy" | "sell" | "equip" | "unequip" | "transfer"
@@ -141,7 +148,6 @@ export function GameSidebar({
   roomState = null,
   onlineMemberIds,
   typingActorIds,
-  typingStatusLabel = null,
   onSelectActor,
   onAddPartyMember,
   onAddCustomPartyMember,
@@ -160,9 +166,21 @@ export function GameSidebar({
   onUpdateMemoryFact,
   onDeleteMemoryFact,
   onUpdateNpc,
+  activeSurface = "ficha",
+  onSurfaceChange,
+  expanded = false,
+  onToggleExpanded,
+  onBoardAction,
+  boardBusy = false,
 }: {
   open: boolean
   onClose: () => void
+  activeSurface?: WorkspaceSurface
+  onSurfaceChange?: (surface: WorkspaceSurface) => void
+  expanded?: boolean
+  onToggleExpanded?: () => void
+  onBoardAction?: (action: BoardClientAction) => Promise<boolean> | boolean
+  boardBusy?: boolean
   campaignId: string | null
   sessionNumber?: number
   state: GameState | null
@@ -178,7 +196,6 @@ export function GameSidebar({
   roomState?: RoomState | null
   onlineMemberIds?: ReadonlySet<string>
   typingActorIds?: ReadonlySet<string>
-  typingStatusLabel?: string | null
   onSelectActor?: (actorId: string) => void
   onAddPartyMember?: (
     presetId: CharacterPresetId,
@@ -233,7 +250,8 @@ export function GameSidebar({
   const [addPlayerName, setAddPlayerName] = React.useState("")
   const [partyBusy, setPartyBusy] = React.useState(false)
   const [creatorOpen, setCreatorOpen] = React.useState(false)
-  const [activeTab, setActiveTab] = React.useState<SidebarTab>("ficha")
+  const [diarioSubTab, setDiarioSubTab] =
+    React.useState<DiarioSubTab>("diario")
   const [sessionBusy, setSessionBusy] = React.useState(false)
   const [sheetModalOpen, setSheetModalOpen] = React.useState(false)
   const [levelUpOpen, setLevelUpOpen] = React.useState(false)
@@ -265,8 +283,9 @@ export function GameSidebar({
   const [npcMemoryDrafts, setNpcMemoryDrafts] = React.useState<
     Record<string, string>
   >({})
-  const effectiveTab: SidebarTab =
-    activeTab === "log" && !showDevEventLog ? "ficha" : activeTab
+  const effectiveSurface: WorkspaceSurface = activeSurface
+  const effectiveDiarioSubTab: DiarioSubTab =
+    diarioSubTab === "log" && !showDevEventLog ? "diario" : diarioSubTab
 
   const partyChars = React.useMemo(
     () => (state ? Object.values(state.characters) : []),
@@ -290,7 +309,7 @@ export function GameSidebar({
     (e) => e.visibility === "public"
   ).length
   const tabButtonRefs = React.useRef<
-    Partial<Record<SidebarTab, HTMLButtonElement | null>>
+    Partial<Record<DiarioSubTab, HTMLButtonElement | null>>
   >({})
   const closedRecaps = sessionSummaries.filter(
     (s) => s.summary.trim().length > 0
@@ -416,60 +435,120 @@ export function GameSidebar({
 
       <aside
         id="campaign-hud-panel"
-        aria-label="Panel HUD de campaña"
+        aria-label="Panel lateral de mesa"
         aria-hidden={!open}
         inert={!open || undefined}
         className={cn(
-          "fixed inset-y-0 right-0 z-40 flex w-[360px] max-w-[92vw] flex-col rounded-none bg-sidebar text-xs text-sidebar-foreground shadow-2xl transition-[transform,width] duration-200 ease-out lg:static lg:inset-auto lg:z-auto lg:h-full lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none",
+          "fixed inset-y-0 right-0 z-40 flex flex-col rounded-none bg-card text-xs text-card-foreground shadow-2xl transition-[transform,width] duration-200 ease-out",
+          expanded && open
+            ? "inset-0 w-full max-w-none border-l-0"
+            : "w-full max-w-full lg:static lg:inset-auto lg:z-auto lg:h-full lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none",
           open
-            ? "translate-x-0 border-l border-border lg:w-[360px]"
+            ? expanded
+              ? "translate-x-0"
+              : "translate-x-0 border-l border-border lg:w-[clamp(420px,44vw,600px)]"
             : "pointer-events-none translate-x-full border-l-0 lg:w-0 lg:overflow-hidden lg:border-l-0"
         )}
       >
-        <div className="flex h-full min-h-0 w-full flex-col divide-y divide-border overflow-y-auto lg:w-[360px] lg:shrink-0">
-          {/* Cabecera de campaña + cierre del drawer */}
-          <section className="flex flex-col gap-2 rounded-none bg-card/70 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <h2 className="truncate font-serif text-base font-semibold tracking-tight">
-                  {adventurePack?.titleEs ?? "Campaña"}
-                </h2>
-                <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                  #{sessionNumber}
+        <div
+          className={cn(
+            "flex h-full min-h-0 w-full flex-col",
+            !expanded && "lg:w-full lg:shrink-0"
+          )}
+        >
+          {/* Cabecera única 44px: Ficha | Diario | Tablero + Expandir + Cerrar */}
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-2.5">
+            <div
+              role="tablist"
+              aria-label="Superficies del panel derecho"
+              className="flex h-full items-center gap-0.5"
+            >
+              {(
+                [
+                  { id: "ficha" as const, label: "Ficha", icon: UserIcon },
+                  { id: "diario" as const, label: "Diario", icon: BookOpenIcon },
+                  { id: "tablero" as const, label: "Tablero", icon: Grid3x3Icon },
+                ] as const
+              ).map((surf) => {
+                const Icon = surf.icon
+                const selected = effectiveSurface === surf.id
+                return (
+                  <button
+                    key={surf.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => {
+                      playSound("navigation.tab")
+                      onSurfaceChange?.(surf.id)
+                    }}
+                    className={cn(
+                      "relative inline-flex h-full items-center gap-1.5 rounded-none px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      selected
+                        ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-primary after:content-['']"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Icon className="size-3.5 shrink-0" />
+                    <span>{surf.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {state && showDevEventLog && (
+                <span className="hidden rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums sm:inline-block">
+                  #{sessionNumber} · seq {state.lastSeq}
                 </span>
-                {state && showDevEventLog && (
-                  <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                    {state.ruleset}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1">
-                {state && showDevEventLog && (
-                  <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
-                    seq {state.lastSeq}
-                  </span>
-                )}
+              )}
+              {onToggleExpanded && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-7 rounded-none text-muted-foreground hover:text-foreground"
-                  onClick={handleClose}
-                  title="Cerrar panel (Esc / Alt+H)"
-                  aria-label="Cerrar panel lateral"
+                  className="hidden size-7 rounded-none text-muted-foreground hover:text-foreground lg:inline-flex"
+                  onClick={() => {
+                    playSound("interaction.tap")
+                    onToggleExpanded()
+                  }}
+                  title={
+                    expanded ? "Restaurar ancho del panel" : "Expandir a pantalla completa"
+                  }
+                  aria-label={
+                    expanded ? "Restaurar ancho del panel" : "Expandir panel"
+                  }
                 >
-                  <XIcon className="size-4" />
+                  {expanded ? (
+                    <Minimize2Icon className="size-3.5" />
+                  ) : (
+                    <Maximize2Icon className="size-3.5" />
+                  )}
                 </Button>
-              </div>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 rounded-none text-muted-foreground hover:text-foreground"
+                onClick={handleClose}
+                title="Cerrar panel (Esc / Alt+H)"
+                aria-label="Cerrar panel lateral"
+              >
+                <XIcon className="size-4" />
+              </Button>
             </div>
-          </section>
+          </div>
 
-          {/* Combate activo anclado arriba cuando corresponde */}
-          {state?.combat?.active && (
-            <div className="p-3">
-              <CombatTracker
-                combat={state.combat}
-                advancingTurn={advancingCombatTurn}
+          {effectiveSurface === "tablero" ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <TacticalBoard
+                combat={state?.combat}
+                isHost={isHost}
+                isRemoteRoom={isRemoteRoom}
+                roomState={roomState}
+                busy={boardBusy}
+                onBoardAction={onBoardAction}
                 onNextTurn={
                   onAdvanceCombatTurn
                     ? () => {
@@ -477,13 +556,34 @@ export function GameSidebar({
                       }
                     : undefined
                 }
+                advancingTurn={advancingCombatTurn}
               />
             </div>
-          )}
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col divide-y divide-border overflow-y-auto">
+              {/* Combate activo compacto dentro de Ficha */}
+              {effectiveSurface === "ficha" && state?.combat?.active && (
+                <div className="p-3">
+                  <CombatTracker
+                    combat={state.combat}
+                    advancingTurn={advancingCombatTurn}
+                    onNextTurn={
+                      onAdvanceCombatTurn
+                        ? () => {
+                            void onAdvanceCombatTurn()
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
+              )}
 
-          {/* Tarjeta HUD del Personaje Activo + Selector de Grupo Local */}
-          {state && activeChar && campaignId && (
-            <section className="flex flex-col gap-2.5 rounded-none bg-card/50 p-3">
+              {/* Tarjeta HUD del Personaje Activo + Selector de Grupo Local (solo en Ficha) */}
+              {effectiveSurface === "ficha" &&
+                state &&
+                activeChar &&
+                campaignId && (
+                  <section className="flex flex-col gap-2.5 rounded-none bg-card/50 p-3">
               {/* Barra de integrantes de la mesa local + botón + Sumar PJ */}
               <div className="flex flex-col gap-1.5 border-b border-border pb-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -596,17 +696,6 @@ export function GameSidebar({
                         </div>
                       )
                     })}
-                  </div>
-                )}
-
-                {typingStatusLabel && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground"
-                  >
-                    <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
-                    <span className="truncate">{typingStatusLabel}</span>
                   </div>
                 )}
 
@@ -1164,115 +1253,10 @@ export function GameSidebar({
             </section>
           )}
 
-          {/* Barra de pestañas unificada: Ficha | Diario | Registro (+ Log solo Dev) */}
-          {state &&
-            (() => {
-              const tabs: Array<{
-                id: SidebarTab
-                label: string
-                count?: number
-                icon: typeof UserIcon
-              }> = [
-                { id: "ficha", label: "Ficha", icon: UserIcon },
-                {
-                  id: "diario",
-                  label: "Diario",
-                  count: unlockedIds.length + memoryFacts.length,
-                  icon: BookOpenIcon,
-                },
-                {
-                  id: "registro",
-                  label: "Registro",
-                  count: publicEventsCount,
-                  icon: ListOrderedIcon,
-                },
-                ...(showDevEventLog
-                  ? [
-                      {
-                        id: "log" as const,
-                        label: "Log",
-                        count: activeEvents.length,
-                        icon: HistoryIcon,
-                      },
-                    ]
-                  : []),
-              ]
-
-              return (
-                <div className="flex flex-col">
-                  <div
-                    role="tablist"
-                    aria-label="Secciones de campaña"
-                    onKeyDown={(e) => {
-                      const idx = tabs.findIndex((t) => t.id === effectiveTab)
-                      if (idx < 0) return
-                      let nextIdx = -1
-                      if (e.key === "ArrowRight") {
-                        nextIdx = (idx + 1) % tabs.length
-                      } else if (e.key === "ArrowLeft") {
-                        nextIdx = (idx - 1 + tabs.length) % tabs.length
-                      } else if (e.key === "Home") {
-                        nextIdx = 0
-                      } else if (e.key === "End") {
-                        nextIdx = tabs.length - 1
-                      }
-                      if (nextIdx >= 0) {
-                        e.preventDefault()
-                        const nextTab = tabs[nextIdx]!
-                        playSound("navigation.tab")
-                        setActiveTab(nextTab.id)
-                        tabButtonRefs.current[nextTab.id]?.focus()
-                      }
-                    }}
-                    className="flex flex-nowrap overflow-x-auto border-b border-border bg-muted/35"
-                  >
-                    {tabs.map((tab) => {
-                      const Icon = tab.icon
-                      const selected = effectiveTab === tab.id
-                      return (
-                        <button
-                          key={tab.id}
-                          id={`hud-tab-${tab.id}`}
-                          ref={(el) => {
-                            tabButtonRefs.current[tab.id] = el
-                          }}
-                          role="tab"
-                          type="button"
-                          tabIndex={selected ? 0 : -1}
-                          aria-selected={selected}
-                          onClick={() => {
-                            if (effectiveTab !== tab.id) {
-                              playSound("navigation.tab")
-                              setActiveTab(tab.id)
-                            }
-                          }}
-                          className={cn(
-                            "relative flex min-h-9 flex-1 shrink-0 items-center justify-center gap-1 rounded-none px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                            selected
-                              ? "bg-card text-foreground after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-primary after:content-['']"
-                              : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                          )}
-                        >
-                          <Icon className="size-3.5 shrink-0" />
-                          <span>{tab.label}</span>
-                          {typeof tab.count === "number" && tab.count > 0 && (
-                            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                              {tab.count}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  <div
-                    role="tabpanel"
-                    aria-labelledby={`hud-tab-${effectiveTab}`}
-                    className="p-3"
-                  >
-                {/* Contenido de la pestaña Ficha */}
-                {effectiveTab === "ficha" && activeChar && campaignId && (
-                  <section className="flex flex-col gap-3 rounded-none border border-border bg-card/85 p-3">
+          {/* Contenido de Ficha completa */}
+          {effectiveSurface === "ficha" && state && activeChar && campaignId && (
+            <div className="p-3">
+              <section className="flex flex-col gap-3 rounded-none border border-border bg-card/85 p-3">
                     {/* Progresión (XP / Nivel) + Oro / Mercado */}
                     {(() => {
                       const xp = activeChar.xp ?? 0
@@ -1631,10 +1615,120 @@ export function GameSidebar({
                       })()}
                     </div>
                   </section>
+                </div>
                 )}
 
-                {/* Contenido de la pestaña Diario (Escena + Misión + Memoria unificados) */}
-                {effectiveTab === "diario" &&
+          {/* Superficie Diario: Crónica | Registro (+ Log solo Dev) */}
+          {effectiveSurface === "diario" &&
+            state &&
+            (() => {
+              const diarioTabs: Array<{
+                id: DiarioSubTab
+                label: string
+                count?: number
+                icon: typeof BookOpenIcon
+              }> = [
+                {
+                  id: "diario",
+                  label: "Crónica y PNJs",
+                  count: unlockedIds.length + memoryFacts.length,
+                  icon: BookOpenIcon,
+                },
+                {
+                  id: "registro",
+                  label: "Registro",
+                  count: publicEventsCount,
+                  icon: ListOrderedIcon,
+                },
+                ...(showDevEventLog
+                  ? [
+                      {
+                        id: "log" as const,
+                        label: "Log",
+                        count: activeEvents.length,
+                        icon: HistoryIcon,
+                      },
+                    ]
+                  : []),
+              ]
+
+              return (
+                <div className="flex flex-col">
+                  <div
+                    role="tablist"
+                    aria-label="Subsecciones de Diario"
+                    onKeyDown={(e) => {
+                      const idx = diarioTabs.findIndex(
+                        (t) => t.id === effectiveDiarioSubTab
+                      )
+                      if (idx < 0) return
+                      let nextIdx = -1
+                      if (e.key === "ArrowRight") {
+                        nextIdx = (idx + 1) % diarioTabs.length
+                      } else if (e.key === "ArrowLeft") {
+                        nextIdx =
+                          (idx - 1 + diarioTabs.length) % diarioTabs.length
+                      } else if (e.key === "Home") {
+                        nextIdx = 0
+                      } else if (e.key === "End") {
+                        nextIdx = diarioTabs.length - 1
+                      }
+                      if (nextIdx >= 0) {
+                        e.preventDefault()
+                        const nextTab = diarioTabs[nextIdx]!
+                        playSound("navigation.tab")
+                        setDiarioSubTab(nextTab.id)
+                        tabButtonRefs.current[nextTab.id]?.focus()
+                      }
+                    }}
+                    className="flex flex-nowrap overflow-x-auto border-b border-border bg-muted/35"
+                  >
+                    {diarioTabs.map((tab) => {
+                      const Icon = tab.icon
+                      const selected = effectiveDiarioSubTab === tab.id
+                      return (
+                        <button
+                          key={tab.id}
+                          id={`hud-tab-${tab.id}`}
+                          ref={(el) => {
+                            tabButtonRefs.current[tab.id] = el
+                          }}
+                          role="tab"
+                          type="button"
+                          tabIndex={selected ? 0 : -1}
+                          aria-selected={selected}
+                          onClick={() => {
+                            if (effectiveDiarioSubTab !== tab.id) {
+                              playSound("navigation.tab")
+                              setDiarioSubTab(tab.id)
+                            }
+                          }}
+                          className={cn(
+                            "relative flex min-h-9 flex-1 shrink-0 items-center justify-center gap-1 rounded-none px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            selected
+                              ? "bg-card text-foreground after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-primary after:content-['']"
+                              : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                          )}
+                        >
+                          <Icon className="size-3.5 shrink-0" />
+                          <span>{tab.label}</span>
+                          {typeof tab.count === "number" && tab.count > 0 && (
+                            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                              {tab.count}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div
+                    role="tabpanel"
+                    aria-labelledby={`hud-tab-${effectiveDiarioSubTab}`}
+                    className="p-3"
+                  >
+                {/* Contenido de Crónica, Pistas, Memoria y PNJs */}
+                {effectiveDiarioSubTab === "diario" &&
                   (() => {
                     const progress = currentScene
                       ? getAdventureProgress(
@@ -2653,12 +2747,12 @@ export function GameSidebar({
                   })()}
 
                 {/* Contenido de la pestaña Registro (eventos públicos en lenguaje natural) */}
-                {effectiveTab === "registro" && (
+                {effectiveDiarioSubTab === "registro" && (
                   <EventLog events={events} characters={state.characters} />
                 )}
 
                 {/* Contenido de la pestaña Log & Rollback (solo modo Dev) */}
-                {effectiveTab === "log" && showDevEventLog && (
+                {effectiveDiarioSubTab === "log" && showDevEventLog && (
                   <section className="flex flex-col gap-2 rounded-none border border-border bg-card/85 p-3">
                     <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
                       <h3 className="text-sm font-semibold">
@@ -2729,6 +2823,8 @@ export function GameSidebar({
             </div>
               )
             })()}
+            </div>
+          )}
         </div>
       </aside>
       <CharacterSheetDialog

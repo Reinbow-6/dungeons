@@ -17,6 +17,7 @@ import * as React from "react"
 
 import { useAuthAccess } from "@/components/auth-dialog"
 import { ChatMessage } from "@/components/chat-message"
+import { AppSidebar } from "@/components/game/app-sidebar"
 import { ChatHeader } from "@/components/game/chat-header"
 import { CombatRibbon } from "@/components/game/combat-ribbon"
 import { ContextMeter } from "@/components/game/context-meter"
@@ -24,6 +25,7 @@ import { EpilogueCard } from "@/components/game/epilogue-card"
 import { GameSidebar } from "@/components/game/game-sidebar"
 import { HybridCheckCard } from "@/components/game/hybrid-check-card"
 import { JoinRoomDialog, RoomManageDialog } from "@/components/game/room-dialog"
+import { type BoardClientAction } from "@/components/game/tactical-board"
 import { TensionMeter } from "@/components/game/tension-meter"
 import { extractTurnOutcomeSummary } from "@/components/game/tool-parts"
 import { WelcomeScreen } from "@/components/game/welcome-screen"
@@ -66,6 +68,7 @@ import {
   writeSidebarPrefs,
   type CampaignApiPayload,
   type PausedQueueDraft,
+  type WorkspaceSurface,
 } from "@/lib/game/chat-helpers"
 import { formatGameEventToast } from "@/lib/game/event-toast"
 import {
@@ -200,26 +203,50 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     null
   )
   const promptFormRef = React.useRef<PromptFormHandle | null>(null)
-  // HUD lateral derecho persistido; selector de campañas en el header
+  // Preferencias del workbench (rail izquierdo + superficie derecha)
   const sidebarPrefs = React.useSyncExternalStore(
     subscribeSidebarPrefs,
     getSidebarSnapshot,
     getSidebarServerSnapshot
   )
   const sidebarOpen = sidebarPrefs.hudOpen
-  const [campaignMenuOpen, setCampaignMenuOpen] = React.useState(false)
-  const campaignMenuOpenRef = React.useRef(campaignMenuOpen)
-  React.useEffect(() => {
-    campaignMenuOpenRef.current = campaignMenuOpen
-  }, [campaignMenuOpen])
+  const leftNavCollapsed = sidebarPrefs.leftNavCollapsed
+  const activeSurface: WorkspaceSurface = sidebarPrefs.rightSurface ?? "ficha"
+  const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
+  const [rightExpanded, setRightExpanded] = React.useState(false)
+  const [boardBusy, setBoardBusy] = React.useState(false)
   const setSidebarOpen = React.useCallback(
     (value: boolean | ((prev: boolean) => boolean)) => {
       writeSidebarPrefs((prev) => ({
+        ...prev,
         hudOpen: typeof value === "function" ? value(prev.hudOpen) : value,
       }))
     },
     []
   )
+  const setLeftNavCollapsed = React.useCallback(
+    (value: boolean | ((prev: boolean) => boolean)) => {
+      writeSidebarPrefs((prev) => ({
+        ...prev,
+        leftNavCollapsed:
+          typeof value === "function" ? value(prev.leftNavCollapsed) : value,
+      }))
+    },
+    []
+  )
+  const selectRightSurface = React.useCallback((surface: WorkspaceSurface) => {
+    writeSidebarPrefs((prev) => {
+      const sameSurfaceOpen = prev.hudOpen && prev.rightSurface === surface
+      if (sameSurfaceOpen) {
+        return { ...prev, hudOpen: false }
+      }
+      return {
+        ...prev,
+        hudOpen: true,
+        rightSurface: surface,
+      }
+    })
+  }, [])
   const [campaignsList, setCampaignsList] = React.useState<CampaignSummary[]>(
     []
   )
@@ -235,6 +262,20 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const [joinInitialCode, setJoinInitialCode] = React.useState("")
   const [hostOverrideActive, setHostOverrideActive] = React.useState(false)
   const [advancingCombatTurn, setAdvancingCombatTurn] = React.useState(false)
+  const [validatingDeclareCheck, setValidatingDeclareCheck] =
+    React.useState(false)
+  const [answeringQuestion, setAnsweringQuestion] = React.useState<{
+    toolCallId: string
+    part: Extract<
+      ChatUIMessage["parts"][number],
+      { type: "tool-ask_user"; state: "input-available" }
+    >
+    errorEs: string | null
+  } | null>(null)
+  const answeringQuestionRef = React.useRef(answeringQuestion)
+  React.useEffect(() => {
+    answeringQuestionRef.current = answeringQuestion
+  }, [answeringQuestion])
   const [welcomeResetKey, setWelcomeResetKey] = React.useState(0)
 
   const isHost = isCampaignHost(roomState)
@@ -276,20 +317,38 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     ttsPlayer.speak,
   ])
 
+  const sharedHostModelId = React.useMemo(() => {
+    if (!isRemote || roomState?.settings?.shareHostModel !== true) return null
+    const configured = roomState.settings.modelId
+    if (configured && models.some((item) => item.id === configured)) {
+      return configured
+    }
+    return (
+      models.find((item) => item.id === DEFAULT_MODEL)?.id ?? DEFAULT_MODEL
+    )
+  }, [isRemote, models, roomState?.settings?.modelId, roomState?.settings?.shareHostModel])
+
   const lockedModelIds = React.useMemo(() => {
     if (access.tier === "guest") {
       return new Set(
         models
-          .filter((item) => item.accessTier === "whitelisted")
+          .filter(
+            (item) =>
+              item.accessTier === "whitelisted" &&
+              item.id !== sharedHostModelId
+          )
           .map((item) => item.id)
       )
     }
     return new Set<string>()
-  }, [access.tier, models])
+  }, [access.tier, models, sharedHostModelId])
 
   const effectiveModel = React.useMemo(() => {
     const selected = models.find((item) => item.id === settings.textModel)
     if (access.tier === "guest") {
+      if (sharedHostModelId) {
+        return sharedHostModelId
+      }
       if (selected && selected.accessTier === "free") {
         return selected.id
       }
@@ -307,7 +366,19 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       models[0]?.id ??
       DEFAULT_MODEL
     )
-  }, [access.tier, models, settings.textModel])
+  }, [access.tier, models, settings.textModel, sharedHostModelId])
+
+  const roomReasoningEffort = roomState?.settings?.reasoningEffort
+  const effectiveReasoningEffort: ReasoningEffort =
+    isRemote &&
+    !isHost &&
+    roomState?.settings?.shareHostModel === true &&
+    (roomReasoningEffort === "none" ||
+      roomReasoningEffort === "low" ||
+      roomReasoningEffort === "medium" ||
+      roomReasoningEffort === "high")
+      ? roomReasoningEffort
+      : settings.reasoningEffort
 
   const [transportBundle] = React.useState(() => {
     let currentBody: {
@@ -377,7 +448,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     transportBundle.updateBody({
       model: effectiveModel,
       campaignId,
-      reasoningEffort: settings.reasoningEffort,
+      reasoningEffort: effectiveReasoningEffort,
       activeActorId: actionActorId,
       ...(roomState ? { clientStateVersion: roomState.stateVersion } : {}),
       ...(hostOverrideActive ? { hostOverride: true } : {}),
@@ -386,7 +457,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     transportBundle,
     effectiveModel,
     campaignId,
-    settings.reasoningEffort,
+    effectiveReasoningEffort,
     actionActorId,
     roomState,
     hostOverrideActive,
@@ -432,31 +503,43 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     status,
     stop,
     error,
+    clearError,
     addToolOutput,
   } = useChat<ChatUIMessage>({
     transport: transportBundle.transport,
     sendAutomaticallyWhen: ({ messages: currentMessages }) => {
       const last = currentMessages.at(-1)
-      if (last?.role === "assistant") {
-        const hasPendingInteractiveTool = last.parts.some(
-          (part) =>
-            (part.type === "tool-declare_check" ||
-              part.type === "tool-ask_user") &&
-            (part.state === "input-streaming" ||
-              part.state === "input-available")
-        )
-        if (hasPendingInteractiveTool) {
-          return false
-        }
-        const hasCancelledDeclareCheck = last.parts.some(
-          (part) =>
-            part.type === "tool-declare_check" &&
+      if (!last || last.role !== "assistant") {
+        return false
+      }
+      const hasPendingInteractiveTool = last.parts.some(
+        (part) =>
+          (part.type === "tool-declare_check" ||
+            part.type === "tool-ask_user") &&
+          (part.state === "input-streaming" ||
+            part.state === "input-available")
+      )
+      if (hasPendingInteractiveTool) {
+        return false
+      }
+      const hasCancelledDeclareCheck = last.parts.some(
+        (part) =>
+          part.type === "tool-declare_check" &&
+          part.state === "output-available" &&
+          Boolean(part.output?.cancelled)
+      )
+      if (hasCancelledDeclareCheck) {
+        return false
+      }
+      const hasResolvedInteractiveTool = last.parts.some(
+        (part) =>
+          (part.type === "tool-declare_check" &&
             part.state === "output-available" &&
-            Boolean(part.output?.cancelled)
-        )
-        if (hasCancelledDeclareCheck) {
-          return false
-        }
+            !part.output?.cancelled) ||
+          (part.type === "tool-ask_user" && part.state === "output-available")
+      )
+      if (!hasResolvedInteractiveTool) {
+        return false
       }
       return lastAssistantMessageIsCompleteWithToolCalls({
         messages: currentMessages,
@@ -500,7 +583,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       }
       const prevSeq = lastToastedSeqRef.current
       const fresh = nextEvents.filter(
-        (ev) => ev.revertedByEventId === null && ev.seq > prevSeq
+        (ev) =>
+          ev.revertedByEventId === null &&
+          ev.seq > prevSeq &&
+          ev.type !== "BOARD_TOKEN_MOVED" &&
+          ev.type !== "BOARD_UPDATED"
       )
       lastToastedSeqRef.current = Math.max(prevSeq, maxSeq)
       for (const ev of fresh.slice(-3)) {
@@ -517,49 +604,81 @@ export function Chat({ models }: { models: GatewayModel[] }) {
 
   React.useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
-      if (event.altKey && event.key.toLowerCase() === "h") {
-        if (messagesRef.current.length === 0) return
+      const target = event.target
+      const isTyping =
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "b" &&
+        !isTyping
+      ) {
         event.preventDefault()
-        const next = !getSidebarSnapshot().hudOpen
-        setSidebarOpen(next)
-        playSoundRef.current(next ? "overlay.open" : "overlay.close")
-      } else if (event.altKey && event.key.toLowerCase() === "c") {
-        event.preventDefault()
-        const next = !campaignMenuOpenRef.current
-        setCampaignMenuOpen(next)
-        playSoundRef.current(next ? "overlay.open" : "overlay.close")
-        if (next) {
+        setLeftNavCollapsed((prev) => !prev)
+        playSoundRef.current("interaction.subtle")
+        return
+      }
+
+      if (event.altKey && !event.ctrlKey && !event.metaKey) {
+        const key = event.key.toLowerCase()
+        if (key === "h") {
+          if (messagesRef.current.length === 0) return
+          event.preventDefault()
+          const next = !getSidebarSnapshot().hudOpen
+          setSidebarOpen(next)
+          if (!next) setRightExpanded(false)
+          playSoundRef.current(next ? "overlay.open" : "overlay.close")
+          return
+        }
+        if (key === "c") {
+          event.preventDefault()
+          setMobileNavOpen((prev) => !prev)
+          setLeftNavCollapsed(false)
           void fetchCampaignsList()
           void fetchAdventurePacks()
+          return
         }
-      } else if (
-        event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        event.key >= "1" &&
-        event.key <= "5"
-      ) {
-        const idx = Number(event.key) - 1
-        const targetId = partyIdsRef.current[idx]
-        if (targetId && partyIdsRef.current.length > 1) {
+        if (key === "1" || key === "2" || key === "3" || key === "b") {
+          if (messagesRef.current.length === 0) return
           event.preventDefault()
-          playSoundRef.current("interaction.subtle")
-          setSelectedActorId(targetId)
+          const targetSurface: WorkspaceSurface =
+            key === "1" ? "ficha" : key === "2" ? "diario" : "tablero"
+          selectRightSurface(targetSurface)
+          playSoundRef.current("navigation.tab")
+          return
         }
-      } else if (event.key === "Escape" && !event.defaultPrevented) {
+      }
+
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        if (rightExpanded) {
+          setRightExpanded(false)
+          return
+        }
         const current = getSidebarSnapshot()
-        if (current.hudOpen || campaignMenuOpenRef.current) {
+        if (current.hudOpen) {
           playSoundRef.current("overlay.close")
-          writeSidebarPrefs(() => ({ hudOpen: false }))
-          setCampaignMenuOpen(false)
+          setSidebarOpen(false)
         }
+        setMobileNavOpen(false)
       }
     }
     window.addEventListener("keydown", handleShortcut)
     return () => {
       window.removeEventListener("keydown", handleShortcut)
     }
-  }, [fetchAdventurePacks, fetchCampaignsList, setSidebarOpen])
+  }, [
+    fetchAdventurePacks,
+    fetchCampaignsList,
+    rightExpanded,
+    selectRightSurface,
+    setLeftNavCollapsed,
+    setSidebarOpen,
+  ])
 
   const lastCombatTurnKeyRef = React.useRef<string | null>(null)
 
@@ -641,10 +760,18 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     [notifyNewEvents, setMessages]
   )
 
+  const lastSubmittedPromptRef = React.useRef<string | null>(null)
+  const errorRef = React.useRef(error)
+  React.useEffect(() => {
+    errorRef.current = error
+  }, [error])
+
   const resetToEmptyCampaign = React.useCallback(() => {
     campaignIdRef.current = null
     lastCombatTurnKeyRef.current = null
     lastToastedSeqRef.current = 0
+    lastSubmittedPromptRef.current = null
+    clearError()
     setCampaignId(null)
     setSessionNumber(1)
     setAdventurePack(null)
@@ -661,18 +788,21 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     setPausedQueue([])
     setRollingBackSeq(null)
     setStreamingIntroId(null)
+    setValidatingDeclareCheck(false)
+    setAnsweringQuestion(null)
     transportBundle.updateBody({
       model: effectiveModel,
       campaignId: null,
       reasoningEffort: settings.reasoningEffort,
       activeActorId: null,
     })
-  }, [effectiveModel, setMessages, settings.reasoningEffort, transportBundle])
+  }, [clearError, effectiveModel, setMessages, settings.reasoningEffort, transportBundle])
 
   const handleGoToWelcome = React.useCallback(() => {
     resetToEmptyCampaign()
     setSidebarOpen(false)
-    setCampaignMenuOpen(false)
+    setRightExpanded(false)
+    setMobileNavOpen(false)
     setWelcomeResetKey((prev) => prev + 1)
     void fetchCampaignsList()
     void fetchAdventurePacks()
@@ -712,7 +842,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   } = useRoomSync<CampaignApiPayload>({
     campaignId,
     room: roomState,
-    isLocalBusy: status === "submitted" || status === "streaming",
+    isLocalBusy:
+      status === "submitted" ||
+      status === "streaming" ||
+      validatingDeclareCheck,
     onSyncedCampaign: handleRoomSyncedCampaign,
     onRoomRemoved: handleRoomRemoved,
   })
@@ -825,6 +958,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       (prev === "submitted" || prev === "streaming") &&
       status === "ready"
     ) {
+      if (answeringQuestionRef.current) {
+        queueMicrotask(() => {
+          setAnsweringQuestion(null)
+        })
+      }
       if (campaignId) {
         const url = `/api/game/campaigns?campaignId=${encodeURIComponent(campaignId)}`
         void fetch(url)
@@ -879,6 +1017,44 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     ) {
       playSoundRef.current("notification.error")
       notifyPeers({ reason: "turn_error", dmBusy: false })
+      const errMsg = errorRef.current?.message ?? ""
+      const pendingAnswering = answeringQuestionRef.current
+      if (pendingAnswering) {
+        const readableErr = describeChatError(errMsg)
+        queueMicrotask(() => {
+          setMessages((prev) =>
+            prev.map((msg) => {
+              if (msg.role !== "assistant") return msg
+              let changed = false
+              const nextParts = msg.parts.map((part) => {
+                if (
+                  part.type === "tool-ask_user" &&
+                  part.toolCallId === pendingAnswering.toolCallId
+                ) {
+                  changed = true
+                  return {
+                    ...pendingAnswering.part,
+                    state: "input-available" as const,
+                  }
+                }
+                return part
+              })
+              return changed ? { ...msg, parts: nextParts } : msg
+            })
+          )
+          setAnsweringQuestion({
+            ...pendingAnswering,
+            errorEs: readableErr,
+          })
+        })
+      }
+      if (
+        lastSubmittedPromptRef.current &&
+        (errMsg.includes("STALE_ROOM_STATE") ||
+          errMsg.includes("Sincronizando"))
+      ) {
+        promptFormRef.current?.setDraft(lastSubmittedPromptRef.current)
+      }
       if (isRemote) {
         void syncNow(true)
       }
@@ -893,6 +1069,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     notifyPeers,
     actionActorId,
     isRemote,
+    setMessages,
     syncNow,
   ])
 
@@ -969,7 +1146,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     setPausedMode,
     setPausedQueue,
     setSidebarOpen,
-    setCampaignMenuOpen,
+    setCampaignMenuOpen: setMobileNavOpen,
     seedingIntro,
     setSeedingIntro,
     setStreamingIntroId,
@@ -1067,6 +1244,37 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           )
         : pendingDeclareAttacker.attacks[0]
       : undefined
+
+  const activeQuestionPart =
+    pendingQuestion ??
+    (answeringQuestion && (isBusy || Boolean(answeringQuestion.errorEs))
+      ? answeringQuestion.part
+      : undefined)
+
+  const needsContinueNarration =
+    !isBusy &&
+    !remoteDmBusy &&
+    !pendingDeclareCheck &&
+    !activeQuestionPart &&
+    lastMessage?.role === "assistant" &&
+    !lastMessage.parts.some(
+      (part) => part.type === "text" && part.text.trim().length > 0
+    ) &&
+    (lastMessage.parts.some(
+      (part) =>
+        part.type === "tool-declare_check" &&
+        part.state === "output-available" &&
+        !part.output?.cancelled
+    ) ||
+      (!hasFailedResolutionInParts(lastMessage.parts) &&
+        lastMessage.parts.some(
+          (part) =>
+            part.type.startsWith("tool-") &&
+            part.type !== "tool-declare_check" &&
+            part.type !== "tool-ask_user" &&
+            "state" in part &&
+            part.state === "output-available"
+        )))
 
   const firstAssistantIndex = messages.findIndex((m) => m.role === "assistant")
   const questProgress = React.useMemo(
@@ -1227,6 +1435,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       }
 
       const resolvedActorId = actionActorId ?? "pc_kael"
+      lastSubmittedPromptRef.current = prompt
       const outgoing =
         partyChars.length > 1 && actionActorId
           ? formatSingleActorMessage(actionActorId, prompt)
@@ -1238,7 +1447,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           body: {
             model: effectiveModel,
             campaignId: targetCampaignId,
-            reasoningEffort: settings.reasoningEffort,
+            reasoningEffort: effectiveReasoningEffort,
             activeActorId: resolvedActorId,
             ...(roomState
               ? { clientStateVersion: roomState.stateVersion }
@@ -1253,6 +1462,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       campaignId,
       effectiveModel,
       effectivePausedMode,
+      effectiveReasoningEffort,
       ensureCampaignId,
       gameState?.combat?.active,
       hostOverrideActive,
@@ -1263,7 +1473,6 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       remoteDmBusy,
       roomState,
       sendMessage,
-      settings.reasoningEffort,
     ]
   )
 
@@ -1325,6 +1534,55 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     )
   }, [campaignId, gameState, isBusy, isHost, isRemote, remoteDmBusy, roomState])
 
+  const applyClosedDeclareCheckLocally = React.useCallback(
+    (
+      checkId: string,
+      output: ReturnType<typeof buildCancelledDeclareCheckOutput>,
+      fallbackText?: string
+    ) => {
+      setMessages((prev) =>
+        prev.map((msg) => {
+          if (msg.role !== "assistant") return msg
+          let matched = false
+          const nextParts: ChatUIMessage["parts"] = msg.parts.map((part) => {
+            if (
+              part.type === "tool-declare_check" &&
+              part.toolCallId === checkId
+            ) {
+              matched = true
+              return {
+                ...part,
+                state: "output-available" as const,
+                output,
+              } as ChatUIMessage["parts"][number]
+            }
+            return part
+          })
+          if (!matched) return msg
+          if (fallbackText?.trim()) {
+            const hasText = nextParts.some(
+              (p) => p.type === "text" && p.text.trim().length > 0
+            )
+            const hasRemainingPending = nextParts.some(
+              (p) =>
+                (p.type === "tool-declare_check" ||
+                  p.type === "tool-ask_user") &&
+                p.state !== "output-available"
+            )
+            if (!hasText && !hasRemainingPending) {
+              nextParts.push({
+                type: "text",
+                text: fallbackText.trim(),
+              })
+            }
+          }
+          return { ...msg, parts: nextParts }
+        })
+      )
+    },
+    [setMessages]
+  )
+
   const handleCancelPendingCheck = React.useCallback(
     async (
       checkId: string,
@@ -1378,11 +1636,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         }
       }
 
-      void addToolOutput({
-        tool: "declare_check",
-        toolCallId: checkId,
-        output,
-      })
+      const fallbackText =
+        reason === "timeout"
+          ? "La tirada física quedó sin resolver tras vencer el tiempo de espera. Podés volver a declarar tu acción cuando estés listo."
+          : "La tirada física fue cancelada antes de resolverse. Indicá cómo querés continuar la escena."
+      applyClosedDeclareCheckLocally(checkId, output, fallbackText)
       notifyPeers({ reason: "declare_check_cancelled" })
       pushToast({
         title: reason === "timeout" ? "Tirada vencida" : "Tirada cancelada",
@@ -1393,7 +1651,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         tone: "amber",
       })
     },
-    [addToolOutput, campaignId, notifyPeers]
+    [applyClosedDeclareCheckLocally, campaignId, notifyPeers]
   )
 
   const handleAdvanceCombatTurn = React.useCallback(async () => {
@@ -1442,7 +1700,62 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     playSound,
   ])
 
-  const promptDisabledReason = React.useMemo<string | null>(() => {
+  const handleBoardAction = React.useCallback(
+    async (action: BoardClientAction): Promise<boolean> => {
+      if (!campaignId || boardBusy) return false
+      setBoardBusy(true)
+      try {
+        const res = await fetch("/api/game/board", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ campaignId, ...action }),
+        })
+        const data = (await res.json()) as {
+          ok?: boolean
+          messageEs?: string
+          state?: GameState
+          event?: GameEvent
+        }
+        if (!res.ok || !data.ok || !data.state || !data.event) {
+          pushToast({
+            title: "No se pudo actualizar el tablero",
+            description: data.messageEs,
+            tone: "rose",
+          })
+          return false
+        }
+        setGameState(data.state)
+        setEvents((prev) => [...prev, data.event!])
+        notifyNewEvents([data.event], true)
+        notifyPeers({ reason: "board_move" })
+        return true
+      } catch {
+        pushToast({
+          title: "Error de red",
+          description: "No se pudo sincronizar el movimiento en el tablero.",
+          tone: "rose",
+        })
+        return false
+      } finally {
+        setBoardBusy(false)
+      }
+    },
+    [boardBusy, campaignId, notifyNewEvents, notifyPeers]
+  )
+
+  const pendingDeclareActorId = pendingDeclareInput?.actorId ?? null
+  const pendingDeclareReadOnlyReason: string | null = (() => {
+    if (!isRemote || !roomState || !pendingDeclareActorId) return null
+    if (canControlActor(roomState, pendingDeclareActorId)) return null
+    const owner = getActorOwnerMember(roomState, pendingDeclareActorId)
+    const charName =
+      gameState?.characters[pendingDeclareActorId]?.name ??
+      pendingDeclareActorId
+    const ownerLabel = owner?.displayName ? ` (${owner.displayName})` : ""
+    return `Esperando tirada física de ${charName}${ownerLabel}…`
+  })()
+
+  const promptDisabledReason: string | null = (() => {
     if (!isRemote || !roomState) return null
     if (remoteDmBusy) {
       const busyName = remoteDmBusyActorId
@@ -1458,6 +1771,9 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     if (effectivePausedMode && !gameState?.combat?.active) {
       return null
     }
+    if (pendingDeclareReadOnlyReason) {
+      return pendingDeclareReadOnlyReason
+    }
     const perm = canActInCombat(gameState, roomState, actionActorId, {
       allowHostOverride: hostOverrideActive,
     })
@@ -1465,30 +1781,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       return perm.messageEs ?? "Esperando tu turno en la sala."
     }
     return null
-  }, [
-    actionActorId,
-    effectivePausedMode,
-    gameState,
-    hostOverrideActive,
-    isHost,
-    isRemote,
-    remoteDmBusy,
-    remoteDmBusyActorId,
-    roomState,
-  ])
-
-  const pendingDeclareActorId = pendingDeclareInput?.actorId ?? null
-  let pendingDeclareReadOnlyReason: string | null = null
-  if (isRemote && roomState && pendingDeclareActorId) {
-    if (!canControlActor(roomState, pendingDeclareActorId)) {
-      const owner = getActorOwnerMember(roomState, pendingDeclareActorId)
-      const charName =
-        gameState?.characters[pendingDeclareActorId]?.name ??
-        pendingDeclareActorId
-      const ownerLabel = owner?.displayName ? ` (${owner.displayName})` : ""
-      pendingDeclareReadOnlyReason = `Esperando tirada física de ${charName}${ownerLabel}…`
-    }
-  }
+  })()
 
   const onlineCount = React.useMemo(() => {
     if (!roomState) return 1
@@ -1530,73 +1823,103 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   }, [gameState?.characters, typingPeers])
 
   return (
-    <div className="tavern-backdrop flex h-svh min-h-0 flex-1 flex-col overflow-hidden">
-      <ChatHeader
-        campaignMenuOpen={campaignMenuOpen}
-        onCampaignMenuOpenChange={(next) => {
-          setCampaignMenuOpen(next)
-          playSound(next ? "overlay.open" : "overlay.close")
+    <div className="tavern-backdrop flex h-svh min-h-0 flex-1 overflow-hidden">
+      <AppSidebar
+        collapsed={leftNavCollapsed}
+        onToggleCollapsed={() => setLeftNavCollapsed((prev) => !prev)}
+        mobileOpen={mobileNavOpen}
+        onMobileOpenChange={(next) => {
+          setMobileNavOpen(next)
           if (next) {
             void fetchCampaignsList()
             void fetchAdventurePacks()
           }
         }}
+        hasActiveConversation={hasActiveConversation}
+        activeCampaignId={campaignId}
         campaigns={campaignsList}
-        campaignsCount={campaignsList.length}
         loadingCampaigns={loadingCampaigns}
         adventurePacks={adventurePacks}
         selectedAdventureId={selectedAdventureId}
-        showDevMeta={settings.showDevEventLog}
         onSelectAdventure={(id) => {
           setSelectedAdventureId(id)
         }}
         onImportPack={handleImportPack}
         onDeletePack={handleDeletePack}
+        onNewCampaign={handleGoToWelcome}
         onSelectCampaign={handleSelectCampaign}
         onDeleteCampaign={handleDeleteCampaign}
         onDeleteAllCampaigns={handleDeleteAllCampaigns}
         onOpenJoinRoom={() => setJoinDialogOpen(true)}
-        onGoHome={handleGoToWelcome}
-        hasActiveConversation={hasActiveConversation}
-        sceneOrAdventureTitle={currentScene?.titleEs ?? activeAdventureTitle}
-        questStageProgress={
-          questProgress
-            ? {
-                current: questProgress.currentStageIndex + 1,
-                total: questProgress.quest.stages.length,
-              }
-            : null
-        }
-        campaignId={campaignId}
-        roomState={roomState}
-        onlineCount={onlineCount}
-        realtimeConnected={realtimeConnected}
-        onOpenRoomDialog={() => setRoomDialogOpen(true)}
-        hasGameAndActiveChar={Boolean(activeChar && gameState)}
-        partyChars={partyChars}
-        activeCharId={activeChar?.id ?? null}
-        typingActorIds={typingActorIds}
-        onSelectActor={(actorId) => setSelectedActorId(actorId)}
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => {
-          const next = !sidebarOpen
-          setSidebarOpen(next)
-          playSound(next ? "overlay.open" : "overlay.close")
-        }}
+        panelOpen={sidebarOpen}
+        activeSurface={activeSurface}
+        onSelectSurface={selectRightSurface}
+        combatActive={Boolean(gameState?.combat?.active)}
       />
 
-      {hasActiveConversation && gameState?.combat?.active && (
-        <CombatRibbon
-          combat={gameState.combat}
-          onNextTurn={canAdvanceCombatTurn ? handleAdvanceCombatTurn : undefined}
-          advancingTurn={advancingCombatTurn}
-          onSelectActor={(actorId) => setSelectedActorId(actorId)}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <ChatHeader
+          onOpenMobileNav={() => {
+            setMobileNavOpen(true)
+            void fetchCampaignsList()
+            void fetchAdventurePacks()
+          }}
+          hasActiveConversation={hasActiveConversation}
+          sceneOrAdventureTitle={currentScene?.titleEs ?? activeAdventureTitle}
+          questStageProgress={
+            questProgress
+              ? {
+                  current: questProgress.currentStageIndex + 1,
+                  total: questProgress.quest.stages.length,
+                }
+              : null
+          }
+          campaignId={campaignId}
+          roomState={roomState}
+          onlineCount={onlineCount}
+          realtimeConnected={realtimeConnected}
+          onOpenRoomDialog={() => {
+            setRoomDialogOpen(true)
+            if (isRemote) {
+              void syncNow(false)
+            }
+          }}
+          hasGameAndActiveChar={Boolean(activeChar && gameState)}
+          partyChars={partyChars}
+          activeCharId={activeChar?.id ?? null}
           typingActorIds={typingActorIds}
+          onSelectActor={(actorId) => setSelectedActorId(actorId)}
+          sidebarOpen={sidebarOpen}
+          activeSurface={activeSurface}
+          onToggleSidebar={() => {
+            const next = !sidebarOpen
+            setSidebarOpen(next)
+            if (!next) setRightExpanded(false)
+            playSound(next ? "overlay.open" : "overlay.close")
+          }}
         />
-      )}
 
-      {/* Shell principal: columna central + HUD derecho único */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {hasActiveConversation && gameState?.combat?.active && (
+          <CombatRibbon
+            combat={gameState.combat}
+            onNextTurn={canAdvanceCombatTurn ? handleAdvanceCombatTurn : undefined}
+            advancingTurn={advancingCombatTurn}
+            onSelectActor={(actorId) => setSelectedActorId(actorId)}
+            typingActorIds={typingActorIds}
+            boardOpen={sidebarOpen && activeSurface === "tablero"}
+            onOpenBoard={() => {
+              playSound("navigation.tab")
+              writeSidebarPrefs((prev) => ({
+                ...prev,
+                hudOpen: true,
+                rightSurface: "tablero",
+              }))
+            }}
+          />
+        )}
+
+        {/* Escenario central + Panel lateral derecho */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Columna editorial principal */}
         <main
           id="main-content"
@@ -1615,7 +1938,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               onImportPack={handleImportPack}
               onResumeCampaign={handleSelectCampaign}
               onOpenCampaignsDrawer={() => {
-                setCampaignMenuOpen(true)
+                setLeftNavCollapsed(false)
+                setMobileNavOpen(true)
                 void fetchCampaignsList()
                 void fetchAdventurePacks()
               }}
@@ -1632,7 +1956,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                 }
               }}
               disabled={isBusy || seedingIntro}
-              errorMessage={error?.message ?? null}
+              errorMessage={error ? describeChatError(error.message) : null}
             />
           ) : (
             <MessageScrollerProvider autoScroll>
@@ -1758,6 +2082,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             characterName={activeChar?.name}
                             characterClassName={activeChar?.className}
                             charactersById={gameState?.characters}
+                            events={events}
                             activeChar={activeChar}
                             ruleset={gameState?.ruleset}
                             turnOutcome={turnOutcome}
@@ -1812,17 +2137,26 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                         </Message>
                       </MessageScrollerItem>
                     )}
-                    {pendingQuestion && (
+                    {activeQuestionPart && (
                       <MessageScrollerItem messageId="pending-question">
                         <QuestionCard
-                          part={pendingQuestion}
-                          onAnswer={(toolCallId, answer) =>
-                            addToolOutput({
+                          part={activeQuestionPart}
+                          submitting={Boolean(answeringQuestion && isBusy)}
+                          errorEs={answeringQuestion?.errorEs ?? null}
+                          onAnswer={(toolCallId, answer) => {
+                            if (activeQuestionPart.state === "input-available") {
+                              setAnsweringQuestion({
+                                toolCallId,
+                                part: activeQuestionPart,
+                                errorEs: null,
+                              })
+                            }
+                            void addToolOutput({
                               tool: "ask_user",
                               toolCallId,
                               output: answer,
                             })
-                          }
+                          }}
                         />
                       </MessageScrollerItem>
                     )}
@@ -1920,6 +2254,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             checkId={pendingDeclareCheck.toolCallId}
                             readOnlyReasonEs={pendingDeclareReadOnlyReason}
                             canHostOverride={isHost}
+                            onSubmittingChange={setValidatingDeclareCheck}
                             onCancel={(reason) =>
                               handleCancelPendingCheck(
                                 pendingDeclareCheck.toolCallId,
@@ -1936,11 +2271,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                                 reason: "cancelled",
                                 messageEs,
                               })
-                              void addToolOutput({
-                                tool: "declare_check",
-                                toolCallId: pendingDeclareCheck.toolCallId,
-                                output: closedOutput,
-                              })
+                              applyClosedDeclareCheckLocally(
+                                pendingDeclareCheck.toolCallId,
+                                closedOutput,
+                                "La tirada física ya había vencido o sido cancelada."
+                              )
                               pushToast({
                                 title: "Tirada descartada",
                                 description: messageEs,
@@ -1948,33 +2283,46 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                               })
                             }}
                             onVerified={(output, nextState, event) => {
-                              const stillPending = messages
-                                .at(-1)
-                                ?.parts.some(
-                                  (p) =>
-                                    p.type === "tool-declare_check" &&
-                                    p.toolCallId ===
-                                      pendingDeclareCheck.toolCallId &&
-                                    p.state !== "output-available"
-                                )
-                              if (!stillPending) {
-                                pushToast({
-                                  title: "Tirada descartada",
-                                  description:
-                                    "El pedido de tirada ya no estaba activo.",
-                                  tone: "amber",
-                                })
-                                return
-                              }
+                              const latestAssistant = messagesRef.current.at(-1)
+                              const matchingPart = latestAssistant?.parts.find(
+                                (
+                                  p
+                                ): p is Extract<
+                                  ChatUIMessage["parts"][number],
+                                  { type: "tool-declare_check" }
+                                > =>
+                                  p.type === "tool-declare_check" &&
+                                  p.toolCallId ===
+                                    pendingDeclareCheck.toolCallId
+                              )
+                              const stillPending = Boolean(
+                                matchingPart &&
+                                  matchingPart.state !== "output-available"
+                              )
                               setGameState(nextState)
                               setEvents((prev) => [...prev, event])
                               notifyNewEvents([event], false)
                               notifyPeers({ reason: "declare_check_verified" })
-                              void addToolOutput({
-                                tool: "declare_check",
-                                toolCallId: pendingDeclareCheck.toolCallId,
-                                output,
-                              })
+                              if (stillPending) {
+                                void addToolOutput({
+                                  tool: "declare_check",
+                                  toolCallId: pendingDeclareCheck.toolCallId,
+                                  output,
+                                })
+                              } else if (
+                                matchingPart &&
+                                latestAssistant?.role === "assistant" &&
+                                !latestAssistant.parts.some(
+                                  (p) =>
+                                    p.type === "text" &&
+                                    p.text.trim().length > 0
+                                )
+                              ) {
+                                void sendMessage()
+                              }
+                              window.setTimeout(() => {
+                                setValidatingDeclareCheck(false)
+                              }, 1200)
                             }}
                           />
                         </MessageScrollerItem>
@@ -2007,6 +2355,24 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           {/* Dock inferior recto (oculto en pantalla de bienvenida) */}
           {hasActiveConversation && (
             <div className="mx-auto w-full max-w-[700px] shrink-0 px-4 pt-2 pb-4 sm:px-6 sm:pb-5">
+              {needsContinueNarration && (
+                <div className="mb-2 flex items-center justify-between gap-2 rounded-none border border-primary/40 bg-primary/[0.06] px-3 py-2 text-xs">
+                  <span className="text-foreground/90">
+                    Resolución registrada sin narración del DM.
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    className="shrink-0 rounded-none"
+                    onClick={() => {
+                      playSound("interaction.confirm")
+                      void sendMessage()
+                    }}
+                  >
+                    Continuar narración
+                  </Button>
+                </div>
+              )}
               {(error || ttsPlayer.error) && (
                 <div className="mb-2 flex flex-col gap-2">
                   {error && (
@@ -2118,10 +2484,25 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           )}
         </main>
 
-        {/* HUD Lateral colapsable (acoplado en desktop lg+, drawer en móvil) */}
+        {/* Panel lateral derecho (Ficha completa / Diario / Tablero) */}
         <GameSidebar
           open={hasActiveConversation && sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
+          onClose={() => {
+            setSidebarOpen(false)
+            setRightExpanded(false)
+          }}
+          activeSurface={activeSurface}
+          onSurfaceChange={(surface) => {
+            writeSidebarPrefs((prev) => ({
+              ...prev,
+              hudOpen: true,
+              rightSurface: surface,
+            }))
+          }}
+          expanded={rightExpanded}
+          onToggleExpanded={() => setRightExpanded((prev) => !prev)}
+          onBoardAction={handleBoardAction}
+          boardBusy={boardBusy}
           campaignId={campaignId}
           sessionNumber={sessionNumber}
           state={gameState}
@@ -2176,16 +2557,12 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           roomState={roomState}
           onlineMemberIds={onlineMemberIds}
           typingActorIds={typingActorIds}
-          typingStatusLabel={typingStatusLabel}
           onAddMemoryFact={handleAddMemoryFact}
           onUpdateMemoryFact={isHost ? handleUpdateMemoryFact : undefined}
           onDeleteMemoryFact={isHost ? handleDeleteMemoryFact : undefined}
           onUpdateNpc={isHost ? handleUpdateNpc : undefined}
-          onManualRollResolved={(nextState, event) => {
-            setGameState(nextState)
-            setEvents((prev) => [...prev, event])
-          }}
         />
+      </div>
       </div>
 
       <RoomManageDialog
@@ -2205,7 +2582,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         onRemoveQueuedEntry={handleRemoveQueuedAction}
         availableModels={models.map((m) => ({ id: m.id, label: m.name }))}
         currentModelId={effectiveModel}
-        currentReasoningEffort={settings.reasoningEffort}
+        currentReasoningEffort={effectiveReasoningEffort}
+        canShareHostModel={isHost && access.tier === "whitelisted"}
         currentRollMode={
           Object.values(gameState?.characters ?? {}).some(
             (c) => c.rollAuthority === "player-declared"
@@ -2224,9 +2602,25 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               ...patch,
             }),
           })
-          const data = (await res.json()) as { ok?: boolean; room?: typeof roomState }
-          if (res.ok && data.ok && data.room) {
+          const data = (await res.json()) as {
+            ok?: boolean
+            room?: typeof roomState
+            messageEs?: string
+          }
+          if (!res.ok || !data.ok) {
+            pushToast({
+              title: "No se pudo guardar la configuración",
+              description: data.messageEs,
+              tone: "rose",
+            })
+            return
+          }
+          if (data.room) {
             setRoomState(data.room)
+            notifyPeers({
+              reason: "settings_changed",
+              version: data.room.stateVersion,
+            })
           }
           if (patch.rollMode) {
             await handleToggleMode(patch.rollMode)

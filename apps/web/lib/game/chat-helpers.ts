@@ -104,12 +104,18 @@ export function buildSeqMapFromApiMessages(
 const SIDEBAR_PREFS_STORAGE_KEY = "dungeons:sidebar-prefs:v1";
 const SIDEBAR_PREFS_CHANGED_EVENT = "dungeons:sidebar-prefs-changed";
 
+export type WorkspaceSurface = "ficha" | "diario" | "tablero";
+
 export interface SidebarPrefs {
   hudOpen: boolean;
+  leftNavCollapsed: boolean;
+  rightSurface: WorkspaceSurface | null;
 }
 
 const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = Object.freeze({
   hudOpen: false,
+  leftNavCollapsed: false,
+  rightSurface: "ficha",
 });
 
 let cachedSidebarRaw: string | null | undefined = undefined;
@@ -125,8 +131,21 @@ function normalizeSidebarPrefs(raw: unknown): SidebarPrefs {
     return DEFAULT_SIDEBAR_PREFS;
   }
   const obj = raw as Record<string, unknown>;
+  const hudOpen = typeof obj.hudOpen === "boolean" ? obj.hudOpen : false;
+  const leftNavCollapsed =
+    typeof obj.leftNavCollapsed === "boolean" ? obj.leftNavCollapsed : false;
+  const rightSurface: WorkspaceSurface | null =
+    obj.rightSurface === "ficha" ||
+    obj.rightSurface === "diario" ||
+    obj.rightSurface === "tablero"
+      ? obj.rightSurface
+      : obj.rightSurface === null
+        ? null
+        : "ficha";
   return {
-    hudOpen: typeof obj.hudOpen === "boolean" ? obj.hudOpen : false,
+    hudOpen,
+    leftNavCollapsed,
+    rightSurface,
   };
 }
 
@@ -210,6 +229,28 @@ export function writeSidebarPrefs(
   window.dispatchEvent(new Event(SIDEBAR_PREFS_CHANGED_EVENT));
 }
 
+export type DeclareCheckPurpose = NonNullable<DeclareCheckToolOutput["purpose"]>;
+
+const VALID_DECLARE_CHECK_PURPOSES = new Set<string>([
+  "check",
+  "investigate",
+  "save",
+  "attack",
+  "initiative",
+  "damage",
+  "death_save",
+  "spell",
+  "short_rest",
+]);
+
+export function normalizeDeclareCheckPurpose(
+  value: unknown,
+): DeclareCheckPurpose | undefined {
+  return typeof value === "string" && VALID_DECLARE_CHECK_PURPOSES.has(value)
+    ? (value as DeclareCheckPurpose)
+    : undefined;
+}
+
 export type DeclareCheckCancelReason =
   | "cancelled"
   | "timeout"
@@ -278,6 +319,10 @@ export function hasFailedResolutionInParts(
     ) {
       return false;
     }
-    return (part.output as { ok?: unknown }).ok === false;
+    const out = part.output as { ok?: unknown; code?: unknown };
+    if (out.code === "WRONG_MODE") {
+      return false;
+    }
+    return out.ok === false;
   });
 }

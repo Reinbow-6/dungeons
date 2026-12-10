@@ -13,6 +13,7 @@ import {
 } from './effects.js';
 import {
   applyDelta,
+  cloneCombatState as cloneCombatLocal,
   type GameEvent,
   type GameStateDelta,
 } from './events.js';
@@ -403,23 +404,6 @@ function addUpcastDice(
     return `${totalCount}d${baseMatch[2]}${baseMatch[3] ?? ''}`;
   }
   return baseDice;
-}
-
-function cloneCombatLocal(combat: CombatState): CombatState {
-  return {
-    active: combat.active,
-    round: combat.round,
-    turnIndex: combat.turnIndex,
-    combatants: combat.combatants.map((c) => ({
-      ...c,
-      hp: { ...c.hp },
-      attacks: c.attacks.map((a) => ({ ...a })),
-      vulnerabilities: [...c.vulnerabilities],
-      immunities: [...c.immunities],
-      ...(c.resistances ? { resistances: [...c.resistances] } : {}),
-      ...(c.conditions ? { conditions: [...c.conditions] } : {}),
-    })),
-  };
 }
 
 export const SpellFallbackMetaSchema = z.object({

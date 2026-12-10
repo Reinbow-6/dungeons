@@ -51,6 +51,7 @@ import { resolveRequestAccess } from "@/lib/auth/whitelist";
 import {
   buildCancelledDeclareCheckOutput,
   hasFailedResolutionInParts,
+  normalizeDeclareCheckPurpose,
 } from "@/lib/game/chat-helpers";
 import { resolveCanonicalConversationMessages } from "@/lib/game/conversation";
 import { commitEventWithRetry, performRollback } from "@/lib/game/operations";
@@ -240,50 +241,14 @@ export async function POST(req: Request) {
   const rawModel = bodyRecord.model;
   const rawEngine = bodyRecord.engine;
   const rawReasoningEffort = bodyRecord.reasoningEffort;
-  const reasoningEffort = normalizeReasoningEffort(rawReasoningEffort);
   const defaultModel =
     access.tier === "whitelisted" ? DEFAULT_MODEL : GUEST_DEFAULT_MODEL;
   const requestedExplicitV2 = rawEngine === "v2";
-  const requestedModelId = requestedExplicitV2
+  const rawRequestedModelId = requestedExplicitV2
     ? DICE_ENGINE_MODEL_ID
     : typeof rawModel === "string" && rawModel.trim().length > 0
       ? rawModel.trim()
-      : defaultModel;
-  const useDiceEngine = isDiceEngineModel(requestedModelId);
-
-  if (!isModelAllowed(requestedModelId)) {
-    return jsonWithGuestCookie(
-      {
-        error: `El modelo "${requestedModelId}" no está disponible.`,
-        code: "MODEL_NOT_ALLOWED",
-      },
-      400,
-      guest.setCookieHeader,
-    );
-  }
-
-  if (!isModelAllowedForTier(requestedModelId, access.tier)) {
-    const requestedOption = findModelOption(requestedModelId);
-    logServerEvent({
-      level: "warn",
-      requestId,
-      route: "/api/chat",
-      event: "model_whitelist_required",
-      modelId: requestedModelId,
-      engine: useDiceEngine ? "v2" : "v1",
-      status: 403,
-      errorCode: "AUTH_WHITELIST_REQUIRED",
-      guestIdHash,
-    });
-    return jsonWithGuestCookie(
-      {
-        error: `Iniciá sesión con una cuenta autorizada (whitelist) para usar ${requestedOption?.name ?? "este modelo"}.`,
-        code: "AUTH_WHITELIST_REQUIRED",
-      },
-      403,
-      guest.setCookieHeader,
-    );
-  }
+      : null;
 
   let store;
   let loaded;
@@ -313,7 +278,9 @@ export async function POST(req: Request) {
         presetId: "pc_kael",
         mode: "digital",
         ruleset: "5e-full",
-        engine: useDiceEngine ? "v2" : "v1",
+        engine: isDiceEngineModel(rawRequestedModelId ?? defaultModel)
+          ? "v2"
+          : "v1",
       });
     }
   } catch (err) {
@@ -327,6 +294,65 @@ export async function POST(req: Request) {
       correlationId: requestId,
       guestIdHash,
     });
+  }
+
+  const hostSharedRoomModelId =
+    isRemoteRoomActive(loaded.room) &&
+    loaded.room.settings?.shareHostModel === true
+      ? loaded.room.settings.modelId &&
+        isModelAllowed(loaded.room.settings.modelId)
+        ? loaded.room.settings.modelId
+        : DEFAULT_MODEL
+      : null;
+
+  const requestedModelId =
+    rawRequestedModelId ?? hostSharedRoomModelId ?? defaultModel;
+  const useDiceEngine = isDiceEngineModel(requestedModelId);
+  const reasoningEffort =
+    rawReasoningEffort === undefined &&
+    hostSharedRoomModelId !== null &&
+    loaded.room.settings?.reasoningEffort
+      ? normalizeReasoningEffort(loaded.room.settings.reasoningEffort)
+      : normalizeReasoningEffort(rawReasoningEffort);
+
+  if (!isModelAllowed(requestedModelId)) {
+    return jsonWithGuestCookie(
+      {
+        error: `El modelo "${requestedModelId}" no está disponible.`,
+        code: "MODEL_NOT_ALLOWED",
+      },
+      400,
+      guest.setCookieHeader,
+    );
+  }
+
+  const allowedViaHostShare =
+    hostSharedRoomModelId !== null &&
+    requestedModelId === hostSharedRoomModelId;
+  if (
+    !isModelAllowedForTier(requestedModelId, access.tier) &&
+    !allowedViaHostShare
+  ) {
+    const requestedOption = findModelOption(requestedModelId);
+    logServerEvent({
+      level: "warn",
+      requestId,
+      route: "/api/chat",
+      event: "model_whitelist_required",
+      modelId: requestedModelId,
+      engine: useDiceEngine ? "v2" : "v1",
+      status: 403,
+      errorCode: "AUTH_WHITELIST_REQUIRED",
+      guestIdHash,
+    });
+    return jsonWithGuestCookie(
+      {
+        error: `Iniciá sesión con una cuenta autorizada (whitelist) para usar ${requestedOption?.name ?? "este modelo"}.`,
+        code: "AUTH_WHITELIST_REQUIRED",
+      },
+      403,
+      guest.setCookieHeader,
+    );
   }
 
   let currentState = loaded.state;
@@ -488,17 +514,68 @@ export async function POST(req: Request) {
   const tools = createDmTools(toolRuntime);
 
   let incomingMessages: DmChatUIMessage[];
+  const rawIncomingList = (body as { messages?: unknown })?.messages;
   try {
     incomingMessages = await validateUIMessages<DmChatUIMessage>({
-      messages: (body as { messages?: unknown })?.messages,
+      messages: rawIncomingList,
       tools: tools as Parameters<typeof validateUIMessages>[0]["tools"],
     });
   } catch {
-    return jsonWithGuestCookie(
-      { error: "Formato de mensajes inválido.", code: "INVALID_MESSAGES" },
-      400,
-      guest.setCookieHeader,
-    );
+    // Fallback 1: historical aborted/cancelled tool parts can fail strict tool schema validation
+    // even though `resolveCanonicalConversationMessages` discards client history and reads Postgres.
+    try {
+      incomingMessages = await validateUIMessages<DmChatUIMessage>({
+        messages: rawIncomingList,
+      });
+    } catch {
+      // Fallback 2 (BUG-13): another member's pending interactive tool part in an earlier
+      // client message must never block a valid new user message or continuation.
+      if (Array.isArray(rawIncomingList) && rawIncomingList.length > 0) {
+        const rawLast = rawIncomingList[rawIncomingList.length - 1];
+        try {
+          const validatedLast = await validateUIMessages<DmChatUIMessage>({
+            messages: [rawLast],
+          });
+          const lastValid = validatedLast[0];
+          if (!lastValid) {
+            throw new Error("empty");
+          }
+          const prefix: DmChatUIMessage[] = rawIncomingList
+            .slice(0, -1)
+            .map((item, idx) => {
+              const rec =
+                item && typeof item === "object"
+                  ? (item as Record<string, unknown>)
+                  : {};
+              const role =
+                rec.role === "user" || rec.role === "system"
+                  ? rec.role
+                  : "assistant";
+              return {
+                id:
+                  typeof rec.id === "string" && rec.id.length > 0
+                    ? rec.id
+                    : `placeholder-${idx}`,
+                role,
+                parts: [],
+              };
+            });
+          incomingMessages = [...prefix, lastValid];
+        } catch {
+          return jsonWithGuestCookie(
+            { error: "Formato de mensajes inválido.", code: "INVALID_MESSAGES" },
+            400,
+            guest.setCookieHeader,
+          );
+        }
+      } else {
+        return jsonWithGuestCookie(
+          { error: "Formato de mensajes inválido.", code: "INVALID_MESSAGES" },
+          400,
+          guest.setCookieHeader,
+        );
+      }
+    }
   }
 
   const lastIncoming = incomingMessages.at(-1);
@@ -659,6 +736,10 @@ export async function POST(req: Request) {
           campaignId,
           patch.toolCallId,
           patch.output,
+          {
+            fallbackTextIfEmpty:
+              "La tirada física quedó sin resolver antes de continuar la escena.",
+          },
         );
       } catch {
         // Non-fatal expired declare_check cleanup
@@ -667,6 +748,10 @@ export async function POST(req: Request) {
 
     const messages = canonical.messages;
     const effectiveLastIncoming = messages.at(-1);
+    const continuingAssistantId =
+      effectiveLastIncoming?.role === "assistant"
+        ? effectiveLastIncoming.id
+        : undefined;
     if (effectiveLastIncoming?.role === "user") {
       const rawUserText = effectiveLastIncoming.parts
         .filter(
@@ -1152,7 +1237,15 @@ export async function POST(req: Request) {
                 await store.saveMessages(
                   campaignId,
                   sessionId,
-                  [{ role: "assistant", parts: finalParts }],
+                  [
+                    {
+                      ...(continuingAssistantId
+                        ? { id: continuingAssistantId }
+                        : {}),
+                      role: "assistant",
+                      parts: finalParts,
+                    },
+                  ],
                   currentState.lastSeq,
                 );
               } catch {
@@ -1209,15 +1302,19 @@ export async function POST(req: Request) {
       messages: modelMessages,
       tools: activeTools,
       prepareStep: ({ steps }) => {
+        if (steps.length >= chatSpendCap.config.maxAgentSteps) {
+          // Paso final reservado exclusivamente para redactar la narración sin nuevas tools (BUG-02).
+          return { activeTools: [] };
+        }
         const hadFailedResolution = steps.some((step) =>
           step.toolResults.some((tr) => {
             if (tr.toolName === "declare_check") return false;
             const out = tr.output;
-            return (
-              Boolean(out) &&
-              typeof out === "object" &&
-              (out as { ok?: unknown }).ok === false
-            );
+            if (!out || typeof out !== "object") return false;
+            const rec = out as { ok?: unknown; code?: unknown };
+            // WRONG_MODE intentionally redirects the model to call `declare_check` in Manual mode.
+            if (rec.code === "WRONG_MODE") return false;
+            return rec.ok === false;
           }),
         );
         if (!hadFailedResolution) return undefined;
@@ -1231,7 +1328,7 @@ export async function POST(req: Request) {
         ? { providerOptions: resolved.providerOptions }
         : {}),
       stopWhen: [
-        isStepCount(chatSpendCap.config.maxAgentSteps),
+        isStepCount(chatSpendCap.config.maxAgentSteps + 1),
         ({ steps }) => {
           const last = steps.at(-1);
           return Boolean(
@@ -1478,13 +1575,7 @@ export async function POST(req: Request) {
                               ? inp.skill
                               : undefined,
                           dc: typeof inp.dc === "number" ? inp.dc : undefined,
-                          purpose:
-                            inp.purpose === "check" ||
-                            inp.purpose === "investigate" ||
-                            inp.purpose === "save" ||
-                            inp.purpose === "attack"
-                              ? inp.purpose
-                              : undefined,
+                          purpose: normalizeDeclareCheckPurpose(inp.purpose),
                           reason: "aborted_on_error",
                         }),
                       } as typeof part;
@@ -1521,7 +1612,15 @@ export async function POST(req: Request) {
                 await store.saveMessages(
                   campaignId,
                   sessionId,
-                  [{ role: "assistant", parts: finalParts }],
+                  [
+                    {
+                      ...(continuingAssistantId
+                        ? { id: continuingAssistantId }
+                        : {}),
+                      role: "assistant",
+                      parts: finalParts,
+                    },
+                  ],
                   currentState.lastSeq,
                 );
               } catch {

@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto";
 import {
+  CORE_SPELLS_521,
   advanceCombatTurn,
   declareCheck,
   resolveCastSpell,
@@ -11,11 +12,15 @@ import {
   resolveSave,
   resolveTakeRest,
 } from "@dungeons/rules";
+import { resolveSpellQuery, spellDisplayName } from "@dungeons/srd";
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
-import { buildCancelledDeclareCheckOutput } from "@/lib/game/chat-helpers";
+import {
+  buildCancelledDeclareCheckOutput,
+  normalizeDeclareCheckPurpose,
+} from "@/lib/game/chat-helpers";
 import { commitEventWithRetry } from "@/lib/game/operations";
 import { canControlActor, isCampaignHost } from "@/lib/game/permissions";
 import {
@@ -189,20 +194,20 @@ export async function POST(req: Request) {
         checkId: cancelParsed.data.checkId,
         skill: typeof inp.skill === "string" ? inp.skill : undefined,
         dc: typeof inp.dc === "number" ? inp.dc : undefined,
-        purpose:
-          inp.purpose === "check" ||
-          inp.purpose === "investigate" ||
-          inp.purpose === "save" ||
-          inp.purpose === "attack"
-            ? inp.purpose
-            : undefined,
+        purpose: normalizeDeclareCheckPurpose(inp.purpose),
         reason: cancelParsed.data.reason,
       });
+
+      const fallbackTextIfEmpty =
+        cancelParsed.data.reason === "timeout"
+          ? "La tirada física quedó sin resolver tras vencer el tiempo de espera. Podés volver a declarar tu acción cuando estés listo."
+          : "La tirada física fue cancelada antes de resolverse. Indicá cómo querés continuar la escena.";
 
       await store.patchAssistantToolOutput(
         loaded.campaignId,
         cancelParsed.data.checkId,
         cancelledPayload,
+        { fallbackTextIfEmpty },
       );
 
       return Response.json(
@@ -341,7 +346,13 @@ export async function POST(req: Request) {
           ? "initiative"
           : purpose === "damage"
             ? "damage"
-            : "");
+            : purpose === "spell"
+              ? (spellId ?? "spell")
+              : purpose === "death_save"
+                ? "death_save"
+                : purpose === "short_rest"
+                  ? "short_rest"
+                  : "");
     if (!skill) {
       return Response.json(
         {
@@ -760,16 +771,56 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
+      const resolvedSpell = resolveSpellQuery(spellId, actor?.knownSpells);
+      const canonicalSpellId = resolvedSpell.ok ? resolvedSpell.spell.index : spellId;
+      const srdFallback =
+        resolvedSpell.ok && !CORE_SPELLS_521[canonicalSpellId]
+          ? resolvedSpell.spell
+          : undefined;
+      const coreSpellSpec = CORE_SPELLS_521[canonicalSpellId];
+      const canonicalSpellActionCost: "action" | "bonus_action" | "reaction" =
+        coreSpellSpec
+          ? coreSpellSpec.castingAction === "bonus_action" ||
+            coreSpellSpec.castingAction === "reaction"
+            ? coreSpellSpec.castingAction
+            : "action"
+          : srdFallback?.castingTime && /bonus/i.test(srdFallback.castingTime)
+            ? "bonus_action"
+            : srdFallback?.castingTime && /reaction/i.test(srdFallback.castingTime)
+              ? "reaction"
+              : actionCost && actionCost !== "free"
+                ? actionCost
+                : "action";
+      const fallbackSpellDamage = srdFallback?.damageAtSlotLevel
+        ? (srdFallback.damageAtSlotLevel[
+            String(slotLevel ?? srdFallback.level)
+          ] ?? Object.values(srdFallback.damageAtSlotLevel)[0])
+        : undefined;
+
       const spellRes = resolveCastSpell(
         loaded.state,
         {
           sceneId,
           casterId: actorId,
-          spellId,
+          spellId: canonicalSpellId,
           ...(slotLevel !== undefined ? { slotLevel } : {}),
           ...(targetId ? { targetId } : {}),
-          ...(actionCost ? { actionCost } : {}),
+          actionCost: canonicalSpellActionCost,
           ...(mode ? { mode } : {}),
+          ...(srdFallback
+            ? {
+                spellMetaFallback: {
+                  id: srdFallback.index,
+                  nameEs: spellDisplayName(canonicalSpellId),
+                  level: srdFallback.level,
+                  concentration: srdFallback.concentration,
+                  castingTime: srdFallback.castingTime,
+                  attackType: srdFallback.attackType,
+                  damageType: srdFallback.damageType,
+                  damageDice: fallbackSpellDamage ?? null,
+                },
+              }
+            : {}),
           declared: {
             ...(dieResults.length > 0 && !effectDieResults
               ? { attackDieResults: dieResults }
@@ -839,6 +890,8 @@ export async function POST(req: Request) {
         purpose: "spell" as const,
         checkId: checkId ?? spellRes.event.id,
         skill: spellRes.spellId,
+        spellNameEs: spellRes.spellNameEs,
+        attackNameEs: spellRes.spellNameEs,
         dc: spellRes.attackRoll?.targetAc ?? spellRes.spellSaveDc,
         declaredTotal:
           spellRes.attackRoll?.total ??
@@ -853,6 +906,12 @@ export async function POST(req: Request) {
         naturalRoll: spellRes.attackRoll?.naturalRoll ?? 0,
         expectedModifier: spellRes.spellAttackBonus,
         success: spellRes.attackRoll ? spellRes.attackRoll.hit : true,
+        ...(spellRes.attackRoll
+          ? {
+              hit: spellRes.attackRoll.hit,
+              isCritical: spellRes.attackRoll.isCritical,
+            }
+          : {}),
         margin: spellRes.attackRoll
           ? spellRes.attackRoll.total - spellRes.attackRoll.targetAc
           : (spellRes.damageApplied ?? spellRes.healingApplied ?? 0),
@@ -861,6 +920,9 @@ export async function POST(req: Request) {
         damageApplied: spellRes.damageApplied,
         damageType: spellRes.damageType,
         damageRolls: spellRes.damageRolls,
+        ...(spellRes.healingApplied !== undefined
+          ? { healingApplied: spellRes.healingApplied }
+          : {}),
         targetHpAfter: spellRes.targetHpAfter,
         messageEs: spellRes.summaryEs,
       };

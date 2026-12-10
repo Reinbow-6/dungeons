@@ -58,6 +58,7 @@ const LABELS: Record<DmToolPart["type"], string> = {
   "tool-combat_next_turn": "Siguiente turno",
   "tool-combat_end": "Fin de combate",
   "tool-combat_disposition": "Cambio de bando",
+  "tool-move_combatant": "Movimiento en tablero",
   "tool-apply_condition": "Condiciones / Concentración",
   "tool-remember_fact": "Memoria de campaña",
   "tool-update_npc": "Vínculo con NPC",
@@ -103,6 +104,8 @@ function ToolCategoryIcon({
       return <FlagIcon className={cls} />;
     case "tool-combat_disposition":
       return <SparklesIcon className={cls} />;
+    case "tool-move_combatant":
+      return <MapPinIcon className={cls} />;
     case "tool-apply_condition":
       return <SparklesIcon className={cls} />;
     case "tool-remember_fact":
@@ -153,7 +156,7 @@ function BadgeChip({
   return (
     <span
       className={cn(
-        "ml-1.5 inline-flex items-center rounded-none border px-1.5 py-0 font-mono text-[10px] font-semibold tabular-nums",
+        "inline-flex shrink-0 items-center rounded-none border px-1.5 py-0 font-mono text-[10px] font-semibold tabular-nums",
         tones[tone],
       )}
     >
@@ -402,6 +405,24 @@ function summarizeTool(part: DmToolPart): {
                     : "rose",
             }
           : { label: "Error", tone: "rose" },
+        isError: !out.ok,
+        details: out,
+      };
+    }
+    case "tool-move_combatant": {
+      const out = part.output;
+      return {
+        title:
+          out.ok && out.combatantName && out.toCoord
+            ? `${out.combatantName} → ${out.toCoord}`
+            : label,
+        description: out.messageEs,
+        badge: out.ok
+          ? {
+              label: out.metersLabelEs ?? out.toCoord ?? "Movido",
+              tone: "neutral",
+            }
+          : { label: out.code ?? "Error", tone: "rose" },
         isError: !out.ok,
         details: out,
       };
@@ -688,10 +709,47 @@ export function extractTurnOutcomeSummary(
       part.state === "output-available" &&
       part.output.ok !== false
     ) {
+      const out = part.output;
+      if (out.purpose === "spell") {
+        const name =
+          out.spellNameEs ?? out.attackNameEs ?? spellDisplayName(out.skill);
+        if (out.damageApplied !== undefined && out.damageApplied > 0) {
+          return {
+            skillLabel: name,
+            outcomeLabel: out.isCritical
+              ? `CRÍTICO (${out.damageApplied})`
+              : `Impacto (${out.damageApplied})`,
+            tone: out.isCritical ? "amber" : "emerald",
+          };
+        }
+        if (out.healingApplied !== undefined && out.healingApplied > 0) {
+          return {
+            skillLabel: name,
+            outcomeLabel: `+${out.healingApplied} PG`,
+            tone: "emerald",
+          };
+        }
+        return {
+          skillLabel: name,
+          outcomeLabel: out.success ? "Impacto" : "Fallo",
+          tone: out.success ? "emerald" : "rose",
+        };
+      }
+      if (out.purpose === "attack") {
+        return {
+          skillLabel: out.attackNameEs ?? "Ataque",
+          outcomeLabel: out.isCritical
+            ? `CRÍTICO (${out.damageApplied ?? 0})`
+            : out.hit
+              ? `Impacto (${out.damageApplied ?? 0})`
+              : "Fallo",
+          tone: out.isCritical ? "amber" : out.hit ? "emerald" : "rose",
+        };
+      }
       return {
-        skillLabel: formatSkillEs(part.output.skill),
-        outcomeLabel: part.output.success ? "Éxito" : "Fallo",
-        tone: part.output.success ? "emerald" : "rose",
+        skillLabel: formatSkillEs(out.skill),
+        outcomeLabel: out.success ? "Éxito" : "Fallo",
+        tone: out.success ? "emerald" : "rose",
       };
     }
     if (part.type === "tool-investigate" && part.state === "output-available" && part.output.ok) {
@@ -835,8 +893,11 @@ export function DmToolPartView({
 
   return (
     <TraceCollapsible>
-      <TraceCollapsibleTrigger className="rounded-none">
-        <TraceLine status={summary.isError ? "error" : undefined}>
+      <TraceCollapsibleTrigger className="w-full rounded-none">
+        <TraceLine
+          status={summary.isError ? "error" : undefined}
+          className="w-full"
+        >
           <TraceIcon>
             {summary.isError ? (
               <XCircleIcon className="size-3.5 text-destructive" />
@@ -844,7 +905,7 @@ export function DmToolPartView({
               <ToolCategoryIcon type={part.type} spellId={spellIdForIcon} />
             )}
           </TraceIcon>
-          <TraceTitle className="flex flex-wrap items-center">
+          <TraceTitle className="flex shrink-0 items-center gap-1.5 overflow-visible text-clip whitespace-nowrap">
             <span>{summary.title}</span>
             {summary.badge && (
               <BadgeChip
@@ -854,7 +915,7 @@ export function DmToolPartView({
             )}
           </TraceTitle>
           {summary.description && (
-            <TraceDescription className="font-mono text-[11px] tabular-nums">
+            <TraceDescription className="min-w-0 flex-1 shrink truncate font-mono text-[11px] tabular-nums">
               {summary.description}
             </TraceDescription>
           )}

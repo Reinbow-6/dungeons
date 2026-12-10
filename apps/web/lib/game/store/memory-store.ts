@@ -585,23 +585,41 @@ export class InMemoryGameStore implements GameStore {
   async saveMessages(
     campaignId: string,
     _sessionId: string,
-    entries: Array<{ role: "user" | "assistant" | "system"; parts: unknown[] }>,
+    entries: Array<{
+      id?: string
+      role: "user" | "assistant" | "system"
+      parts: unknown[]
+    }>,
     currentSeq?: number
   ): Promise<void> {
     const found = this.campaigns.get(campaignId)
     if (!found || entries.length === 0) return
     const now = new Date().toISOString()
-    found.messages = [
-      ...found.messages,
-      ...entries.map((m) => ({
-        id: randomUUID(),
-        role: m.role,
-        parts: m.parts,
-        createdAt: now,
-        eventSeq: currentSeq ?? null,
-        revertedBySeq: null,
-      })),
-    ]
+    const nextMessages = [...found.messages]
+    for (const m of entries) {
+      const existingIdx = m.id
+        ? nextMessages.findIndex(
+            (msg) => msg.id === m.id && msg.revertedBySeq == null
+          )
+        : -1
+      if (existingIdx >= 0) {
+        nextMessages[existingIdx] = {
+          ...nextMessages[existingIdx]!,
+          parts: m.parts,
+          eventSeq: currentSeq ?? nextMessages[existingIdx]!.eventSeq ?? null,
+        }
+      } else {
+        nextMessages.push({
+          id: m.id || randomUUID(),
+          role: m.role,
+          parts: m.parts,
+          createdAt: now,
+          eventSeq: currentSeq ?? null,
+          revertedBySeq: null,
+        })
+      }
+    }
+    found.messages = nextMessages
     found.stateVersion += 1
     found.updatedAt = now
   }
@@ -833,6 +851,7 @@ export class InMemoryGameStore implements GameStore {
       modelId: string | null
       reasoningEffort: string | null
       rollMode: "digital" | "hybrid"
+      shareHostModel?: boolean
     }>
   ): Promise<RoomState | null> {
     const found = this.campaigns.get(campaignId)
@@ -915,7 +934,11 @@ export class InMemoryGameStore implements GameStore {
     campaignId: string,
     guestId: string,
     actorId: string | null,
-    options?: { targetMemberId?: string; displayName?: string }
+    options?: {
+      targetMemberId?: string
+      displayName?: string
+      reclaim?: boolean
+    }
   ): Promise<ClaimActorResult> {
     const found = this.campaigns.get(campaignId)
     if (!found || !this.hasAccess(found, guestId)) {
@@ -972,15 +995,37 @@ export class InMemoryGameStore implements GameStore {
             (m) => m.actorId === actorId && m.id !== targetMember.id
           )
         : undefined
-    if (currentHolder && !isHost) {
+    const allowSelfReclaim = Boolean(
+      options?.reclaim &&
+        currentHolder &&
+        currentHolder.guestId !== found.ownerGuestId &&
+        currentHolder.role !== "owner"
+    )
+    if (currentHolder && !isHost && !allowSelfReclaim) {
       return {
         ok: false,
         code: "ACTOR_ALREADY_CLAIMED",
         messageEs: "Ese personaje ya fue reclamado por otro jugador.",
       }
     }
-    if (currentHolder && isHost) {
-      currentHolder.actorId = null
+    if (currentHolder && (isHost || allowSelfReclaim)) {
+      const targetName = (
+        (options?.displayName !== undefined
+          ? options.displayName.trim().slice(0, 40)
+          : targetMember.displayName) ?? ""
+      )
+        .trim()
+        .toLowerCase()
+      const holderName = (currentHolder.displayName ?? "").trim().toLowerCase()
+      if (
+        allowSelfReclaim &&
+        targetName.length > 0 &&
+        targetName === holderName
+      ) {
+        found.members = found.members.filter((m) => m.id !== currentHolder.id)
+      } else {
+        currentHolder.actorId = null
+      }
     }
 
     targetMember.actorId = actorId
@@ -1206,7 +1251,8 @@ export class InMemoryGameStore implements GameStore {
   async patchAssistantToolOutput(
     campaignId: string,
     toolCallId: string,
-    output: unknown
+    output: unknown,
+    options?: { fallbackTextIfEmpty?: string }
   ): Promise<boolean> {
     const found = this.campaigns.get(campaignId)
     if (!found || !toolCallId) return false
@@ -1215,7 +1261,12 @@ export class InMemoryGameStore implements GameStore {
       if (!msg || msg.role !== "assistant" || msg.revertedBySeq != null) {
         continue
       }
-      const patched = patchToolOutputInParts(msg.parts, toolCallId, output)
+      const patched = patchToolOutputInParts(
+        msg.parts,
+        toolCallId,
+        output,
+        options
+      )
       if (patched.updated) {
         msg.parts = patched.parts
         found.stateVersion += 1

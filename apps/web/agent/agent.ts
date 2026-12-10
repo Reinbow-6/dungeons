@@ -16,6 +16,7 @@ import {
   selectActiveNpcMinds,
   selectLorebookEntries,
   selectMentionActivatedMemories,
+  summarizeBoardForPrompt,
   type AdventurePack,
   type GameEvent,
   type GameState,
@@ -39,6 +40,7 @@ import { createHealTool } from "@/agent/tools/heal";
 import { createInventoryTool } from "@/agent/tools/inventory";
 import { createInvestigateTool } from "@/agent/tools/investigate";
 import { createLookupRulesTool } from "@/agent/tools/lookup-rules";
+import { createMoveCombatantTool } from "@/agent/tools/move-combatant";
 import { createRememberFactTool } from "@/agent/tools/remember-fact";
 import { createResolveCheckTool } from "@/agent/tools/resolve-check";
 import { createResolveSaveTool } from "@/agent/tools/resolve-save";
@@ -389,9 +391,10 @@ export function buildDmDynamicTurnContext(
             ? " — [TURNO DE NPC/ENEMIGO: resolvelo AHORA con combat_attack o combat_next_turn hasta que vuelva a ser turno de un PJ]"
             : "";
 
+        const boardSummary = summarizeBoardForPrompt(activeCombat);
         return `\n### Combate activo (Ronda ${activeCombat.round})
 - **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)${npcTurnHint}` : "ninguno"}${econLine}
-${rows}
+${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
 `;
       })()
     : "";
@@ -677,6 +680,7 @@ export function createDmTools(rt: DmToolRuntime) {
     combat_next_turn: createCombatNextTurnTool(rt),
     combat_end: createCombatEndTool(rt),
     combat_disposition: createCombatDispositionTool(rt),
+    move_combatant: createMoveCombatantTool(rt),
     apply_condition: createApplyConditionTool(rt),
     remember_fact: createRememberFactTool(rt),
     update_npc: createUpdateNpcTool(rt),
@@ -729,6 +733,7 @@ export function selectActiveDmTools(
     excluded.add("combat_next_turn");
     excluded.add("combat_end");
     excluded.add("combat_disposition");
+    excluded.add("move_combatant");
   } else {
     excluded.add("combat_start");
     excluded.add("take_rest");

@@ -7,7 +7,10 @@ import type {
   DmChatUIMessage,
 } from "@/agent/types";
 import { stripControlTokensFromParts } from "@/lib/ai/sanitize-output";
-import { buildCancelledDeclareCheckOutput } from "@/lib/game/chat-helpers";
+import {
+  buildCancelledDeclareCheckOutput,
+  normalizeDeclareCheckPurpose,
+} from "@/lib/game/chat-helpers";
 import type { StoredMessage } from "@/lib/game/store";
 
 const AskUserAnswerListSchema = z
@@ -45,15 +48,21 @@ export type CanonicalConversationResult =
       messageEs: string;
     };
 
+const STALE_ASK_USER_FALLBACK_ANSWER =
+  "(Sin respuesta; el grupo continuó la escena)";
+
 /**
- * Closes any pending `tool-declare_check` parts in historical assistant messages
- * when a new user turn starts so an abandoned check never deadlocks the session.
+ * Closes any pending `tool-declare_check` and `tool-ask_user` parts in historical
+ * assistant messages when a new user turn starts so an abandoned check or another
+ * member's open question never deadlocks the session (BUG-13, BUG-14).
  */
-function closeStalePendingDeclareChecks(messages: DmChatUIMessage[]): {
+function closeStalePendingInteractiveTools(messages: DmChatUIMessage[]): {
   messages: DmChatUIMessage[];
-  patches: StaleDeclareCheckPatch[];
+  declareCheckPatches: StaleDeclareCheckPatch[];
+  askUserPatches: AskUserToolPatch[];
 } {
-  const patches: StaleDeclareCheckPatch[] = [];
+  const declareCheckPatches: StaleDeclareCheckPatch[] = [];
+  const askUserPatches: AskUserToolPatch[] = [];
   const nextMessages = messages.map((msg) => {
     if (msg.role !== "assistant") return msg;
     let changed = false;
@@ -72,27 +81,55 @@ function closeStalePendingDeclareChecks(messages: DmChatUIMessage[]): {
           checkId: rec.toolCallId,
           skill: typeof input.skill === "string" ? input.skill : undefined,
           dc: typeof input.dc === "number" ? input.dc : undefined,
-          purpose:
-            input.purpose === "check" ||
-            input.purpose === "investigate" ||
-            input.purpose === "save" ||
-            input.purpose === "attack"
-              ? input.purpose
-              : undefined,
+          purpose: normalizeDeclareCheckPurpose(input.purpose),
           reason: "timeout",
         });
-        patches.push({ toolCallId: rec.toolCallId, output });
+        declareCheckPatches.push({ toolCallId: rec.toolCallId, output });
         return {
           ...part,
           state: "output-available",
           output,
         } as DmChatMessagePart;
       }
+      if (
+        rec.type === "tool-ask_user" &&
+        rec.state !== "output-available" &&
+        typeof rec.toolCallId === "string"
+      ) {
+        changed = true;
+        const input = (rec.input && typeof rec.input === "object"
+          ? rec.input
+          : {}) as Record<string, unknown>;
+        const rawQuestions = Array.isArray(input.questions) ? input.questions : [];
+        const answers =
+          rawQuestions.length > 0
+            ? rawQuestions.map((q) => ({
+                question:
+                  q &&
+                  typeof q === "object" &&
+                  typeof (q as { question?: unknown }).question === "string"
+                    ? (q as { question: string }).question
+                    : "Pregunta del DM",
+                answer: STALE_ASK_USER_FALLBACK_ANSWER,
+              }))
+            : [
+                {
+                  question: "Pregunta del DM",
+                  answer: STALE_ASK_USER_FALLBACK_ANSWER,
+                },
+              ];
+        askUserPatches.push({ toolCallId: rec.toolCallId, output: answers });
+        return {
+          ...part,
+          state: "output-available",
+          output: answers,
+        } as DmChatMessagePart;
+      }
       return part;
     });
     return changed ? { ...msg, parts: nextParts } : msg;
   });
-  return { messages: nextMessages, patches };
+  return { messages: nextMessages, declareCheckPatches, askUserPatches };
 }
 
 function extractPlainText(parts: readonly DmChatMessagePart[]): string {
@@ -148,7 +185,7 @@ export function resolveCanonicalConversationMessages(params: {
         messageEs: "La cola grupal ya fue procesada o está vacía.",
       };
     }
-    const closed = closeStalePendingDeclareChecks(dbHistory);
+    const closed = closeStalePendingInteractiveTools(dbHistory);
     return {
       ok: true,
       messages: [
@@ -160,8 +197,8 @@ export function resolveCanonicalConversationMessages(params: {
         },
       ],
       shouldPersistLastUser: true,
-      askUserPatches: [],
-      staleDeclareCheckPatches: closed.patches,
+      askUserPatches: closed.askUserPatches,
+      staleDeclareCheckPatches: closed.declareCheckPatches,
     };
   }
 
@@ -196,15 +233,15 @@ export function resolveCanonicalConversationMessages(params: {
         (candidate.id === lastIncoming.id ||
           extractPlainText(candidate.parts) === incomingText)
       ) {
-        const sliced = closeStalePendingDeclareChecks(
+        const sliced = closeStalePendingInteractiveTools(
           dbHistory.slice(0, regenerateIdx + 1),
         );
         return {
           ok: true,
           messages: sliced.messages,
           shouldPersistLastUser: false,
-          askUserPatches: [],
-          staleDeclareCheckPatches: sliced.patches,
+          askUserPatches: sliced.askUserPatches,
+          staleDeclareCheckPatches: sliced.declareCheckPatches,
         };
       }
     }
@@ -218,7 +255,7 @@ export function resolveCanonicalConversationMessages(params: {
       )
       .map((p) => ({ type: "text" as const, text: p.text }));
 
-    const closed = closeStalePendingDeclareChecks(dbHistory);
+    const closed = closeStalePendingInteractiveTools(dbHistory);
     return {
       ok: true,
       messages: [
@@ -230,8 +267,8 @@ export function resolveCanonicalConversationMessages(params: {
         },
       ],
       shouldPersistLastUser: true,
-      askUserPatches: [],
-      staleDeclareCheckPatches: closed.patches,
+      askUserPatches: closed.askUserPatches,
+      staleDeclareCheckPatches: closed.declareCheckPatches,
     };
   }
 
@@ -259,11 +296,17 @@ export function resolveCanonicalConversationMessages(params: {
 
     const askUserPatches: AskUserToolPatch[] = [];
     let hasResolvedInteractiveTool = false;
+    let hasPendingInteractiveTool = false;
+    let hasCompletedEngineTool = false;
 
     const mergedParts: DmChatMessagePart[] = dbLast.parts.map((dbPart) => {
       const rec = dbPart as unknown as Record<string, unknown>;
-      if (rec.type === "tool-declare_check" && rec.state === "output-available") {
-        hasResolvedInteractiveTool = true;
+      if (rec.type === "tool-declare_check") {
+        if (rec.state === "output-available") {
+          hasResolvedInteractiveTool = true;
+          return dbPart;
+        }
+        hasPendingInteractiveTool = true;
         return dbPart;
       }
 
@@ -297,13 +340,31 @@ export function resolveCanonicalConversationMessages(params: {
             } as DmChatMessagePart;
           }
         }
+        hasPendingInteractiveTool = true;
+        return dbPart;
+      }
+
+      if (
+        typeof rec.type === "string" &&
+        rec.type.startsWith("tool-") &&
+        rec.state === "output-available"
+      ) {
+        hasCompletedEngineTool = true;
       }
 
       // All other parts (text, reasoning, engine tool results) remain strictly from Postgres.
       return dbPart;
     });
 
-    if (!hasResolvedInteractiveTool) {
+    const hasPendingUnnarratedEngineTools =
+      !hasPendingInteractiveTool &&
+      hasCompletedEngineTool &&
+      extractPlainText(mergedParts).length === 0;
+
+    if (
+      hasPendingInteractiveTool ||
+      (!hasResolvedInteractiveTool && !hasPendingUnnarratedEngineTools)
+    ) {
       return {
         ok: false,
         code: "INVALID_MESSAGES",

@@ -1,45 +1,22 @@
 "use client";
 
 import type { Character } from "@dungeons/rules";
-import {
-  PanelRightIcon,
-  Share2Icon,
-  SlidersHorizontalIcon,
-} from "lucide-react";
-import Link from "next/link";
+import { MenuIcon, PanelRightIcon, Share2Icon } from "lucide-react";
 
-import { AuthButton } from "@/components/auth-dialog";
 import { Avatar } from "@/components/game/avatar";
-import { CampaignSelector } from "@/components/game/campaign-selector";
-import { DieIcon } from "@/components/game/die-icon";
-import { SoundToggle } from "@/components/sound-toggle";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { Button } from "@/components/ui/button";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
-import type { AdventurePackSummary } from "@/lib/game/adventure-packs";
+import type { WorkspaceSurface } from "@/lib/game/chat-helpers";
 import type { RoomState } from "@/lib/game/permissions";
-import type { CampaignSummary } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 
+const SURFACE_LABELS: Record<WorkspaceSurface, string> = {
+  ficha: "Ficha",
+  diario: "Diario",
+  tablero: "Tablero",
+};
+
 export interface ChatHeaderProps {
-  campaignMenuOpen: boolean;
-  onCampaignMenuOpenChange: (open: boolean) => void;
-  campaigns?: readonly CampaignSummary[];
-  campaignsCount?: number;
-  loadingCampaigns?: boolean;
-  adventurePacks?: readonly AdventurePackSummary[];
-  selectedAdventureId?: string;
-  showDevMeta?: boolean;
-  onSelectAdventure?: (adventureId: string) => void;
-  onImportPack?: (
-    rawPack: unknown,
-  ) => Promise<{ ok: boolean; errorEs?: string }>;
-  onDeletePack?: (slug: string) => Promise<boolean>;
-  onSelectCampaign?: (campaignId: string) => Promise<void>;
-  onDeleteCampaign?: (campaignId: string) => Promise<void>;
-  onDeleteAllCampaigns?: () => Promise<void>;
-  onOpenJoinRoom?: () => void;
-  onGoHome?: () => void;
+  onOpenMobileNav?: () => void;
   hasActiveConversation: boolean;
   sceneOrAdventureTitle: string;
   questStageProgress: { current: number; total: number } | null;
@@ -54,26 +31,12 @@ export interface ChatHeaderProps {
   typingActorIds?: ReadonlySet<string>;
   onSelectActor?: (actorId: string) => void;
   sidebarOpen: boolean;
+  activeSurface?: WorkspaceSurface;
   onToggleSidebar: () => void;
 }
 
 export function ChatHeader({
-  campaignMenuOpen,
-  onCampaignMenuOpenChange,
-  campaigns = [],
-  campaignsCount,
-  loadingCampaigns = false,
-  adventurePacks = [],
-  selectedAdventureId,
-  showDevMeta = false,
-  onSelectAdventure,
-  onImportPack,
-  onDeletePack,
-  onSelectCampaign,
-  onDeleteCampaign,
-  onDeleteAllCampaigns,
-  onOpenJoinRoom,
-  onGoHome,
+  onOpenMobileNav,
   hasActiveConversation,
   sceneOrAdventureTitle,
   questStageProgress,
@@ -88,59 +51,40 @@ export function ChatHeader({
   typingActorIds,
   onSelectActor,
   sidebarOpen,
+  activeSurface = "ficha",
   onToggleSidebar,
 }: ChatHeaderProps) {
   const { playSound } = useSensoryUI();
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-background px-2 sm:gap-2 sm:px-3.5">
-      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-        <Link
-          href="/"
-          onClick={(e) => {
-            if (hasActiveConversation && onGoHome) {
-              e.preventDefault();
-              playSound("navigation.backward");
-              onGoHome();
-            }
-          }}
-          className="flex shrink-0 items-center gap-1.5 border-r border-border pr-2 transition-opacity hover:opacity-85"
-        >
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-none border border-primary/40 bg-primary/10 text-primary">
-            <DieIcon die="d20" className="size-3.5" />
-          </span>
-          <span className="hidden font-serif text-sm font-semibold tracking-tight text-foreground min-[380px]:inline sm:text-base">
-            Dungeons
-          </span>
-        </Link>
+    <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-2.5 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2">
+        {onOpenMobileNav && (
+          <button
+            type="button"
+            onClick={() => {
+              playSound("overlay.open");
+              onOpenMobileNav();
+            }}
+            aria-label="Abrir navegación de campañas"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-border bg-card text-foreground transition-colors hover:bg-muted lg:hidden"
+          >
+            <MenuIcon className="size-4" />
+          </button>
+        )}
 
-        <CampaignSelector
-          open={campaignMenuOpen}
-          onOpenChange={onCampaignMenuOpenChange}
-          hasActiveConversation={hasActiveConversation}
-          activeLabel={sceneOrAdventureTitle}
-          questStageProgress={questStageProgress}
-          activeCampaignId={campaignId}
-          campaigns={campaigns}
-          campaignsCount={campaignsCount}
-          loadingCampaigns={loadingCampaigns}
-          adventurePacks={adventurePacks}
-          selectedAdventureId={selectedAdventureId}
-          showDevMeta={showDevMeta}
-          onSelectAdventure={onSelectAdventure}
-          onImportPack={onImportPack}
-          onDeletePack={onDeletePack}
-          onSelectCampaign={onSelectCampaign}
-          onGoToWelcome={onGoHome}
-          onDeleteCampaign={onDeleteCampaign}
-          onDeleteAllCampaigns={onDeleteAllCampaigns}
-          onOpenJoinRoom={onOpenJoinRoom}
-        />
+        <h1 className="truncate font-serif text-sm font-semibold tracking-tight text-foreground sm:text-base">
+          {hasActiveConversation ? sceneOrAdventureTitle : "Nueva campaña"}
+        </h1>
 
-        <AuthButton className="h-7 rounded-none px-2 text-xs" />
+        {hasActiveConversation && questStageProgress && (
+          <span className="hidden shrink-0 rounded-none border border-border/70 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground sm:inline-flex">
+            {questStageProgress.current}/{questStageProgress.total}
+          </span>
+        )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         {hasActiveConversation && campaignId && (
           <button
             type="button"
@@ -189,89 +133,68 @@ export function ChatHeader({
           </button>
         )}
 
-        {hasActiveConversation && hasGameAndActiveChar && partyChars.length > 0 && (
-          <div
-            role="group"
-            aria-label="Integrantes del grupo"
-            className="hidden items-center gap-1 sm:flex"
-          >
-            {partyChars.slice(0, 5).map((ch) => {
-              const isActive = ch.id === activeCharId;
-              const isTyping = typingActorIds?.has(ch.id) ?? false;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  aria-label={
-                    isTyping
-                      ? `${ch.name} está escribiendo`
-                      : `Seleccionar a ${ch.name}`
-                  }
-                  title={
-                    isTyping
-                      ? `${ch.name} está escribiendo…`
-                      : isActive
-                        ? `${ch.name} · Abrir o cerrar ficha (Alt+H)`
-                        : `Cambiar a ${ch.name}`
-                  }
-                  onClick={() => {
-                    if (!isActive && onSelectActor) {
-                      playSound("interaction.subtle");
-                      onSelectActor(ch.id);
-                    } else {
-                      onToggleSidebar();
+        {hasActiveConversation &&
+          hasGameAndActiveChar &&
+          partyChars.length > 0 && (
+            <div
+              role="group"
+              aria-label="Integrantes del grupo"
+              className="hidden items-center gap-1 sm:flex"
+            >
+              {partyChars.slice(0, 5).map((ch) => {
+                const isActive = ch.id === activeCharId;
+                const isTyping = typingActorIds?.has(ch.id) ?? false;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    aria-label={
+                      isTyping
+                        ? `${ch.name} está escribiendo`
+                        : `Seleccionar a ${ch.name}`
                     }
-                  }}
-                  className="relative inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Avatar
-                    id={ch.id}
-                    name={ch.name}
-                    size="xs"
-                    active={isActive}
-                  />
-                  {isTyping && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute -right-0.5 -bottom-0.5 size-1.5 animate-pulse rounded-full bg-primary ring-1 ring-background"
+                    title={
+                      isTyping
+                        ? `${ch.name} está escribiendo…`
+                        : isActive
+                          ? `${ch.name} · Abrir o cerrar panel (Alt+H)`
+                          : `Cambiar a ${ch.name}`
+                    }
+                    onClick={() => {
+                      if (!isActive && onSelectActor) {
+                        playSound("interaction.subtle");
+                        onSelectActor(ch.id);
+                      } else {
+                        onToggleSidebar();
+                      }
+                    }}
+                    className="relative inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Avatar
+                      id={ch.id}
+                      name={ch.name}
+                      size="xs"
+                      active={isActive}
                     />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div
-          role="group"
-          aria-label="Preferencias de la mesa"
-          className="inline-flex items-center rounded-none border border-border bg-card"
-        >
-          <SoundToggle />
-          <ThemeToggle />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Ajustes de la Mesa (P)"
-            title="Ajustes de la Mesa (P)"
-            onClick={() => {
-              playSound("overlay.open");
-              window.dispatchEvent(new CustomEvent("dungeons:open-settings"));
-            }}
-            className="rounded-none"
-          >
-            <SlidersHorizontalIcon className="size-4" />
-          </Button>
-        </div>
+                    {isTyping && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -right-0.5 -bottom-0.5 size-1.5 animate-pulse rounded-full bg-primary ring-1 ring-background"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
         {hasActiveConversation && (
           <button
             type="button"
             onClick={onToggleSidebar}
-            title="Ver ficha, diario y registro (Alt+H)"
-            aria-label="Abrir panel de ficha (Alt+H)"
+            title="Abrir o cerrar panel lateral (Alt+H)"
+            aria-label="Abrir panel de mesa (Alt+H)"
             aria-controls="campaign-hud-panel"
             aria-expanded={sidebarOpen}
             className={cn(
@@ -282,7 +205,9 @@ export function ChatHeader({
             )}
           >
             <PanelRightIcon className="size-3.5 shrink-0" />
-            <span className="hidden lg:inline">Ficha</span>
+            <span className="hidden sm:inline">
+              {sidebarOpen ? SURFACE_LABELS[activeSurface] : "Panel"}
+            </span>
           </button>
         )}
       </div>

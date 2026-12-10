@@ -16,7 +16,7 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         targetId: z.string().min(1),
         attackId: z.string().min(1).optional(),
         actionCost: z
-          .enum(["action", "bonus_action", "reaction", "free"])
+          .enum(["action", "bonus_action", "reaction"])
           .optional(),
         mode: RollModeZod.optional(),
         keepTurn: z.boolean().optional(),
@@ -36,7 +36,22 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
       if (attackerChar?.rollAuthority === "player-declared") {
         return {
           ok: false,
+          code: "WRONG_MODE",
           messageEs: `El personaje "${attackerChar.name}" declara sus tiradas en modo híbrido: llamá a declare_check con purpose: "attack", targetId: "${input.targetId}"${input.attackId ? `, attackId: "${input.attackId}"` : ""} para que tire su d20 físico.`,
+        };
+      }
+
+      if (
+        state.combat?.active &&
+        activeCombatantBefore &&
+        combatant &&
+        (input.actionCost ?? "action") !== "reaction" &&
+        combatant.id !== activeCombatantBefore.id
+      ) {
+        return {
+          ok: false,
+          code: "NOT_ACTIVE_TURN",
+          messageEs: `No es el turno de ${combatant.name}: el turno activo es de ${activeCombatantBefore.name}. Llamá primero a combat_next_turn para avanzar el turno (o usá actionCost: "reaction" solo si es un ataque de oportunidad).`,
         };
       }
 

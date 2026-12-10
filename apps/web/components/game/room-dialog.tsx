@@ -48,6 +48,7 @@ export function RoomManageDialog({
   currentModelId,
   currentReasoningEffort,
   currentRollMode,
+  canShareHostModel = false,
   onUpdateRoomSettings,
 }: {
   open: boolean
@@ -62,7 +63,7 @@ export function RoomManageDialog({
   onCloseRoom: () => Promise<void>
   onClaimActor: (
     actorId: string | null,
-    options?: { memberId?: string; displayName?: string }
+    options?: { memberId?: string; displayName?: string; reclaim?: boolean }
   ) => Promise<void>
   onKickMember: (memberId: string) => Promise<void>
   onLeaveRoom: () => Promise<void>
@@ -71,6 +72,7 @@ export function RoomManageDialog({
   currentModelId?: string
   currentReasoningEffort?: string
   currentRollMode?: "digital" | "hybrid"
+  canShareHostModel?: boolean
   onUpdateRoomSettings?: (patch: Partial<RoomSettings>) => Promise<void>
 }) {
   const { playSound } = useSensoryUI()
@@ -115,6 +117,37 @@ export function RoomManageDialog({
   }
 
   const spectatorMembers = members.filter((m) => !m.actorId)
+  const selfMember = members.find((m) => m.isSelf)
+  const normalizedSelfName = (selfMember?.displayName ?? "")
+    .trim()
+    .toLowerCase()
+
+  const duplicateNameCounts = new Map<string, number>()
+  for (const m of members) {
+    const base = (
+      m.displayName || (m.role === "owner" ? "Anfitrión" : "Invitado")
+    )
+      .trim()
+      .toLowerCase()
+    duplicateNameCounts.set(base, (duplicateNameCounts.get(base) ?? 0) + 1)
+  }
+
+  function formatMemberDisambiguator(
+    member: RoomState["members"][number],
+    isOnline: boolean
+  ): string | null {
+    const base = (
+      member.displayName || (member.role === "owner" ? "Anfitrión" : "Invitado")
+    )
+      .trim()
+      .toLowerCase()
+    if ((duplicateNameCounts.get(base) ?? 0) <= 1) return null
+    const shortId = member.memberId.replace(/^owner:/, "").slice(0, 4)
+    const statusLabel = isOnline ? "en línea" : "desconectado"
+    return `#${shortId} · ${statusLabel}`
+  }
+
+  const shareHostModelEnabled = Boolean(room?.settings?.shareHostModel)
 
   return (
     <Dialog.Root
@@ -285,6 +318,66 @@ export function RoomManageDialog({
                   </select>
                 </label>
               </div>
+
+              {(isHost || shareHostModelEnabled) && (
+                <div className="flex items-center justify-between gap-3 border-t border-border/70 pt-2.5">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-foreground">
+                      Compartir modelo del anfitrión con invitados
+                    </p>
+                    <p className="text-[10px] leading-snug text-muted-foreground">
+                      {shareHostModelEnabled
+                        ? "Los invitados usan el modelo de sala configurado por el anfitrión."
+                        : canShareHostModel
+                          ? "Permite que los invitados Free usen tu modelo pago en esta sala."
+                          : "Requiere cuenta autorizada (whitelist) del anfitrión."}
+                    </p>
+                  </div>
+                  {isHost && onUpdateRoomSettings ? (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={shareHostModelEnabled}
+                      aria-label="Compartir modelo del anfitrión con invitados"
+                      disabled={
+                        busyAction !== null ||
+                        (!canShareHostModel && !shareHostModelEnabled)
+                      }
+                      onClick={() => {
+                        const nextEnabled = !shareHostModelEnabled
+                        playSound("interaction.toggle")
+                        void runBusy("settings-share-model", () =>
+                          onUpdateRoomSettings({
+                            shareHostModel: nextEnabled,
+                            ...(nextEnabled && !room?.settings?.modelId && currentModelId
+                              ? { modelId: currentModelId }
+                              : {}),
+                          })
+                        )
+                      }}
+                      className={cn(
+                        "inline-flex h-6 w-11 shrink-0 items-center rounded-none border px-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                        shareHostModelEnabled
+                          ? "justify-end border-primary bg-primary/20"
+                          : "justify-start border-border bg-muted/40"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "block size-4 rounded-none transition-colors",
+                          shareHostModelEnabled
+                            ? "bg-primary"
+                            : "bg-muted-foreground/60"
+                        )}
+                      />
+                    </button>
+                  ) : (
+                    <span className="shrink-0 rounded-none border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                      Activo
+                    </span>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Código de sala */}
@@ -423,6 +516,22 @@ export function RoomManageDialog({
                     ? holder.displayName ||
                       (holder.role === "owner" ? "Anfitrión" : "Jugador")
                     : "Libre"
+                  const holderDisambiguator = holder
+                    ? formatMemberDisambiguator(holder, isOnline)
+                    : null
+                  const holderNormalizedName = (holder?.displayName ?? "")
+                    .trim()
+                    .toLowerCase()
+                  const canSelfReclaimSeat = Boolean(
+                    holder &&
+                      !isMine &&
+                      !isHost &&
+                      holder.role !== "owner" &&
+                      (!isOnline ||
+                        (!realtimeConnected &&
+                          normalizedSelfName.length > 0 &&
+                          normalizedSelfName === holderNormalizedName))
+                  )
 
                   return (
                     <div
@@ -448,7 +557,7 @@ export function RoomManageDialog({
                             · {char.className}
                           </span>
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 pl-3 text-[10.5px] text-muted-foreground">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-3 text-[10.5px] text-muted-foreground">
                           {holder?.role === "owner" && (
                             <CrownIcon className="size-2.5 text-amber-500" />
                           )}
@@ -456,6 +565,16 @@ export function RoomManageDialog({
                             {holderLabel}
                             {isMine ? " (vos)" : ""}
                           </span>
+                          {holderDisambiguator && (
+                            <span className="rounded-none border border-border bg-muted/40 px-1 py-0.5 font-mono text-[9.5px] tabular-nums">
+                              {holderDisambiguator}
+                            </span>
+                          )}
+                          {holder && !isMine && !isOnline && !holderDisambiguator && (
+                            <span className="font-mono text-[9.5px] text-muted-foreground/80">
+                              · desconectado
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -475,6 +594,24 @@ export function RoomManageDialog({
                           >
                             <UserCheckIcon className="size-3" />
                             <span>Reclamar</span>
+                          </Button>
+                        )}
+                        {canSelfReclaimSeat && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={Boolean(busyAction)}
+                            title="Recuperar este personaje si perdiste tu sesión anterior"
+                            className="rounded-none border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                            onClick={() =>
+                              void runBusy(`reclaim:${char.id}`, () =>
+                                onClaimActor(char.id, { reclaim: true })
+                              )
+                            }
+                          >
+                            <UserCheckIcon className="size-3" />
+                            <span>Retomar PJ</span>
                           </Button>
                         )}
                         {isMine && (
@@ -626,12 +763,16 @@ export function RoomManageDialog({
                     const label =
                       member.displayName ||
                       (member.role === "owner" ? "Anfitrión" : "Invitado")
+                    const disambiguator = formatMemberDisambiguator(
+                      member,
+                      isOnline
+                    )
                     return (
                       <div
                         key={member.memberId}
                         className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
                       >
-                        <span className="flex items-center gap-1.5">
+                        <span className="flex flex-wrap items-center gap-1.5">
                           <span
                             className={cn(
                               "size-1.5 rounded-full",
@@ -644,6 +785,11 @@ export function RoomManageDialog({
                             {label}
                             {member.isSelf ? " (vos)" : ""}
                           </span>
+                          {disambiguator && (
+                            <span className="rounded-none border border-border bg-muted/40 px-1 py-0.5 font-mono text-[9.5px] text-muted-foreground tabular-nums">
+                              {disambiguator}
+                            </span>
+                          )}
                         </span>
                         {isHost && member.role !== "owner" && (
                           <Button

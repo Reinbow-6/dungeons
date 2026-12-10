@@ -136,6 +136,7 @@ export function patchToolOutputInParts(
   parts: unknown[],
   toolCallId: string,
   output: unknown,
+  options?: { fallbackTextIfEmpty?: string },
 ): { updated: boolean; parts: unknown[] } {
   let updated = false;
   const nextParts = parts.map((part) => {
@@ -153,6 +154,32 @@ export function patchToolOutputInParts(
     }
     return part;
   });
+
+  if (updated && options?.fallbackTextIfEmpty?.trim()) {
+    const hasText = nextParts.some(
+      (part) =>
+        Boolean(part) &&
+        typeof part === "object" &&
+        (part as { type?: unknown }).type === "text" &&
+        typeof (part as { text?: unknown }).text === "string" &&
+        (part as { text: string }).text.trim().length > 0,
+    );
+    const hasRemainingPendingInteractive = nextParts.some(
+      (part) =>
+        Boolean(part) &&
+        typeof part === "object" &&
+        ((part as { type?: unknown }).type === "tool-declare_check" ||
+          (part as { type?: unknown }).type === "tool-ask_user") &&
+        (part as { state?: unknown }).state !== "output-available",
+    );
+    if (!hasText && !hasRemainingPendingInteractive) {
+      nextParts.push({
+        type: "text",
+        text: options.fallbackTextIfEmpty.trim(),
+      });
+    }
+  }
+
   return { updated, parts: nextParts };
 }
 

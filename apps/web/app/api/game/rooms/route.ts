@@ -1,9 +1,11 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { resolveRequestAccess } from "@/lib/auth/whitelist";
 import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
+import { isModelAllowedForTier } from "@/lib/models";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
@@ -24,6 +26,7 @@ const RoomAdminActionSchema = z.discriminatedUnion("action", [
     modelId: z.string().trim().min(1).nullable().optional(),
     reasoningEffort: z.string().trim().min(1).nullable().optional(),
     rollMode: z.enum(["digital", "hybrid"]).optional(),
+    shareHostModel: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("kick"),
@@ -146,6 +149,25 @@ export async function POST(req: Request) {
         parsed.data.paused,
       );
     } else if (parsed.data.action === "set_settings") {
+      if (
+        parsed.data.shareHostModel === true ||
+        (parsed.data.modelId &&
+          !isModelAllowedForTier(parsed.data.modelId, "guest"))
+      ) {
+        const access = await resolveRequestAccess(req);
+        if (access.tier !== "whitelisted") {
+          return jsonWithGuestCookie(
+            {
+              ok: false,
+              code: "AUTH_WHITELIST_REQUIRED",
+              messageEs:
+                "Necesitás una cuenta autorizada (whitelist) para configurar o compartir modelos pagos en la sala.",
+            },
+            403,
+            guest.setCookieHeader,
+          );
+        }
+      }
       room = await store.setRoomSettings(loaded.campaignId, guest.guestId, {
         ...(parsed.data.modelId !== undefined
           ? { modelId: parsed.data.modelId }
@@ -155,6 +177,9 @@ export async function POST(req: Request) {
           : {}),
         ...(parsed.data.rollMode !== undefined
           ? { rollMode: parsed.data.rollMode }
+          : {}),
+        ...(parsed.data.shareHostModel !== undefined
+          ? { shareHostModel: parsed.data.shareHostModel }
           : {}),
       });
     }

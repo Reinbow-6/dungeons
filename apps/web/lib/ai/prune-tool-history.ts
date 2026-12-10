@@ -324,12 +324,13 @@ export function pruneHistoricalToolOutputs(
     }
 
     // Keep only the assistant's narrative prose when present — injecting synthetic
-    // tool tags into prior assistant turns causes LLMs to mimic them in new replies.
-    // Mechanical ground truth is already injected in <game_state> and recent events.
+    // tool tags (`[combat_attack → ...]`) into prior assistant turns causes LLMs
+    // to mimic them in new replies (BUG-16). Mechanical ground truth is already
+    // injected in <game_state> and recent events.
     const narrativeBody = textPieces.join("\n\n").trim();
     const fallbackSummary =
       narrativeBody.length === 0 && toolSummaries.length > 0
-        ? toolSummaries.join("; ")
+        ? "Acción resuelta en el registro mecánico del turno."
         : "";
     const combinedText = narrativeBody || fallbackSummary;
 

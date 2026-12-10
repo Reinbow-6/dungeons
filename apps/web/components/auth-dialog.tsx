@@ -973,3 +973,34 @@ export function AuthButton({ className }: { className?: string }) {
     </>
   );
 }
+
+/**
+ * Global host for the AuthDialog when AuthButton is not mounted in the header.
+ */
+export function AuthDialogHost() {
+  const access = useAuthAccess();
+  const dialogStore = React.useSyncExternalStore(
+    subscribeDialogStore,
+    getDialogSnapshot,
+    getServerDialogSnapshot,
+  );
+
+  React.useEffect(() => {
+    const onOpenAuth = () => setDialogOpenInStore(true);
+    window.addEventListener(OPEN_AUTH_EVENT, onOpenAuth);
+    return () => {
+      window.removeEventListener(OPEN_AUTH_EVENT, onOpenAuth);
+    };
+  }, []);
+
+  if (!access.supabaseConfigured && !dialogStore.open) {
+    return null;
+  }
+
+  return (
+    <AuthDialog
+      open={dialogStore.open}
+      onOpenChange={setDialogOpenInStore}
+    />
+  );
+}

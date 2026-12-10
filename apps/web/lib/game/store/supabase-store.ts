@@ -1199,22 +1199,46 @@ export class SupabaseGameStore implements GameStore {
   async saveMessages(
     campaignId: string,
     sessionId: string,
-    entries: Array<{ role: "user" | "assistant" | "system"; parts: unknown[] }>,
+    entries: Array<{
+      id?: string
+      role: "user" | "assistant" | "system"
+      parts: unknown[]
+    }>,
     currentSeq?: number
   ): Promise<void> {
     if (entries.length === 0) return
     const db = getDb()
     const now = new Date()
     await db.transaction(async (tx) => {
-      await tx.insert(messages).values(
-        entries.map((m) => ({
-          campaignId,
-          sessionId,
-          role: m.role,
-          parts: m.parts,
-          eventSeq: currentSeq ?? null,
-        }))
-      )
+      for (const m of entries) {
+        let updatedExisting = false
+        if (m.id && UUID_REGEX.test(m.id)) {
+          const updated = await tx
+            .update(messages)
+            .set({
+              parts: m.parts,
+              eventSeq: currentSeq ?? null,
+            })
+            .where(
+              and(
+                eq(messages.id, m.id),
+                eq(messages.campaignId, campaignId),
+                isNull(messages.revertedBySeq)
+              )
+            )
+            .returning({ id: messages.id })
+          updatedExisting = updated.length > 0
+        }
+        if (!updatedExisting) {
+          await tx.insert(messages).values({
+            campaignId,
+            sessionId,
+            role: m.role,
+            parts: m.parts,
+            eventSeq: currentSeq ?? null,
+          })
+        }
+      }
       await tx
         .update(campaigns)
         .set({
@@ -1623,6 +1647,7 @@ export class SupabaseGameStore implements GameStore {
       modelId: string | null
       reasoningEffort: string | null
       rollMode: "digital" | "hybrid"
+      shareHostModel?: boolean
     }>
   ): Promise<RoomState | null> {
     if (!UUID_REGEX.test(campaignId)) return null
@@ -1642,6 +1667,7 @@ export class SupabaseGameStore implements GameStore {
       modelId: null,
       reasoningEffort: null,
       rollMode: "digital" as const,
+      shareHostModel: false,
       ...(existing[0]?.roomSettings ?? {}),
       ...settings,
     }
@@ -1772,7 +1798,11 @@ export class SupabaseGameStore implements GameStore {
     campaignId: string,
     guestId: string,
     actorId: string | null,
-    options?: { targetMemberId?: string; displayName?: string }
+    options?: {
+      targetMemberId?: string
+      displayName?: string
+      reclaim?: boolean
+    }
   ): Promise<ClaimActorResult> {
     const loaded = await this.loadCampaign(campaignId, guestId)
     if (!loaded) {
@@ -1820,7 +1850,10 @@ export class SupabaseGameStore implements GameStore {
             (m) => m.actorId === actorId && m.memberId !== targetMemberId
           )
         : undefined
-    if (currentHolder && !isHost) {
+    const allowSelfReclaim = Boolean(
+      options?.reclaim && currentHolder && currentHolder.role !== "owner"
+    )
+    if (currentHolder && !isHost && !allowSelfReclaim) {
       return {
         ok: false,
         code: "ACTOR_ALREADY_CLAIMED",
@@ -1833,19 +1866,46 @@ export class SupabaseGameStore implements GameStore {
         ? options.displayName.trim().slice(0, 40) || null
         : undefined
 
+    const effectiveTargetName = (
+      cleanName ??
+      targetMember.displayName ??
+      ""
+    )
+      .trim()
+      .toLowerCase()
+    const holderName = (currentHolder?.displayName ?? "").trim().toLowerCase()
+    const shouldDropDuplicateGhost = Boolean(
+      allowSelfReclaim &&
+        currentHolder &&
+        UUID_REGEX.test(currentHolder.memberId) &&
+        effectiveTargetName.length > 0 &&
+        effectiveTargetName === holderName
+    )
+
     const db = getDb()
     try {
       await db.transaction(async (tx) => {
-        if (currentHolder && isHost) {
-          await tx
-            .update(campaignMembers)
-            .set({ actorId: null })
-            .where(
-              and(
-                eq(campaignMembers.campaignId, campaignId),
-                eq(campaignMembers.id, currentHolder.memberId)
+        if (currentHolder && (isHost || allowSelfReclaim)) {
+          if (shouldDropDuplicateGhost) {
+            await tx
+              .delete(campaignMembers)
+              .where(
+                and(
+                  eq(campaignMembers.campaignId, campaignId),
+                  eq(campaignMembers.id, currentHolder.memberId)
+                )
               )
-            )
+          } else {
+            await tx
+              .update(campaignMembers)
+              .set({ actorId: null })
+              .where(
+                and(
+                  eq(campaignMembers.campaignId, campaignId),
+                  eq(campaignMembers.id, currentHolder.memberId)
+                )
+              )
+          }
         }
 
         if (UUID_REGEX.test(targetMemberId)) {
@@ -2365,7 +2425,8 @@ export class SupabaseGameStore implements GameStore {
   async patchAssistantToolOutput(
     campaignId: string,
     toolCallId: string,
-    output: unknown
+    output: unknown,
+    options?: { fallbackTextIfEmpty?: string }
   ): Promise<boolean> {
     if (!UUID_REGEX.test(campaignId) || !toolCallId) return false
     const db = getDb()
@@ -2383,7 +2444,12 @@ export class SupabaseGameStore implements GameStore {
       .limit(5)
 
     for (const msg of recent) {
-      const patched = patchToolOutputInParts(msg.parts, toolCallId, output)
+      const patched = patchToolOutputInParts(
+        msg.parts,
+        toolCallId,
+        output,
+        options
+      )
       if (patched.updated) {
         await db.transaction(async (tx) => {
           await tx

@@ -1,7 +1,7 @@
 "use client";
 
-import type { Combatant, CombatState } from "@dungeons/rules";
-import { SkullIcon, SwordsIcon } from "lucide-react";
+import type { Combatant, CombatState, GameEvent } from "@dungeons/rules";
+import { Grid3x3Icon, SkullIcon, SwordsIcon } from "lucide-react";
 
 import type { CombatStartToolOutput } from "@/agent/types";
 import { Avatar } from "@/components/game/avatar";
@@ -39,6 +39,8 @@ export interface CombatRibbonProps {
   advancingTurn?: boolean;
   onSelectActor?: (actorId: string) => void;
   typingActorIds?: ReadonlySet<string>;
+  onOpenBoard?: () => void;
+  boardOpen?: boolean;
 }
 
 /**
@@ -52,6 +54,8 @@ export function CombatRibbon({
   advancingTurn = false,
   onSelectActor,
   typingActorIds,
+  onOpenBoard,
+  boardOpen = false,
 }: CombatRibbonProps) {
   if (!combat || !combat.active) {
     return null;
@@ -76,7 +80,7 @@ export function CombatRibbon({
 
       <ol
         aria-label="Combatientes en orden fijo de iniciativa"
-        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto"
+        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {combat.combatants.map((c, idx) => {
           const isActive = idx === combat.turnIndex && !c.defeated;
@@ -214,19 +218,103 @@ export function CombatRibbon({
         })}
       </ol>
 
-      {onNextTurn && (
-        <button
-          type="button"
-          disabled={advancingTurn}
-          onClick={onNextTurn}
-          title="Avanzar al siguiente turno sin llamar al narrador"
-          className="h-7 shrink-0 rounded-none border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        >
-          {advancingTurn ? "Pasando…" : "Pasar turno"}
-        </button>
-      )}
+      <div className="flex shrink-0 items-center gap-1.5">
+        {onOpenBoard && !boardOpen && (
+          <button
+            type="button"
+            onClick={onOpenBoard}
+            title="Abrir tablero táctico (Alt+B / Alt+3)"
+            aria-label="Abrir tablero táctico"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-none border border-border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Grid3x3Icon className="size-3.5 text-primary" />
+            <span className="hidden sm:inline">Tablero</span>
+          </button>
+        )}
+
+        {onNextTurn && (
+          <button
+            type="button"
+            disabled={advancingTurn}
+            onClick={onNextTurn}
+            title="Avanzar al siguiente turno sin llamar al narrador"
+            className="h-7 shrink-0 rounded-none border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          >
+            {advancingTurn ? "Pasando…" : "Pasar turno"}
+          </button>
+        )}
+      </div>
     </section>
   );
+}
+
+/**
+ * Reconciles `combat_start` initiative order with any subsequent manual
+ * initiative rolls (`CHECK_RESOLVED` with `skill === "initiative"`) recorded
+ * during that combat encounter (BUG-04).
+ */
+export function resolveCombatStartInitiativeOrder(
+  output: CombatStartToolOutput,
+  events?: readonly GameEvent[],
+): {
+  order: NonNullable<CombatStartToolOutput["initiativeOrder"]>;
+  activeCombatant: CombatStartToolOutput["activeCombatant"];
+} {
+  const baseOrder = (output.initiativeOrder ?? []).map((entry) => ({
+    ...entry,
+  }));
+  if (!events || events.length === 0 || typeof output.seq !== "number") {
+    return {
+      order: baseOrder,
+      activeCombatant: output.activeCombatant ?? baseOrder[0],
+    };
+  }
+
+  let updatedAny = false;
+  const overrides = new Map<string, number>();
+  const sortedEvents = events
+    .filter((ev) => ev.revertedByEventId === null && ev.seq > output.seq!)
+    .sort((a, b) => a.seq - b.seq);
+
+  for (const ev of sortedEvents) {
+    if (ev.type === "COMBAT_STARTED" || ev.type === "COMBAT_ENDED") {
+      break;
+    }
+    if (
+      ev.type === "CHECK_RESOLVED" &&
+      ev.payload?.skill === "initiative" &&
+      typeof ev.payload?.actorId === "string" &&
+      typeof ev.payload?.total === "number"
+    ) {
+      overrides.set(ev.payload.actorId, ev.payload.total);
+    }
+  }
+
+  if (overrides.size > 0) {
+    for (const entry of baseOrder) {
+      const nextInit = overrides.get(entry.id);
+      if (nextInit !== undefined && nextInit !== entry.initiative) {
+        entry.initiative = nextInit;
+        updatedAny = true;
+      }
+    }
+  }
+
+  if (!updatedAny) {
+    return {
+      order: baseOrder,
+      activeCombatant: output.activeCombatant ?? baseOrder[0],
+    };
+  }
+
+  baseOrder.sort((a, b) => b.initiative - a.initiative);
+  const top = baseOrder[0];
+  return {
+    order: baseOrder,
+    activeCombatant: top
+      ? { id: top.id, name: top.name, kind: top.kind, initiative: top.initiative }
+      : output.activeCombatant,
+  };
 }
 
 /**
@@ -234,11 +322,16 @@ export function CombatRibbon({
  */
 export function CombatStartBanner({
   output,
+  events,
 }: {
   output: CombatStartToolOutput;
+  events?: readonly GameEvent[];
 }) {
   if (!output.ok) return null;
-  const order = output.initiativeOrder ?? [];
+  const { order, activeCombatant } = resolveCombatStartInitiativeOrder(
+    output,
+    events,
+  );
 
   return (
     <div
@@ -261,9 +354,9 @@ export function CombatStartBanner({
             </h3>
           </div>
         </div>
-        {output.activeCombatant && (
+        {activeCombatant && (
           <span className="rounded-none border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-            Abre: {output.activeCombatant.name} ({output.activeCombatant.initiative})
+            Abre: {activeCombatant.name} ({activeCombatant.initiative})
           </span>
         )}
       </div>

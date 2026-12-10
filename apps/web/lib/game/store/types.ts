@@ -245,7 +245,11 @@ export interface GameStore {
   saveMessages(
     campaignId: string,
     sessionId: string,
-    entries: Array<{ role: "user" | "assistant" | "system"; parts: unknown[] }>,
+    entries: Array<{
+      id?: string
+      role: "user" | "assistant" | "system"
+      parts: unknown[]
+    }>,
     currentSeq?: number
   ): Promise<void>
   updateMessageText(
@@ -308,7 +312,11 @@ export interface GameStore {
     campaignId: string,
     guestId: string,
     actorId: string | null,
-    options?: { targetMemberId?: string; displayName?: string }
+    options?: {
+      targetMemberId?: string
+      displayName?: string
+      reclaim?: boolean
+    }
   ): Promise<ClaimActorResult>
   removeRoomMember(
     campaignId: string,
@@ -345,6 +353,7 @@ export interface GameStore {
   patchAssistantToolOutput(
     campaignId: string,
     toolCallId: string,
-    output: unknown
+    output: unknown,
+    options?: { fallbackTextIfEmpty?: string }
   ): Promise<boolean>
 }

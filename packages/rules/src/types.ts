@@ -356,6 +356,24 @@ export const CombatantAttackSchema = z.object({
 });
 export type CombatantAttack = z.infer<typeof CombatantAttackSchema>;
 
+export const GridPositionSchema = z.object({
+  x: z.number().int().min(0).max(23),
+  y: z.number().int().min(0).max(23),
+});
+export type GridPosition = z.infer<typeof GridPositionSchema>;
+
+export const BoardTileKindSchema = z.enum(['obstacle', 'water', 'difficult']);
+export type BoardTileKind = z.infer<typeof BoardTileKindSchema>;
+
+export const CombatBoardSchema = z.object({
+  cols: z.number().int().min(4).max(24).default(10),
+  rows: z.number().int().min(4).max(24).default(8),
+  cellFeet: z.literal(5).default(5),
+  /** Clave "x,y" -> tipo de tiza visual (solo referencia en Fase 1). */
+  tiles: z.record(z.string(), BoardTileKindSchema).optional(),
+});
+export type CombatBoard = z.infer<typeof CombatBoardSchema>;
+
 export const CombatantSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -381,6 +399,7 @@ export const CombatantSchema = z.object({
   resistances: z.array(z.string().min(1)).optional(),
   conditions: z.array(Condition5eSchema).optional(),
   activeEffects: z.array(ActiveEffectSchema).optional(),
+  position: GridPositionSchema.optional(),
   defeated: z.boolean(),
 });
 export type Combatant = z.infer<typeof CombatantSchema>;
@@ -390,6 +409,7 @@ export const CombatStateSchema = z.object({
   round: z.number().int().min(1),
   turnIndex: z.number().int().min(0),
   combatants: z.array(CombatantSchema),
+  board: CombatBoardSchema.optional(),
 });
 export type CombatState = z.infer<typeof CombatStateSchema>;
 

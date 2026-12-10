@@ -1,5 +1,6 @@
 "use client";
 
+import { spellDisplayName } from "@dungeons/srd";
 import { CheckCircle2Icon, XCircleIcon } from "lucide-react";
 
 import type { ModifierBreakdownItem } from "@/agent/types";
@@ -53,6 +54,7 @@ const SKILL_LABELS_ES: Record<string, string> = {
   sleight_of_hand: "Juego de manos",
   stealth: "Sigilo",
   survival: "Supervivencia",
+  initiative: "Iniciativa",
   str: "Fuerza",
   dex: "Destreza",
   con: "Constitución",
@@ -81,6 +83,7 @@ interface RollViewModel {
   total: number;
   success: boolean;
   statusLabel: string;
+  damageSummary?: string;
   clues?: Array<{ id: string; titleEs: string }>;
 }
 
@@ -137,46 +140,110 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
       const isInvestigate = out.purpose === "investigate";
       const isSave = out.purpose === "save";
       const isAttack = out.purpose === "attack";
+      const isSpell = out.purpose === "spell";
+      const isInitiative = out.purpose === "initiative";
+      const isDamage = out.purpose === "damage";
+      const isDeathSave = out.purpose === "death_save";
+      const isShortRest = out.purpose === "short_rest";
       const clueCount = out.unlockedClues?.length ?? 0;
+      const spellTitle =
+        out.spellNameEs ?? out.attackNameEs ?? spellDisplayName(out.skill);
+      const hasDamage =
+        out.damageApplied !== undefined && out.damageApplied > 0;
+      const hasHealing =
+        out.healingApplied !== undefined && out.healingApplied > 0;
+      const damageSummary = hasDamage
+        ? `Daño: ${out.damageApplied}${out.damageType ? ` (${out.damageType})` : ""}${out.damageRolls?.length ? ` [${out.damageRolls.join(" + ")}]` : ""}${out.targetName ? ` → ${out.targetName}` : ""}`
+        : hasHealing
+          ? `Curación: +${out.healingApplied} PG${out.targetName ? ` → ${out.targetName}` : ""}`
+          : undefined;
+      const hideD20Formula =
+        (isDamage || isShortRest || (isSpell && out.naturalRoll === 0)) &&
+        out.naturalRoll === 0;
       return {
         title: isAttack
           ? `Ataque · ${out.attackNameEs ?? out.skill}`
-          : isSave
-            ? `Salvación (${out.skill.toUpperCase()})`
-            : isInvestigate
-              ? `Investigar · ${labelSkill(out.skill)}`
-              : `Tirada · ${labelSkill(out.skill)}`,
-        dcText: isAttack ? `CA ${out.dc}` : `CD ${out.dc}`,
+          : isSpell
+            ? `Conjuro · ${spellTitle}`
+            : isSave
+              ? `Salvación (${out.skill.toUpperCase()})`
+              : isInvestigate
+                ? `Investigar · ${labelSkill(out.skill)}`
+                : isInitiative
+                  ? "Iniciativa"
+                  : isDamage
+                    ? `Daño${out.targetName ? ` · ${out.targetName}` : ""}`
+                    : isDeathSave
+                      ? "Salvación de muerte"
+                      : isShortRest
+                        ? "Descanso corto"
+                        : `Tirada · ${labelSkill(out.skill)}`,
+        dcText: isAttack
+          ? `CA ${out.dc}`
+          : isSpell
+            ? out.hit !== undefined
+              ? `CA ${out.dc}`
+              : out.dc > 0
+                ? `CD ${out.dc}`
+                : undefined
+            : isInitiative
+              ? undefined
+              : isDamage
+                ? (out.diceExpression ?? "Daño")
+                : isDeathSave
+                  ? "CD 10"
+                  : isShortRest
+                    ? "Dados de Golpe"
+                    : `CD ${out.dc}`,
         isHybrid: true,
         rolls: out.dieResults,
-        naturalRoll: out.naturalRoll,
-        modifier: out.expectedModifier,
+        naturalRoll: hideD20Formula ? null : out.naturalRoll,
+        modifier: hideD20Formula ? null : out.expectedModifier,
         breakdown: out.breakdown,
         total: out.declaredTotal,
         success: out.success,
+        damageSummary,
         statusLabel: isAttack
           ? out.isCritical
             ? `CRÍTICO · ${out.damageApplied ?? 0} daño`
             : out.hit
               ? `Impacto · ${out.damageApplied ?? 0} daño`
               : "Fallo"
-          : isInvestigate
-            ? clueCount > 0
-              ? `${clueCount} pista(s)`
-              : out.success
-                ? "Éxito"
-                : "Sin pistas"
-            : out.naturalRoll === 20
-              ? "¡Crítico!"
-              : out.naturalRoll === 1
-                ? "Pifia"
-                : out.success
-                  ? isSave
-                    ? "Superada"
-                    : "Éxito"
-                  : isSave
-                    ? "Fallida"
-                    : "Fallo",
+          : isSpell
+            ? out.isCritical
+              ? hasDamage
+                ? `CRÍTICO · ${out.damageApplied} daño`
+                : "¡Crítico!"
+              : hasDamage
+                ? `Impacto · ${out.damageApplied} daño`
+                : hasHealing
+                  ? `+${out.healingApplied} PG`
+                  : out.hit === false || !out.success
+                    ? "Fallo"
+                    : "Resuelto"
+            : isInitiative
+              ? `Inic. ${out.declaredTotal}`
+              : isDamage
+                ? `${out.damageApplied ?? out.declaredTotal} daño`
+                : isShortRest
+                  ? `+${out.declaredTotal} PG`
+                  : isInvestigate
+                    ? clueCount > 0
+                      ? `${clueCount} pista(s)`
+                      : out.success
+                        ? "Éxito"
+                        : "Sin pistas"
+                    : out.naturalRoll === 20
+                      ? "¡Crítico!"
+                      : out.naturalRoll === 1
+                        ? "Pifia"
+                        : out.success
+                          ? isSave
+                            ? "Superada"
+                            : "Éxito"
+                          : isSave
+                            ? "Fallida"
+                            : "Fallo",
         clues: out.unlockedClues?.map((c) => ({ id: c.id, titleEs: c.titleEs })),
       };
     }
@@ -304,6 +371,12 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
             )}
           </div>
         </div>
+
+        {vm.damageSummary && (
+          <div className="border-t border-border/70 bg-secondary/25 px-3.5 py-1.5 font-mono text-[11px] tabular-nums text-foreground/90">
+            {vm.damageSummary}
+          </div>
+        )}
 
         {vm.breakdown && vm.breakdown.length > 0 && (
           <div className="flex flex-wrap gap-1 border-t border-border/70 bg-secondary/20 px-3.5 py-1.5 font-mono text-[10px] tabular-nums">

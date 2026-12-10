@@ -20,14 +20,21 @@ import {
 export function QuestionCard({
   part,
   onAnswer,
+  submitting = false,
+  errorEs = null,
 }: {
   part: AskUserToolPart
   onAnswer: (
     toolCallId: string,
     answers: { question: string; answer: string }[]
   ) => void
+  submitting?: boolean
+  errorEs?: string | null
 }) {
-  const questions = part.state === "input-available" ? part.input.questions : []
+  const questions =
+    part.state === "input-available" || part.state === "output-available"
+      ? part.input.questions
+      : []
   const { play } = usePlaySound({ sound: "interaction.confirm" })
 
   return (
@@ -48,6 +55,7 @@ export function QuestionCard({
             }))}
             onSubmit={(event) => {
               event.preventDefault()
+              if (submitting) return
               play()
               const formData = new FormData(event.currentTarget)
               onAnswer(
@@ -84,15 +92,29 @@ export function QuestionCard({
                 <QuestionnaireError />
               </QuestionnaireItem>
             ))}
+            {errorEs && (
+              <p
+                role="alert"
+                className="rounded-none border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+              >
+                {errorEs}
+              </p>
+            )}
             <QuestionnaireActions className="border-t border-border pt-3">
-              <QuestionnairePrevious className="rounded-none">
+              <QuestionnairePrevious
+                disabled={submitting}
+                className="rounded-none"
+              >
                 Anterior
               </QuestionnairePrevious>
-              <QuestionnaireNext className="rounded-none">
+              <QuestionnaireNext disabled={submitting} className="rounded-none">
                 Siguiente
               </QuestionnaireNext>
-              <QuestionnaireSubmit className="rounded-none">
-                Responder
+              <QuestionnaireSubmit
+                disabled={submitting}
+                className="rounded-none"
+              >
+                {submitting ? "Enviando…" : "Responder"}
               </QuestionnaireSubmit>
             </QuestionnaireActions>
           </Questionnaire>

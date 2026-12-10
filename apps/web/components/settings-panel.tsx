@@ -4,18 +4,24 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Switch } from "@base-ui/react/switch";
 import {
   BotIcon,
-  BrainIcon,
   CheckIcon,
+  Code2Icon,
+  KeyboardIcon,
   LockIcon,
+  LogOutIcon,
+  PaletteIcon,
   RotateCcwIcon,
+  SearchIcon,
   SparklesIcon,
+  UserIcon,
   Volume2Icon,
-  WrenchIcon,
   XIcon,
 } from "lucide-react";
+import { useTheme } from "next-themes";
 import * as React from "react";
 
-import { useAuthAccess } from "@/components/auth-dialog";
+import { AUTH_CHANGED_EVENT, useAuthAccess } from "@/components/auth-dialog";
+import { Avatar } from "@/components/game/avatar";
 import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
@@ -24,6 +30,7 @@ import {
   type StreamSpeed,
   useAppSettings,
 } from "@/lib/settings/app-settings";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   DEFAULT_FISH_NARRATOR_VOICE_ID,
   TTS_MODELS,
@@ -31,6 +38,27 @@ import {
   type TtsModelId,
 } from "@/lib/tts-models";
 import { cn } from "@/lib/utils";
+
+export type SettingsCategoryId =
+  | "cuenta"
+  | "apariencia"
+  | "motor"
+  | "voz"
+  | "atajos"
+  | "dev";
+
+const SETTINGS_CATEGORIES: ReadonlyArray<{
+  id: SettingsCategoryId;
+  label: string;
+  icon: typeof UserIcon;
+}> = [
+  { id: "cuenta", label: "Cuenta y acceso", icon: UserIcon },
+  { id: "apariencia", label: "Apariencia y sonido", icon: PaletteIcon },
+  { id: "motor", label: "Motor DM e IA", icon: BotIcon },
+  { id: "voz", label: "Voz y narración", icon: Volume2Icon },
+  { id: "atajos", label: "Atajos de teclado", icon: KeyboardIcon },
+  { id: "dev", label: "Desarrollador", icon: Code2Icon },
+];
 
 const STREAM_SPEED_OPTIONS: ReadonlyArray<{
   value: StreamSpeed;
@@ -93,7 +121,7 @@ function SettingSwitchRow({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-3 rounded-none border border-border/60 bg-background/55 px-3 py-2 transition-opacity",
+        "flex items-center justify-between gap-3 px-3 py-2.5 transition-opacity",
         disabled && "opacity-55",
       )}
     >
@@ -119,14 +147,12 @@ function SettingSwitchRow({
         onCheckedChange={onCheckedChange}
         className={cn(
           "relative inline-flex h-5 w-9 shrink-0 items-center rounded-none border p-0.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
-          checked
-            ? "border-primary/60 bg-primary"
-            : "border-border bg-muted",
+          checked ? "border-primary/60 bg-primary" : "border-border bg-muted",
         )}
       >
         <Switch.Thumb
           className={cn(
-            "pointer-events-none block size-3.5 rounded-none bg-background shadow-xs transition-transform",
+            "pointer-events-none block size-3.5 rounded-none bg-background transition-transform",
             checked ? "translate-x-4" : "translate-x-0",
           )}
         />
@@ -135,11 +161,45 @@ function SettingSwitchRow({
   );
 }
 
+function SettingGroup({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+        {title}
+      </span>
+      <div className="divide-y divide-border/70 rounded-none border border-border bg-background">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT")
+  );
+}
+
 export function SettingsPanel() {
   const [open, setOpen] = React.useState(false);
-  const { playSound } = useSensoryUI();
+  const [activeCat, setActiveCat] =
+    React.useState<SettingsCategoryId>("cuenta");
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const { playSound, muted, setMuted } = useSensoryUI();
+  const { theme, setTheme } = useTheme();
   const { settings, updateSettings, resetSettings } = useAppSettings();
-  const { tier, authenticated, email, loading: authLoading } = useAuthAccess();
+  const { tier, authenticated, email, loading: authLoading, refresh } =
+    useAuthAccess();
 
   const isGuest = tier === "guest";
   const allDevHidden =
@@ -177,11 +237,15 @@ export function SettingsPanel() {
         return;
       }
       setOpen(nextOpen);
+      if (!nextOpen) {
+        setSearchQuery("");
+      }
       void playSound(nextOpen ? "overlay.open" : "overlay.close");
     },
     [open, playSound],
   );
 
+  // Global shortcuts: `P` opens/closes settings, `D` mutes/unmutes sound
   React.useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (
@@ -190,31 +254,32 @@ export function SettingsPanel() {
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        event.key.toLowerCase() !== "p"
+        isTypingTarget(event.target)
       ) {
         return;
       }
 
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
-      ) {
-        return;
+      const key = event.key.toLowerCase();
+      if (key === "p") {
+        handleOpenChange(!open);
+      } else if (key === "d") {
+        setMuted(!muted);
       }
-
-      handleOpenChange(!open);
     }
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleOpenChange, open]);
+  }, [handleOpenChange, muted, open, setMuted]);
 
   React.useEffect(() => {
-    function onOpenSettings() {
+    function onOpenSettings(event: Event) {
+      const detail = (
+        event as CustomEvent<{ category?: SettingsCategoryId } | undefined>
+      ).detail;
+      if (detail?.category) {
+        setActiveCat(detail.category);
+      }
+      setSearchQuery("");
       handleOpenChange(true);
     }
     window.addEventListener("dungeons:open-settings", onOpenSettings);
@@ -232,411 +297,299 @@ export function SettingsPanel() {
     void playSound("interaction.toggle");
   }
 
+  async function handleSignOut() {
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    await refresh();
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+    void playSound("notification.success");
+  }
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const matchesQuery = React.useCallback(
+    (...terms: string[]) => {
+      if (!normalizedQuery) return true;
+      return terms.join(" ").toLowerCase().includes(normalizedQuery);
+    },
+    [normalizedQuery],
+  );
+
+  const showCuenta =
+    normalizedQuery.length > 0
+      ? matchesQuery(
+          "cuenta acceso sesion whitelist invitado email perfil cerrar",
+        )
+      : activeCat === "cuenta";
+
+  const showApariencia =
+    normalizedQuery.length > 0
+      ? matchesQuery(
+          "apariencia tema claro oscuro sistema sonido efectos sensory velocidad texto streaming",
+        )
+      : activeCat === "apariencia";
+
+  const showMotor =
+    normalizedQuery.length > 0
+      ? matchesQuery(
+          "motor modelo ia dm whale dice razonamiento thinking latencia creditos",
+        )
+      : activeCat === "motor";
+
+  const showVoz =
+    normalizedQuery.length > 0
+      ? matchesQuery(
+          "voz narracion tts fish drama heygen velocidad auto reproducir casting speaker arquetipo",
+        )
+      : activeCat === "voz";
+
+  const showAtajos =
+    normalizedQuery.length > 0
+      ? matchesQuery(
+          "atajos teclado shortcut ctrl alt ficha diario tablero dictado microfono sonido tema",
+        )
+      : activeCat === "atajos";
+
+  const showDev =
+    normalizedQuery.length > 0
+      ? matchesQuery(
+          "desarrollador dev contexto tokens tension cronometro razonamiento log seq ruleset",
+        )
+      : activeCat === "dev";
+
+  const activeCategoryMeta =
+    SETTINGS_CATEGORIES.find((c) => c.id === activeCat) ??
+    SETTINGS_CATEGORIES[0]!;
+
+  const noSearchMatches =
+    normalizedQuery.length > 0 &&
+    !showCuenta &&
+    !showApariencia &&
+    !showMotor &&
+    !showVoz &&
+    !showAtajos &&
+    !showDev;
+
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/55 overscroll-contain transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <Dialog.Backdrop className="fixed inset-0 z-40 overscroll-contain bg-black/55 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <Dialog.Popup
           role="dialog"
           aria-modal="true"
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[85svh] w-[min(94vw,540px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-card text-xs text-card-foreground shadow-xl outline-none overscroll-contain transition-[opacity,transform] duration-150 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
+          className="fixed top-1/2 left-1/2 z-50 flex h-[min(88svh,600px)] w-[min(95vw,780px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-none border border-border bg-card text-xs text-card-foreground shadow-xl outline-none overscroll-contain transition-[opacity,transform] duration-150 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0 md:flex-row"
         >
-          {/* Cabecera */}
-          <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <Dialog.Title className="font-serif text-base font-semibold tracking-tight text-foreground">
-                  Ajustes de la Mesa
-                </Dialog.Title>
-                <span
-                  className={cn(
-                    "rounded-none border px-2 py-0.5 font-mono text-[10px] font-medium",
-                    isGuest
-                      ? "border-border bg-muted/70 text-muted-foreground"
-                      : "border-success/40 bg-success/10 text-success",
-                  )}
-                >
-                  {authLoading
-                    ? "Verificando…"
-                    : isGuest
-                      ? authenticated
-                        ? "Sin whitelist"
-                        : "Invitado"
-                      : "Autorizado"}
-                </span>
-              </div>
-              <Dialog.Description className="mt-0.5 text-[11px] text-muted-foreground">
-                {email
-                  ? `Sesión: ${email}`
-                  : "Configurá el modelo del DM, razonamiento, narración TTS y utilidades."}
-              </Dialog.Description>
+          {/* Columna izquierda: buscador + 6 categorías */}
+          <nav
+            aria-label="Categorías de ajustes"
+            className="flex shrink-0 flex-col gap-2.5 border-b border-border bg-sidebar p-2.5 md:w-[212px] md:border-r md:border-b-0 md:p-3"
+          >
+            <div className="relative">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar ajuste…"
+                aria-label="Buscar ajuste"
+                className="h-8 w-full rounded-none border border-border bg-background pr-2.5 pl-8 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+              />
             </div>
-            <Dialog.Close
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Cerrar ajustes"
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
-                >
-                  <XIcon className="size-4" />
-                </Button>
-              }
-            />
-          </div>
 
-          {/* Cuerpo scrollable */}
-          <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-            {/* 1. Modelo de Texto (DM) */}
-            <section
-              aria-labelledby="settings-text-model-title"
-              className="flex flex-col gap-2.5 rounded-none border border-border/80 bg-card/85 p-3"
+            <div
+              role="tablist"
+              aria-label="Secciones de configuración"
+              className="flex gap-1 overflow-x-auto md:flex-1 md:flex-col md:overflow-y-auto"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <BotIcon className="size-3.5 text-primary" />
-                  <h3
-                    id="settings-text-model-title"
-                    className="font-serif text-sm font-semibold text-foreground"
-                  >
-                    Modelo de Texto (DM)
-                  </h3>
-                </div>
-                {isGuest && (
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    Tier gratuito activo
-                  </span>
-                )}
-              </div>
-
-              <div
-                role="radiogroup"
-                aria-labelledby="settings-text-model-title"
-                className="grid grid-cols-2 gap-1.5"
-              >
-                {MODELS.map((model) => {
-                  const locked = model.accessTier === "whitelisted" && isGuest;
-                  const selected = effectiveTextModelId === model.id && !locked;
-
-                  return (
-                    <button
-                      key={model.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      disabled={locked}
-                      onClick={() => {
-                        if (locked) return;
-                        handleToggleSound();
-                        updateSettings({ textModel: model.id });
-                      }}
-                      className={cn(
-                        "flex min-h-10 items-center justify-between gap-2 rounded-none border px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        locked
-                          ? "cursor-not-allowed border-border/60 bg-muted/35 opacity-65"
-                          : selected
-                            ? "border-primary/50 bg-primary/10 text-foreground"
-                            : "border-border/70 bg-background/60 text-foreground/90 hover:border-border hover:bg-muted/50",
-                      )}
-                    >
-                      <span className="truncate text-xs font-medium">
-                        {model.name}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {model.badge && !locked && (
-                          <span className="inline-flex items-center rounded-none border border-primary/40 bg-primary/10 px-1 py-0.5 font-mono text-[10px] font-medium text-primary">
-                            {model.badge}
-                          </span>
-                        )}
-                        {locked ? (
-                          <LockIcon
-                            className="size-3 text-muted-foreground"
-                            aria-label="Solo Whitelist"
-                          />
-                        ) : selected ? (
-                          <span className="inline-flex size-4 items-center justify-center rounded-none bg-primary/20 text-primary">
-                            <CheckIcon className="size-2.5" />
-                          </span>
-                        ) : null}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {selectedTextModelOption?.engine === "v2" && !isGuest && (
-                <p className="rounded-none border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
-                  Motor en 2 pasadas fijado por el servidor (Pass 1 mecánicas +
-                  Pass 2 narración sin spoilers en{" "}
-                  <span className="font-mono text-foreground">
-                    deepseek-v4.1-flash-1017
-                  </span>
-                  ).
-                </p>
-              )}
-
-              <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
-                <span className="text-[11px] font-medium text-muted-foreground">
-                  Velocidad del texto
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-label="Velocidad del streaming de texto"
-                  className="grid grid-cols-4 gap-1 rounded-none border border-border/80 bg-muted/50 p-1"
-                >
-                  {STREAM_SPEED_OPTIONS.map((opt) => {
-                    const active = settings.streamSpeed === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => {
-                          if (settings.streamSpeed !== opt.value) {
-                            handleToggleSound();
-                            updateSettings({ streamSpeed: opt.value });
-                          }
-                        }}
-                        className={cn(
-                          "min-h-7 rounded-none px-1.5 py-1 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          active
-                            ? "bg-card text-foreground shadow-xs ring-1 ring-primary/40"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {isGuest && (
-                <div className="flex items-center justify-between gap-2 rounded-none border border-border bg-muted/40 px-2.5 py-2 text-[11px]">
-                  <span className="text-muted-foreground">
-                    {authenticated
-                      ? "Tu cuenta aún no está en la whitelist."
-                      : "Desbloqueá Whale iniciando sesión."}
-                  </span>
+              {SETTINGS_CATEGORIES.map((cat) => {
+                const Icon = cat.icon;
+                const selected = !normalizedQuery && activeCat === cat.id;
+                return (
                   <button
+                    key={cat.id}
                     type="button"
-                    onClick={handleOpenAuth}
-                    className="shrink-0 font-medium text-primary underline underline-offset-2 hover:opacity-80"
-                  >
-                    {authenticated ? "Ver cuenta" : "Iniciar sesión"}
-                  </button>
-                </div>
-              )}
-            </section>
-
-            {/* 2. Razonamiento (Thinking) */}
-            <section
-              aria-labelledby="settings-reasoning-title"
-              className="flex flex-col gap-2.5 rounded-none border border-border/80 bg-card/85 p-3"
-            >
-              <div className="flex items-center gap-1.5">
-                <BrainIcon className="size-3.5 text-dice" />
-                <h3
-                  id="settings-reasoning-title"
-                  className="font-serif text-sm font-semibold text-foreground"
-                >
-                  Razonamiento (Thinking)
-                </h3>
-              </div>
-
-              <div
-                role="radiogroup"
-                aria-labelledby="settings-reasoning-title"
-                className="grid grid-cols-4 gap-1 rounded-none border border-border/80 bg-muted/50 p-1"
-              >
-                {REASONING_OPTIONS.map((option) => {
-                  const active = settings.reasoningEffort === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => {
-                        if (settings.reasoningEffort !== option.value) {
-                          handleToggleSound();
-                          updateSettings({ reasoningEffort: option.value });
-                        }
-                      }}
-                      className={cn(
-                        "min-h-8 rounded-none px-2 py-1 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        active
-                          ? "bg-card text-foreground shadow-xs ring-1 ring-primary/40"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                <span className="font-medium text-foreground/90">
-                  {activeReasoningOption.label}:
-                </span>{" "}
-                {activeReasoningOption.hint} Aumentar el esfuerzo mejora la
-                consistencia del DM, pero incrementa la latencia y el consumo de
-                créditos.
-              </p>
-              {!selectedModelSupportsReasoning && (
-                <p className="rounded-none border border-border/70 bg-background/55 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                  {selectedTextModelOption?.name ?? "Este modelo"} no usa
-                  razonamiento extendido; este ajuste se aplica al volver a
-                  Whale.
-                </p>
-              )}
-            </section>
-
-            {/* 3. Voz del Dungeon Master (TTS) */}
-            <section
-              aria-labelledby="settings-tts-title"
-              className="flex flex-col gap-2.5 rounded-none border border-border/80 bg-card/85 p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Volume2Icon className="size-3.5 text-success" />
-                  <h3
-                    id="settings-tts-title"
-                    className="font-serif text-sm font-semibold text-foreground"
-                  >
-                    Voz del Dungeon Master (TTS)
-                  </h3>
-                </div>
-                {isGuest && (
-                  <span className="inline-flex items-center gap-1 rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                    <LockIcon className="size-2.5" />
-                    Solo Whitelist
-                  </span>
-                )}
-              </div>
-
-              {isGuest ? (
-                <div className="flex flex-col gap-2.5 rounded-none border border-border/70 bg-background/55 p-3">
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {authenticated
-                      ? "Tu cuenta está autenticada, pero la voz con HeyGen y Fish requiere estar en la whitelist."
-                      : "Iniciá sesión con una cuenta autorizada para escuchar al Dungeon Master con HeyGen o Fish."}
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleOpenAuth}
-                    className="w-full border-primary/45 text-primary hover:bg-primary/10"
-                  >
-                    <LockIcon className="size-3.5" />
-                    {authenticated
-                      ? "Revisar estado de acceso"
-                      : "Iniciar sesión para habilitar voz"}
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2.5">
-                  <SettingSwitchRow
-                    label="Activar voz del Dungeon Master"
-                    description="Habilita los controles de audio en cada respuesta del DM."
-                    checked={settings.ttsEnabled}
-                    onCheckedChange={(checked) => {
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => {
                       handleToggleSound();
-                      updateSettings({ ttsEnabled: checked });
+                      setSearchQuery("");
+                      setActiveCat(cat.id);
                     }}
-                  />
-
-                  <div
                     className={cn(
-                      "flex flex-col gap-2.5 transition-opacity",
-                      !settings.ttsEnabled && "pointer-events-none opacity-50",
+                      "flex h-8 shrink-0 items-center gap-2 rounded-none border-b-2 px-2.5 text-left text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:w-full md:border-b-0 md:border-l-2",
+                      selected
+                        ? "border-primary bg-primary/[0.06] text-foreground dark:bg-primary/[0.14]"
+                        : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                     )}
                   >
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-[11px] font-medium text-muted-foreground">
-                        Motor de voz
-                      </span>
-                      <div
-                        role="radiogroup"
-                        aria-label="Selector de modelo de voz TTS"
-                        className="grid grid-cols-3 gap-1.5"
-                      >
-                        {TTS_MODELS.map((ttsModel) => {
-                          const active = settings.ttsModel === ttsModel.id;
-                          return (
-                            <button
-                              key={ttsModel.id}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              disabled={!settings.ttsEnabled}
-                              onClick={() => {
-                                handleToggleSound();
-                                updateSettings({
-                                  ttsModel: ttsModel.id as TtsModelId,
-                                });
-                              }}
-                              className={cn(
-                                "flex min-h-10 items-center justify-between gap-2 rounded-none border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                active
-                                  ? "border-success/40 bg-success/10 text-foreground"
-                                  : "border-border/70 bg-background/60 text-foreground/90 hover:border-border hover:bg-muted/50",
-                              )}
-                            >
-                              <span className="truncate text-xs font-medium">
-                                {ttsModel.name}
-                              </span>
-                              {active && (
-                                <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-none bg-success/20 text-success">
-                                  <CheckIcon className="size-2.5" />
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p className="text-[11px] leading-snug text-muted-foreground">
-                        {
-                          (
-                            TTS_MODELS.find(
-                              (m) => m.id === settings.ttsModel,
-                            ) ?? TTS_MODELS[0]
-                          )?.description
-                        }
-                      </p>
-                    </div>
+                    <Icon className="size-3.5 shrink-0" />
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
 
-                    <div className="flex items-center justify-between gap-2 rounded-none border border-border/60 bg-background/55 px-3 py-2">
-                      <span className="text-xs font-medium text-foreground">
-                        Velocidad de voz
-                      </span>
+          {/* Columna derecha: contenido */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4">
+              <div className="min-w-0">
+                <Dialog.Title className="truncate font-serif text-base font-semibold tracking-tight text-foreground">
+                  {normalizedQuery
+                    ? `Resultados para «${searchQuery.trim()}»`
+                    : activeCategoryMeta.label}
+                </Dialog.Title>
+                <Dialog.Description className="sr-only">
+                  Configurá tu cuenta, apariencia, modelo del DM, voz TTS,
+                  atajos y herramientas de desarrollador.
+                </Dialog.Description>
+              </div>
+              <Dialog.Close
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Cerrar ajustes"
+                    className="shrink-0 rounded-none text-muted-foreground hover:text-foreground"
+                  >
+                    <XIcon className="size-4" />
+                  </Button>
+                }
+              />
+            </div>
+
+            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+              {noSearchMatches && (
+                <p className="py-6 text-center text-xs text-muted-foreground">
+                  No encontramos ajustes que coincidan con «{searchQuery.trim()}
+                  ».
+                </p>
+              )}
+
+              {/* 1. Cuenta y acceso */}
+              {showCuenta && (
+                <SettingGroup title="Perfil y acceso">
+                  <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Avatar
+                        id={email ?? "guest"}
+                        name={email ?? "Invitado"}
+                        size="md"
+                        active={!isGuest}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-foreground">
+                          {email ?? "Sesión local de invitado"}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {authLoading
+                            ? "Verificando estado de acceso…"
+                            : isGuest
+                              ? authenticated
+                                ? "Cuenta autenticada sin whitelist"
+                                : "Iniciá sesión para desbloquear modelos pagos y voz TTS"
+                              : "Acceso completo · Modelos avanzados, Dice v2 y TTS"}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-none border px-2 py-0.5 font-mono text-[10px] font-medium",
+                        isGuest
+                          ? "border-border bg-muted text-muted-foreground"
+                          : "border-success/40 bg-success/10 text-success",
+                      )}
+                    >
+                      {authLoading
+                        ? "…"
+                        : isGuest
+                          ? authenticated
+                            ? "Sin whitelist"
+                            : "Invitado"
+                          : "Autorizado"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-foreground">
+                        {authenticated ? "Gestionar sesión" : "Iniciar sesión"}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {authenticated
+                          ? "Podés cambiar de cuenta o cerrar sesión en este navegador."
+                          : "Autenticación con cuenta autorizada (Supabase)."}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={handleOpenAuth}
+                        className="h-7 rounded-none text-[11px]"
+                      >
+                        {authenticated ? "Ver cuenta" : "Iniciar sesión"}
+                      </Button>
+                      {authenticated && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => void handleSignOut()}
+                          className="h-7 rounded-none text-[11px] text-muted-foreground hover:text-destructive"
+                        >
+                          <LogOutIcon className="size-3" />
+                          <span>Salir</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </SettingGroup>
+              )}
+
+              {/* 2. Apariencia y sonido */}
+              {showApariencia && (
+                <>
+                  <SettingGroup title="Interfaz y audio">
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-foreground">
+                          Tema visual
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Papel cálido claro u obsidiana nocturna (atajo{" "}
+                          <span className="font-mono">N</span>).
+                        </div>
+                      </div>
                       <div
                         role="radiogroup"
-                        aria-label="Velocidad de reproducción TTS"
-                        className="inline-flex rounded-none border border-border/70 bg-muted/60 p-0.5"
+                        aria-label="Tema visual"
+                        className="inline-flex shrink-0 rounded-none border border-border bg-muted p-0.5"
                       >
-                        {TTS_SPEED_OPTIONS.map((opt) => {
-                          const active =
-                            Math.abs(settings.ttsSpeed - opt.value) < 0.01;
+                        {(
+                          [
+                            { id: "dark", label: "Oscuro" },
+                            { id: "light", label: "Claro" },
+                            { id: "system", label: "Sistema" },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (theme ?? "dark") === opt.id;
                           return (
                             <button
-                              key={opt.label}
+                              key={opt.id}
                               type="button"
                               role="radio"
                               aria-checked={active}
-                              disabled={!settings.ttsEnabled}
                               onClick={() => {
                                 handleToggleSound();
-                                updateSettings({ ttsSpeed: opt.value });
+                                setTheme(opt.id);
                               }}
                               className={cn(
-                                "min-h-6 rounded-none px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums transition-colors",
+                                "h-6 rounded-none px-2 text-[11px] font-medium transition-colors",
                                 active
-                                  ? "bg-card text-foreground shadow-xs"
+                                  ? "border border-primary/40 bg-card text-foreground"
                                   : "text-muted-foreground hover:text-foreground",
                               )}
                             >
@@ -648,257 +601,636 @@ export function SettingsPanel() {
                     </div>
 
                     <SettingSwitchRow
-                      label="Auto-reproducir narración al terminar turno"
-                      description="Lee automáticamente en voz alta la respuesta nueva del DM."
-                      checked={settings.ttsAutoPlay}
-                      disabled={!settings.ttsEnabled}
-                      onCheckedChange={(checked) => {
-                        handleToggleSound();
-                        updateSettings({ ttsAutoPlay: checked });
+                      label="Efectos de sonido (Sensory UI)"
+                      description="Feedback táctil sutil en dados, turnos y paneles (atajo D)."
+                      checked={!muted}
+                      onCheckedChange={(enabled) => {
+                        setMuted(!enabled);
+                        if (enabled) {
+                          void playSound("interaction.toggle");
+                        }
                       }}
                     />
+                  </SettingGroup>
 
-                    <div className="flex flex-col gap-2 rounded-none border border-border/60 bg-background/55 p-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-foreground">
-                          Casting multi-voz (Fish / Drama 3)
-                        </span>
-                        <span className="font-mono text-[10px] text-muted-foreground">
-                          {"<|speaker:0..N|>"}
-                        </span>
+                  <SettingGroup title="Lectura narrativa">
+                    <div className="flex flex-col gap-2 px-3 py-2.5">
+                      <div>
+                        <div className="text-xs font-medium text-foreground">
+                          Velocidad del texto
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Cadencia del streaming mientras narra el Dungeon
+                          Master.
+                        </div>
                       </div>
-                      <p className="text-[11px] leading-snug text-muted-foreground">
-                        Narrador principal (speaker 0) y voces de respaldo por
-                        arquetipo de NPC. Los IDs por personaje se editan en{" "}
-                        <span className="font-medium text-foreground">
-                          Diario → NPCs
-                        </span>
-                        .
-                      </p>
+                      <div
+                        role="radiogroup"
+                        aria-label="Velocidad del streaming de texto"
+                        className="grid grid-cols-4 gap-1 rounded-none border border-border bg-muted p-1"
+                      >
+                        {STREAM_SPEED_OPTIONS.map((opt) => {
+                          const active = settings.streamSpeed === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => {
+                                if (settings.streamSpeed !== opt.value) {
+                                  handleToggleSound();
+                                  updateSettings({ streamSpeed: opt.value });
+                                }
+                              }}
+                              className={cn(
+                                "min-h-7 rounded-none px-1.5 py-1 text-[11px] font-medium transition-colors",
+                                active
+                                  ? "border border-primary/40 bg-card text-foreground"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </SettingGroup>
+                </>
+              )}
 
-                      <label className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-muted-foreground">
-                            Narrador (speaker 0)
+              {/* 3. Motor DM e IA */}
+              {showMotor && (
+                <>
+                  <SettingGroup title="Modelo de Texto (DM)">
+                    <div className="flex flex-col gap-2.5 p-3">
+                      <div
+                        role="radiogroup"
+                        aria-label="Modelo de texto del Dungeon Master"
+                        className="grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+                      >
+                        {MODELS.map((model) => {
+                          const locked =
+                            model.accessTier === "whitelisted" && isGuest;
+                          const selected =
+                            effectiveTextModelId === model.id && !locked;
+
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              disabled={locked}
+                              onClick={() => {
+                                if (locked) return;
+                                handleToggleSound();
+                                updateSettings({ textModel: model.id });
+                              }}
+                              className={cn(
+                                "flex min-h-10 items-center justify-between gap-2 rounded-none border px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                locked
+                                  ? "cursor-not-allowed border-border/60 bg-muted/40 opacity-60"
+                                  : selected
+                                    ? "border-primary/50 bg-primary/[0.08] text-foreground dark:bg-primary/[0.15]"
+                                    : "border-border bg-card text-foreground/90 hover:bg-muted/50",
+                              )}
+                            >
+                              <span className="truncate text-xs font-medium">
+                                {model.name}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {model.badge && !locked && (
+                                  <span className="inline-flex items-center rounded-none border border-primary/40 bg-primary/10 px-1 py-0.5 font-mono text-[10px] font-medium text-primary">
+                                    {model.badge}
+                                  </span>
+                                )}
+                                {locked ? (
+                                  <LockIcon
+                                    className="size-3 text-muted-foreground"
+                                    aria-label="Solo Whitelist"
+                                  />
+                                ) : selected ? (
+                                  <span className="inline-flex size-4 items-center justify-center rounded-none bg-primary/20 text-primary">
+                                    <CheckIcon className="size-2.5" />
+                                  </span>
+                                ) : null}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {selectedTextModelOption?.engine === "v2" && !isGuest && (
+                        <p className="rounded-none border border-primary/30 bg-primary/[0.06] px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
+                          Motor en 2 pasadas fijado por el servidor (Pass 1
+                          mecánicas + Pass 2 narración sin spoilers en{" "}
+                          <span className="font-mono text-foreground">
+                            deepseek-v4.1-flash-1017
+                          </span>
+                          ).
+                        </p>
+                      )}
+
+                      {isGuest && (
+                        <div className="flex items-center justify-between gap-2 rounded-none border border-border bg-muted/40 px-2.5 py-2 text-[11px]">
+                          <span className="text-muted-foreground">
+                            {authenticated
+                              ? "Tu cuenta aún no está en la whitelist."
+                              : "Desbloqueá Whale y Dice v2 iniciando sesión."}
                           </span>
                           <button
                             type="button"
-                            disabled={!settings.ttsEnabled}
-                            onClick={() =>
-                              updateSettings({
-                                ttsVoiceCast: {
-                                  ...settings.ttsVoiceCast,
-                                  narrator: DEFAULT_FISH_NARRATOR_VOICE_ID,
-                                },
-                              })
-                            }
-                            className="font-mono text-[10px] text-primary hover:underline"
+                            onClick={handleOpenAuth}
+                            className="shrink-0 font-medium text-primary underline underline-offset-2 hover:opacity-80"
                           >
-                            Restaurar por defecto
+                            {authenticated ? "Ver cuenta" : "Iniciar sesión"}
                           </button>
                         </div>
-                        <input
-                          type="text"
-                          value={settings.ttsVoiceCast.narrator}
-                          disabled={!settings.ttsEnabled}
-                          onChange={(e) =>
-                            updateSettings({
-                              ttsVoiceCast: {
-                                ...settings.ttsVoiceCast,
-                                narrator: e.target.value,
-                              },
-                            })
-                          }
-                          placeholder={DEFAULT_FISH_NARRATOR_VOICE_ID}
-                          className="h-8 w-full rounded-none border border-border/70 bg-background px-2 font-mono text-[11px] text-foreground outline-none focus-visible:border-ring"
-                        />
-                      </label>
+                      )}
+                    </div>
+                  </SettingGroup>
 
-                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                        {VOICE_ARCHETYPES.map((arch) => (
-                          <label
-                            key={arch.id}
-                            className="flex flex-col gap-0.5"
-                            title={arch.hintEs}
-                          >
-                            <span className="truncate text-[10px] font-medium text-muted-foreground">
-                              {arch.labelEs}
+                  <SettingGroup title="Razonamiento (Thinking)">
+                    <div className="flex flex-col gap-2 p-3">
+                      <div
+                        role="radiogroup"
+                        aria-label="Nivel de razonamiento del modelo"
+                        className="grid grid-cols-4 gap-1 rounded-none border border-border bg-muted p-1"
+                      >
+                        {REASONING_OPTIONS.map((option) => {
+                          const active =
+                            settings.reasoningEffort === option.value;
+                          return (
+                            <button
+                              key={option.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => {
+                                if (settings.reasoningEffort !== option.value) {
+                                  handleToggleSound();
+                                  updateSettings({
+                                    reasoningEffort: option.value,
+                                  });
+                                }
+                              }}
+                              className={cn(
+                                "min-h-8 rounded-none px-2 py-1 text-[11px] font-medium transition-colors",
+                                active
+                                  ? "border border-primary/40 bg-card text-foreground"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {option.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        <span className="font-medium text-foreground">
+                          {activeReasoningOption.label}:
+                        </span>{" "}
+                        {activeReasoningOption.hint} Aumentar el esfuerzo mejora
+                        la consistencia del DM, pero incrementa la latencia y el
+                        consumo de créditos.
+                      </p>
+
+                      {!selectedModelSupportsReasoning && (
+                        <p className="rounded-none border border-border bg-card px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                          {selectedTextModelOption?.name ?? "Este modelo"} no usa
+                          razonamiento extendido; este ajuste se aplica al
+                          volver a Whale.
+                        </p>
+                      )}
+                    </div>
+                  </SettingGroup>
+                </>
+              )}
+
+              {/* 4. Voz y narración (TTS) */}
+              {showVoz && (
+                <SettingGroup title="Voz del Dungeon Master (TTS)">
+                  {isGuest ? (
+                    <div className="flex flex-col gap-2.5 p-3">
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {authenticated
+                          ? "Tu cuenta está autenticada, pero la voz con HeyGen y Fish requiere estar en la whitelist."
+                          : "Iniciá sesión con una cuenta autorizada para escuchar al Dungeon Master con HeyGen o Fish."}
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleOpenAuth}
+                        className="w-full rounded-none border-primary/45 text-primary hover:bg-primary/10"
+                      >
+                        <LockIcon className="size-3.5" />
+                        {authenticated
+                          ? "Revisar estado de acceso"
+                          : "Iniciar sesión para habilitar voz"}
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <SettingSwitchRow
+                        label="Activar voz del Dungeon Master"
+                        description="Habilita los controles de audio en cada respuesta del DM."
+                        checked={settings.ttsEnabled}
+                        onCheckedChange={(checked) => {
+                          handleToggleSound();
+                          updateSettings({ ttsEnabled: checked });
+                        }}
+                      />
+
+                      <div
+                        className={cn(
+                          "flex flex-col gap-2 p-3 transition-opacity",
+                          !settings.ttsEnabled &&
+                            "pointer-events-none opacity-50",
+                        )}
+                      >
+                        <span className="text-xs font-medium text-foreground">
+                          Motor de voz
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Selector de modelo de voz TTS"
+                          className="grid grid-cols-1 gap-1.5 sm:grid-cols-3"
+                        >
+                          {TTS_MODELS.map((ttsModel) => {
+                            const active = settings.ttsModel === ttsModel.id;
+                            return (
+                              <button
+                                key={ttsModel.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                disabled={!settings.ttsEnabled}
+                                onClick={() => {
+                                  handleToggleSound();
+                                  updateSettings({
+                                    ttsModel: ttsModel.id as TtsModelId,
+                                  });
+                                }}
+                                className={cn(
+                                  "flex min-h-9 items-center justify-between gap-2 rounded-none border px-2.5 py-1.5 text-left transition-colors",
+                                  active
+                                    ? "border-success/45 bg-success/10 text-foreground"
+                                    : "border-border bg-card text-foreground/90 hover:bg-muted/50",
+                                )}
+                              >
+                                <span className="truncate text-xs font-medium">
+                                  {ttsModel.name}
+                                </span>
+                                {active && (
+                                  <CheckIcon className="size-3 shrink-0 text-success" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="text-[11px] leading-snug text-muted-foreground">
+                          {
+                            (
+                              TTS_MODELS.find(
+                                (m) => m.id === settings.ttsModel,
+                              ) ?? TTS_MODELS[0]
+                            )?.description
+                          }
+                        </p>
+                      </div>
+
+                      <div
+                        className={cn(
+                          "flex items-center justify-between gap-2 px-3 py-2.5 transition-opacity",
+                          !settings.ttsEnabled &&
+                            "pointer-events-none opacity-50",
+                        )}
+                      >
+                        <span className="text-xs font-medium text-foreground">
+                          Velocidad de voz
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Velocidad de reproducción TTS"
+                          className="inline-flex rounded-none border border-border bg-muted p-0.5"
+                        >
+                          {TTS_SPEED_OPTIONS.map((opt) => {
+                            const active =
+                              Math.abs(settings.ttsSpeed - opt.value) < 0.01;
+                            return (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                disabled={!settings.ttsEnabled}
+                                onClick={() => {
+                                  handleToggleSound();
+                                  updateSettings({ ttsSpeed: opt.value });
+                                }}
+                                className={cn(
+                                  "min-h-6 rounded-none px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums transition-colors",
+                                  active
+                                    ? "bg-card text-foreground"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <SettingSwitchRow
+                        label="Auto-reproducir narración al terminar turno"
+                        description="Lee automáticamente en voz alta la respuesta nueva del DM."
+                        checked={settings.ttsAutoPlay}
+                        disabled={!settings.ttsEnabled}
+                        onCheckedChange={(checked) => {
+                          handleToggleSound();
+                          updateSettings({ ttsAutoPlay: checked });
+                        }}
+                      />
+
+                      <details
+                        className={cn(
+                          "hud-accordion group transition-opacity",
+                          !settings.ttsEnabled &&
+                            "pointer-events-none opacity-50",
+                        )}
+                      >
+                        <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40">
+                          <span>Casting multi-voz (Fish / Drama 3)</span>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            {"<|speaker:0..N|>"}
+                          </span>
+                        </summary>
+                        <div className="flex flex-col gap-2 border-t border-border/70 p-3">
+                          <p className="text-[11px] leading-snug text-muted-foreground">
+                            Narrador principal (speaker 0) y voces de respaldo
+                            por arquetipo de NPC. Los IDs por personaje se
+                            editan en{" "}
+                            <span className="font-medium text-foreground">
+                              Diario → PNJs
                             </span>
+                            .
+                          </p>
+                          <label className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-muted-foreground">
+                                Narrador (speaker 0)
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!settings.ttsEnabled}
+                                onClick={() =>
+                                  updateSettings({
+                                    ttsVoiceCast: {
+                                      ...settings.ttsVoiceCast,
+                                      narrator: DEFAULT_FISH_NARRATOR_VOICE_ID,
+                                    },
+                                  })
+                                }
+                                className="font-mono text-[10px] text-primary hover:underline"
+                              >
+                                Restaurar por defecto
+                              </button>
+                            </div>
                             <input
                               type="text"
-                              value={settings.ttsVoiceCast.archetypes[arch.id]}
+                              value={settings.ttsVoiceCast.narrator}
                               disabled={!settings.ttsEnabled}
                               onChange={(e) =>
                                 updateSettings({
                                   ttsVoiceCast: {
                                     ...settings.ttsVoiceCast,
-                                    archetypes: {
-                                      ...settings.ttsVoiceCast.archetypes,
-                                      [arch.id]: e.target.value,
-                                    },
+                                    narrator: e.target.value,
                                   },
                                 })
                               }
-                              placeholder="ID Fish Audio (opcional)"
-                              className="h-7 w-full rounded-none border border-border/70 bg-background px-2 font-mono text-[10px] text-foreground outline-none focus-visible:border-ring"
+                              placeholder={DEFAULT_FISH_NARRATOR_VOICE_ID}
+                              className="h-8 w-full rounded-none border border-border bg-card px-2 font-mono text-[11px] text-foreground outline-none focus-visible:border-ring"
                             />
                           </label>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                            {VOICE_ARCHETYPES.map((arch) => (
+                              <label
+                                key={arch.id}
+                                className="flex flex-col gap-0.5"
+                                title={arch.hintEs}
+                              >
+                                <span className="truncate text-[10px] font-medium text-muted-foreground">
+                                  {arch.labelEs}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={
+                                    settings.ttsVoiceCast.archetypes[arch.id]
+                                  }
+                                  disabled={!settings.ttsEnabled}
+                                  onChange={(e) =>
+                                    updateSettings({
+                                      ttsVoiceCast: {
+                                        ...settings.ttsVoiceCast,
+                                        archetypes: {
+                                          ...settings.ttsVoiceCast.archetypes,
+                                          [arch.id]: e.target.value,
+                                        },
+                                      },
+                                    })
+                                  }
+                                  placeholder="ID Fish Audio (opcional)"
+                                  className="h-7 w-full rounded-none border border-border bg-card px-2 font-mono text-[10px] text-foreground outline-none focus-visible:border-ring"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </details>
+                    </>
+                  )}
+                </SettingGroup>
               )}
-            </section>
 
-            {/* 4. Opciones de Desarrollador */}
-            <section
-              aria-labelledby="settings-dev-title"
-              className="flex flex-col gap-2.5 rounded-none border border-border/80 bg-card/85 p-3"
-            >
-              <div className="flex items-center gap-1.5">
-                <WrenchIcon className="size-3.5 text-primary" />
-                <h3
-                  id="settings-dev-title"
-                  className="font-serif text-sm font-semibold text-foreground"
-                >
-                  Opciones de Desarrollador
-                </h3>
-              </div>
+              {/* 5. Atajos de teclado */}
+              {showAtajos && (
+                <>
+                  <SettingGroup title="Navegación y mesa">
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Colapsar o expandir barra izquierda
+                      </span>
+                      <KbdGroup>
+                        <Kbd>Ctrl</Kbd>
+                        <span>+</span>
+                        <Kbd>B</Kbd>
+                      </KbdGroup>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Abrir o cambiar a Ficha / Diario / Tablero
+                      </span>
+                      <KbdGroup>
+                        <Kbd>Alt</Kbd>
+                        <span>+</span>
+                        <Kbd>1</Kbd>
+                        <Kbd>2</Kbd>
+                        <Kbd>3</Kbd>
+                      </KbdGroup>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Abrir o cerrar ajustes
+                      </span>
+                      <Kbd>P</Kbd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Iniciar o terminar dictado (STT)
+                      </span>
+                      <KbdGroup>
+                        <Kbd>Alt</Kbd>
+                        <span>+</span>
+                        <Kbd>M</Kbd>
+                      </KbdGroup>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Silenciar o activar sonido
+                      </span>
+                      <Kbd>D</Kbd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">Cambiar tema</span>
+                      <Kbd>N</Kbd>
+                    </div>
+                  </SettingGroup>
 
-              <SettingSwitchRow
-                label="Ocultar componentes de desarrollador"
-                description="Apaga o enciende todos los indicadores técnicos de una sola vez."
-                checked={allDevHidden}
-                onCheckedChange={(hideAll) => {
-                  handleToggleSound();
-                  const show = !hideAll;
-                  updateSettings({
-                    showDevContextMeter: show,
-                    showDevTensionMeter: show,
-                    showDevLatencyTimer: show,
-                    showDevReasoningView: show,
-                    showDevEventLog: show,
-                  });
+                  <SettingGroup title="Tablero táctico">
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Herramientas Mover / Medir / Tiza
+                      </span>
+                      <KbdGroup>
+                        <Kbd>V</Kbd>
+                        <Kbd>M</Kbd>
+                        <Kbd>T</Kbd>
+                      </KbdGroup>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Mover ficha seleccionada
+                      </span>
+                      <Kbd>↑ ↓ ← →</Kbd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground">
+                      <span className="text-foreground">
+                        Zoom y ajustar grilla
+                      </span>
+                      <KbdGroup>
+                        <Kbd>+</Kbd>
+                        <Kbd>-</Kbd>
+                        <Kbd>0</Kbd>
+                      </KbdGroup>
+                    </div>
+                  </SettingGroup>
+                </>
+              )}
+
+              {/* 6. Desarrollador */}
+              {showDev && (
+                <SettingGroup title="Instrumentación técnica">
+                  <SettingSwitchRow
+                    label="Ocultar componentes de desarrollador"
+                    description="Apaga o enciende todos los indicadores técnicos de una sola vez."
+                    checked={allDevHidden}
+                    onCheckedChange={(hideAll) => {
+                      handleToggleSound();
+                      const show = !hideAll;
+                      updateSettings({
+                        showDevContextMeter: show,
+                        showDevTensionMeter: show,
+                        showDevLatencyTimer: show,
+                        showDevReasoningView: show,
+                        showDevEventLog: show,
+                      });
+                    }}
+                  />
+                  <SettingSwitchRow
+                    label="Medidor de contexto LLM"
+                    description="Tokens estimados y ventana de mensajes sobre el input."
+                    checked={settings.showDevContextMeter}
+                    onCheckedChange={(checked) => {
+                      handleToggleSound();
+                      updateSettings({ showDevContextMeter: checked });
+                    }}
+                  />
+                  <SettingSwitchRow
+                    label="Termómetro de tensión (HUD)"
+                    description="Indicador de tensión narrativa 0–100, fase de turno y acto macro."
+                    checked={settings.showDevTensionMeter}
+                    onCheckedChange={(checked) => {
+                      handleToggleSound();
+                      updateSettings({ showDevTensionMeter: checked });
+                    }}
+                  />
+                  <SettingSwitchRow
+                    label="Velocidad / cronómetro de respuesta"
+                    description="Temporizador en vivo mientras el DM resuelve y narra."
+                    checked={settings.showDevLatencyTimer}
+                    onCheckedChange={(checked) => {
+                      handleToggleSound();
+                      updateSettings({ showDevLatencyTimer: checked });
+                    }}
+                  />
+                  <SettingSwitchRow
+                    label="Vista de razonamiento en mensajes"
+                    description="Bloques de pensamiento interno dentro de la traza del turno."
+                    checked={settings.showDevReasoningView}
+                    onCheckedChange={(checked) => {
+                      handleToggleSound();
+                      updateSettings({ showDevReasoningView: checked });
+                    }}
+                  />
+                  <SettingSwitchRow
+                    label="Historial técnico de eventos (Log y seq)"
+                    description="Muestra la sub-pestaña Log, los números de secuencia y el ruleset en Diario."
+                    checked={settings.showDevEventLog}
+                    onCheckedChange={(checked) => {
+                      handleToggleSound();
+                      updateSettings({ showDevEventLog: checked });
+                    }}
+                  />
+                </SettingGroup>
+              )}
+            </div>
+
+            {/* Pie */}
+            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-t border-border/70 px-4">
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <SparklesIcon className="size-3 text-primary" />
+                <span>Esc · P para abrir o cerrar</span>
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="rounded-none"
+                onClick={() => {
+                  void playSound("interaction.tap");
+                  resetSettings();
                 }}
-              />
-
-              <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
-                <SettingSwitchRow
-                  label="Medidor de contexto LLM"
-                  description="Tokens estimados y ventana de mensajes sobre el input."
-                  checked={settings.showDevContextMeter}
-                  onCheckedChange={(checked) => {
-                    handleToggleSound();
-                    updateSettings({ showDevContextMeter: checked });
-                  }}
-                />
-                <SettingSwitchRow
-                  label="Termómetro de tensión (HUD)"
-                  description="Indicador de tensión narrativa 0–100, fase de turno y acto macro."
-                  checked={settings.showDevTensionMeter}
-                  onCheckedChange={(checked) => {
-                    handleToggleSound();
-                    updateSettings({ showDevTensionMeter: checked });
-                  }}
-                />
-                <SettingSwitchRow
-                  label="Velocidad / cronómetro de respuesta"
-                  description="Temporizador en vivo mientras el DM resuelve y narra."
-                  checked={settings.showDevLatencyTimer}
-                  onCheckedChange={(checked) => {
-                    handleToggleSound();
-                    updateSettings({ showDevLatencyTimer: checked });
-                  }}
-                />
-                <SettingSwitchRow
-                  label="Vista de razonamiento en mensajes"
-                  description="Bloques de pensamiento interno dentro de la traza del turno."
-                  checked={settings.showDevReasoningView}
-                  onCheckedChange={(checked) => {
-                    handleToggleSound();
-                    updateSettings({ showDevReasoningView: checked });
-                  }}
-                />
-                <SettingSwitchRow
-                  label="Historial técnico de eventos (Log y seq)"
-                  description="Muestra la pestaña Log, los números de secuencia y el ruleset en el HUD."
-                  checked={settings.showDevEventLog}
-                  onCheckedChange={(checked) => {
-                    handleToggleSound();
-                    updateSettings({ showDevEventLog: checked });
-                  }}
-                />
-              </div>
-            </section>
-
-            <section
-              aria-labelledby="settings-shortcuts-title"
-              className="flex flex-col gap-2 rounded-none border border-border/70 bg-card/60 p-3"
-            >
-              <h3
-                id="settings-shortcuts-title"
-                className="font-serif text-sm font-semibold text-foreground"
               >
-                Atajos de teclado
-              </h3>
-              <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>Abrir o cerrar ajustes</span>
-                <Kbd>P</Kbd>
-              </div>
-              <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>Abrir o cerrar la ficha</span>
-                <KbdGroup>
-                  <Kbd>Alt</Kbd>
-                  <span>+</span>
-                  <Kbd>H</Kbd>
-                </KbdGroup>
-              </div>
-              <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>Abrir o cerrar campañas</span>
-                <KbdGroup>
-                  <Kbd>Alt</Kbd>
-                  <span>+</span>
-                  <Kbd>C</Kbd>
-                </KbdGroup>
-              </div>
-              <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>Iniciar o terminar dictado</span>
-                <KbdGroup>
-                  <Kbd>Alt</Kbd>
-                  <span>+</span>
-                  <Kbd>M</Kbd>
-                </KbdGroup>
-              </div>
-              <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>Silenciar o activar sonido</span>
-                <Kbd>D</Kbd>
-              </div>
-              <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>Cambiar tema</span>
-                <Kbd>N</Kbd>
-              </div>
-            </section>
-          </div>
-
-          {/* Pie */}
-          <div className="flex items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <SparklesIcon className="size-3 text-primary" />
-              <span>Esc · P para abrir/cerrar</span>
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                void playSound("interaction.tap");
-                resetSettings();
-              }}
-            >
-              <RotateCcwIcon className="size-3" />
-              Restablecer
-            </Button>
+                <RotateCcwIcon className="size-3" />
+                Restablecer
+              </Button>
+            </div>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>

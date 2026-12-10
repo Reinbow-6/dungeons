@@ -1,7 +1,10 @@
 import {
+  advanceCombatTurn,
   CORE_SPELLS_521,
+  createRng,
   type CombatState,
   type GameEvent,
+  type GameState,
 } from "@dungeons/rules";
 import { listSpells } from "@dungeons/srd";
 import * as React from "react";
@@ -28,10 +31,12 @@ import {
   SpellIcon,
 } from "@/components/game/spell-icons";
 import { SensoryUIProvider } from "@/components/ui/sensory-ui/config/provider";
+import { hasFailedResolutionInParts } from "@/lib/game/chat-helpers";
 import {
   describeGameEvent,
   groupPublicEventsByRound,
 } from "@/lib/game/event-description";
+import { canActInCombat, type RoomState } from "@/lib/game/permissions";
 import {
   formatTypingLabel,
   pruneTypingPeers,
@@ -388,12 +393,10 @@ describe("HUD-02: CombatRibbon y CombatStartBanner", () => {
   });
 });
 
-describe("UI-03: Navegación A+C en ChatHeader", () => {
-  it("renders header campaign selector and party avatars without floating party overlay toggle", () => {
+describe("UI-03: Navegación minimalista en ChatHeader", () => {
+  it("renders title, stage progress, and party avatars in minimalist ChatHeader", () => {
     const html = renderWithSensory(
       React.createElement(ChatHeader, {
-        campaignMenuOpen: false,
-        onCampaignMenuOpenChange: () => {},
         hasActiveConversation: true,
         sceneOrAdventureTitle: "Muelle de Aguas Quietas",
         questStageProgress: { current: 2, total: 5 },
@@ -523,5 +526,146 @@ describe("UI-05: Iconos de conjuros, dados y avatares determinísticos", () => {
     );
     expect(html).toContain(">B<");
     expect(html).toContain("--avatar-");
+  });
+});
+
+describe("Playtest regressions: WRONG_MODE, combat defeat loop, enemy turn lock", () => {
+  it("does not treat WRONG_MODE redirect as a failed resolution that aborts declare_check", () => {
+    expect(
+      hasFailedResolutionInParts([
+        {
+          type: "tool-cast_spell",
+          state: "output-available",
+          output: { ok: false, code: "WRONG_MODE" },
+        },
+      ]),
+    ).toBe(false);
+    expect(
+      hasFailedResolutionInParts([
+        {
+          type: "tool-cast_spell",
+          state: "output-available",
+          output: { ok: false, code: "SPELL_NOT_KNOWN" },
+        },
+      ]),
+    ).toBe(true);
+  });
+
+  it("stops advanceCombatTurn with ALL_PCS_DEFEATED instead of looping enemy turns", () => {
+    const state = {
+      campaignId: "c1",
+      sessionId: "s1",
+      ruleset: "5e-full",
+      sceneId: "sc1",
+      lastSeq: 10,
+      characters: {},
+      flags: {},
+      unlockedClues: {},
+      scenes: {
+        sc1: {
+          id: "sc1",
+          titleEs: "Ciénaga",
+          summaryEs: "",
+          allowedTransitions: [],
+          clues: [],
+        },
+      },
+      combat: {
+        active: true,
+        round: 3,
+        turnIndex: 1,
+        combatants: [
+          {
+            id: "pc_orfeo",
+            actorId: "pc_orfeo",
+            name: "Orfeo",
+            kind: "pc",
+            initiative: 12,
+            hp: { current: 0, max: 9 },
+            ac: 13,
+            attacks: [],
+            vulnerabilities: [],
+            immunities: [],
+            defeated: true,
+          },
+          {
+            id: "enemy_1",
+            name: "Hombre Lobo #1",
+            kind: "enemy",
+            initiative: 19,
+            hp: { current: 58, max: 58 },
+            ac: 11,
+            attacks: [],
+            vulnerabilities: [],
+            immunities: [],
+            defeated: false,
+          },
+          {
+            id: "enemy_2",
+            name: "Hombre Lobo #2",
+            kind: "enemy",
+            initiative: 15,
+            hp: { current: 58, max: 58 },
+            ac: 11,
+            attacks: [],
+            vulnerabilities: [],
+            immunities: [],
+            defeated: false,
+          },
+        ],
+      },
+    } as unknown as GameState;
+
+    const res = advanceCombatTurn(
+      state,
+      { sceneId: "sc1" },
+      {
+        rng: createRng("seed"),
+        createId: () => "ev-1",
+        now: () => "2026-12-07T00:00:00.000Z",
+      },
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.code).toBe("ALL_PCS_DEFEATED");
+    }
+  });
+
+  it("blocks non-host players from acting during an enemy combat turn", () => {
+    const state = {
+      combat: {
+        active: true,
+        round: 1,
+        turnIndex: 0,
+        combatants: [
+          { id: "enemy_1", name: "Hombre Lobo #1", kind: "enemy", defeated: false },
+          { id: "pc_theron", actorId: "pc_theron", name: "Theron", kind: "pc", defeated: false },
+        ],
+      },
+      characters: {
+        pc_theron: { id: "pc_theron", name: "Theron" },
+      },
+    } as unknown as GameState;
+
+    const room: RoomState = {
+      roomCode: "ABCD-1234",
+      roomChannelSecret: "sec",
+      paused: false,
+      stateVersion: 1,
+      dmBusy: false,
+      dmBusyActorId: null,
+      myRole: "player",
+      myMemberId: "m-2",
+      myActorId: "pc_theron",
+      members: [
+        { memberId: "m-1", role: "owner", actorId: "pc_kael", displayName: "User", joinedAt: "", isSelf: false },
+        { memberId: "m-2", role: "player", actorId: "pc_theron", displayName: "Antigravity", joinedAt: "", isSelf: true },
+      ],
+      queue: [],
+    };
+
+    const perm = canActInCombat(state, room, "pc_theron");
+    expect(perm.allowed).toBe(false);
+    expect(perm.code).toBe("NOT_YOUR_TURN");
   });
 });

@@ -136,11 +136,13 @@ export interface DeclareCheckToolOutput {
   targetId?: string;
   targetName?: string;
   attackNameEs?: string;
+  spellNameEs?: string;
   hit?: boolean;
   isCritical?: boolean;
   damageApplied?: number;
   damageType?: string;
   damageRolls?: number[];
+  healingApplied?: number;
   targetHpAfter?: number;
   targetDefeated?: boolean;
   nextActiveCombatantName?: string;
@@ -300,6 +302,7 @@ export interface CombatAttackToolInput {
 
 export interface CombatAttackToolOutput {
   ok: boolean;
+  code?: string;
   messageEs: string;
   attackerId?: string;
   attackerName?: string;
@@ -681,6 +684,24 @@ export interface SuggestActionsToolOutput {
   actions: SuggestedActionItem[];
 }
 
+export interface MoveCombatantToolInput {
+  combatantId: string;
+  coord: string;
+}
+
+export interface MoveCombatantToolOutput {
+  ok: boolean;
+  code?: string;
+  messageEs: string;
+  combatantId?: string;
+  combatantName?: string;
+  fromCoord?: string;
+  toCoord?: string;
+  squares?: number;
+  metersLabelEs?: string;
+  seq?: number;
+}
+
 export type DmToolSetTypes = {
   resolve_check: {
     input: ResolveCheckToolInput;
@@ -733,6 +754,10 @@ export type DmToolSetTypes = {
   combat_disposition: {
     input: CombatDispositionToolInput;
     output: CombatDispositionToolOutput;
+  };
+  move_combatant: {
+    input: MoveCombatantToolInput;
+    output: MoveCombatantToolOutput;
   };
   apply_condition: {
     input: ApplyConditionToolInput;

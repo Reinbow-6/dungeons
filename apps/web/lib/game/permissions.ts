@@ -24,12 +24,14 @@ export interface RoomSettings {
   modelId: string | null;
   reasoningEffort: string | null;
   rollMode: "digital" | "hybrid";
+  shareHostModel?: boolean;
 }
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   modelId: null,
   reasoningEffort: null,
   rollMode: "digital",
+  shareHostModel: false,
 };
 
 export interface RoomState {
@@ -153,6 +155,16 @@ export function canActInCombat(
         };
       }
       return { allowed: true };
+    }
+    if (activeCombatant) {
+      if (room.myRole === "owner") {
+        return { allowed: true };
+      }
+      return {
+        allowed: false,
+        code: "NOT_YOUR_TURN",
+        messageEs: `Es el turno de ${activeCombatant.name}. Esperá tu turno.`,
+      };
     }
   }
 

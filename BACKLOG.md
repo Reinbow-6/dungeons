@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-06** — cierra Tanda 2 completa (`HUD-01`, `HUD-02`, `UI-03` variante A+C, `UI-04` y presencia en UI de `UI-05`).
+Última actualización: **2026-12-10** — cierra `HUD-03` (tablero fase 1) + fixes de playtest UXFF, y agrega **Tanda 4 (Auditoría)** + `HUD-05` + `UX-01`.
 
 ---
 
@@ -168,10 +168,10 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
 ## Tanda 3 — Superficies nuevas
 
-### HUD-03 · Tablero por coordenadas (fase 1: pizarra)
-- **Evidencia:** `Combatant` ya tiene `speed` y `movementRemaining`; **no** hay `x,y`.
-- **Qué hacer:** `x,y` opcional en el combatiente, overlay a pantalla completa con grilla, drag de
-  jugadores y DM, regla de medición. **Sin** línea de visión, muros, niebla ni plantillas.
+### HUD-03 · Tablero por coordenadas (fase 1: pizarra) · `hecho`
+- **Evidencia:** `packages/rules/src/board.ts`, `apps/web/app/api/game/board/route.ts`, `apps/web/agent/tools/move-combatant.ts`, `apps/web/components/game/tactical-board.tsx` y panel lateral derecho del rework workbench (`app-sidebar.tsx`, `game-sidebar.tsx`, `settings-panel.tsx`).
+- **Qué hacer:** `x,y` opcional en el combatiente, overlay/panel derecho con grilla, drag de
+  jugadores y DM, tap-to-move, regla de medición 5e y tiza visual opcional. **Sin** línea de visión, muros, niebla ni plantillas.
 - **Aceptación:** dos jugadores ven las mismas posiciones tras mover una ficha; el DM recibe en su
   contexto un resumen textual ("Alba a 3 casillas del lobo"). **Tamaño:** L.
 - **Fase 2 (no ahora):** validar movimiento contra `movementRemaining` y alcance de ataques.
@@ -190,6 +190,66 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 - **Aceptación:** sesión observada y cronometrada; se anotan los puntos de duda y salen ítems nuevos.
   **Tamaño:** S.
 
+### HUD-05 · Panel lateral redimensionable · `nuevo`
+- **Evidencia:** `apps/web/components/game/game-sidebar.tsx` y `apps/web/components/chat.tsx` usan un ancho fijo en `lg+` para el HUD derecho (Ficha / Diario / Tablero).
+- **Qué hacer:** manija vertical de arrastre (`cursor-col-resize`) en el borde izquierdo del panel lateral en desktop (`lg+`), con ancho acotado (p. ej. `320px–680px`), teclado accesible y persistencia en `localStorage` (vía `useSyncExternalStore` para cumplir `react-hooks/set-state-in-effect`).
+- **Aceptación:** arrastrar el borde redimensiona suave sin seleccionar texto, mantiene la geometría recta (`1px`), respeta el mínimo/máximo y conserva el ancho tras recargar.
+- **Tamaño:** S.
+
+### UX-01 · Botón "Continuar narración" cuando el modelo se traba · `nuevo`
+- **Evidencia:** `apps/web/lib/game/conversation.ts:359-366` ya permite continuar turnos del asistente que ejecutaron tools pero quedaron sin texto narrativo; falta dispararlo desde la UI (y cubrir también cortes a mitad de párrafo o stream abortado).
+- **Qué hacer:** mostrar un botón discreto **"Continuar narración"** al pie del último mensaje del DM (o en el estado de error/corte del turno) cuando el turno terminó incompleto, vacío de texto o se interrumpió, enviando una continuación sin duplicar tiradas ni contaminar el historial del jugador.
+- **Aceptación:** si el stream se corta, el modelo se frena tras ejecutar tools o el jugador pide continuar un turno trunco, un clic reanuda la narración en el mismo mensaje del asistente (en `v1` y `v2`, local y remoto).
+- **Tamaño:** S–M.
+
+---
+
+## Tanda 4 — Auditoría 2026-12-10 (estabilidad, seguridad y limpieza)
+
+Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chicos y verificables.
+
+### AUD-01 · Desbloquear `pnpm` y registrar migraciones 0008/0009 · `nuevo` (Prioridad 0)
+- **Hallazgos:** #1, #2, #16.
+- **Evidencia:** `pnpm-workspace.yaml:4-7` (`set this to true or false` rompe `pnpm test/typecheck/build`); `apps/web/drizzle/meta/_journal.json` corta en `0007` y omite `0008_campaign_engine.sql` y `0009_room_settings.sql`; `eng.traineddata` (5.2 MB) sin ignorar en `.gitignore` y 37 PNGs de auditoría (10.5 MB) en `docs/`.
+- **Qué hacer:** definir `allowBuilds` booleanos en `pnpm-workspace.yaml` (o sacar `packages/pdf2pack` del workspace hasta terminarlo); agregar `0008` y `0009` a `drizzle/meta/_journal.json`; borrar `eng.traineddata`, sumar `*.traineddata` (y `.worktrees/`) a `.gitignore` y limpiar PNGs temporales de `docs/`.
+- **Aceptación:** `pnpm typecheck`, `pnpm test` y `pnpm --filter @dungeons/web db:migrate` corren limpios sin flags extra.
+- **Tamaño:** S.
+
+### AUD-02 · Arreglar tools interactivos y spend cap en Dice v2 · `nuevo`
+- **Hallazgos:** #3, #9, #10.
+- **Evidencia:** `apps/web/agent/dice-engine.ts:335-338` descarta `declare_check` y `ask_user` porque no tienen `toolResults`; `apps/web/app/api/chat/route.ts:926-942` emite `tool-output-available` siempre y `1048-1093` no llama a `recordSpendUsagePersistent`; `campaigns/route.ts:128-146`, `rooms/join/route.ts:114-132` y `rooms/sync/route.ts:91-108` omiten `engine`.
+- **Qué hacer:** conservar llamadas pendientes de `declare_check`/`ask_user` en Pass 1.5 y emitir solo `tool-input-available` en el stream (corrigiendo `dice-engine.test.ts`); sumar `recordSpendUsagePersistent` al `onFinish` de v2; extraer un serializer único de campaña que incluya `engine`.
+- **Aceptación:** modo Híbrido y `ask_user` funcionan en Dice v2 con test real sin `toolResults` falsos; los tokens de v2 cuentan para el cupo diario; recargar o sincronizar sala mantiene `engine: "v2"`.
+- **Tamaño:** M.
+
+### AUD-03 · Cerrar huecos de permisos y abuso en salas, economía y packs · `nuevo`
+- **Hallazgos:** #4, #5, #6, #11, #18.
+- **Evidencia:** `rollback_to_event` accesible a no-anfitriones vía `/api/chat` (`agent.ts:706-774`, `supabase-store.ts:1009-1021`); `claimActor` acepta `reclaim: true` sin prueba y borra al miembro activo (`rooms/claim/route.ts:15`, `supabase-store.ts:1853-1898`); `/api/game/economy:443-463` y `/api/game/level-up:115-142` permiten oro infinito, precios arbitrarios y `milestone: true` a no-anfitriones; `POST /api/game/packs` sin rate limit ni tope de cantidad; retry de `board/route.ts:268-303` saltea `checkBoardPermission`.
+- **Qué hacer:** bloquear `rollback_to_event` y `rollbackCampaign` a solo anfitrión; sacar self-`reclaim` no autenticado (dejar reasignación al anfitrión o usar token firmado); exigir anfitrión en `milestone: true`, `goldDelta` libre y precios fuera de catálogo; aplicar `checkRateLimitPersistent` + límite por invitado en `/api/game/packs`; re-validar permisos tras recargar en `board/route.ts`.
+- **Aceptación:** tests de regresión confirman `403` para cada intento no autorizado y `429` en spam de `/api/game/packs`.
+- **Tamaño:** M.
+
+### AUD-04 · Integridad de datos: transferencias atómicas, `autoRoll` e intro sin duplicados · `nuevo`
+- **Hallazgos:** #7, #8, #12.
+- **Evidencia:** `economy/route.ts:394-411` hace débito y crédito en 2 transacciones separadas; `declare-check/route.ts:623,701,824,973,1279,1425` pasa `declared` vacío con `autoRoll: true`; `supabase-store.ts:893-926` chequea `messages.length > 0` fuera de transacción en `seedOpeningIntro`.
+- **Qué hacer:** emitir un único evento `CURRENCY_CHANGED` con ambos `goldChanges`; unificar el manejo de `!isAutoRoll` en `declare-check`; re-chequear intro dentro de la transacción (o índice único parcial).
+- **Aceptación:** transferencia P2P escribe 1 solo evento atómico; `autoRoll: true` funciona o rechaza explícitamente en los 9 propósitos; dos llamadas paralelas a `/intro` insertan un único mensaje.
+- **Tamaño:** S–M.
+
+### AUD-05 · Tests de `SupabaseGameStore` y fin de replays redundantes · `nuevo`
+- **Hallazgos:** #13, #14.
+- **Evidencia:** 0 tests ejecutan `SupabaseGameStore` (2,472 líneas) y ya derivó de `InMemoryGameStore`; `loadCampaign` re-ejecuta `reduceEvents` desde seq 0 en cada request (sin leer `game_state_snapshots.state`) y `memory/route.ts` lo llama 3 veces por clic.
+- **Qué hacer:** agregar suite de contrato contra Postgres para operaciones críticas del store; reemplazar los 2×/3× `loadCampaign` en `memory`, `messages`, `mode` y `npcs` por consultas directas; actualizar/leer `game_state_snapshots.state` o eliminar la columna sin uso.
+- **Aceptación:** suite de `SupabaseGameStore` pasa en Postgres real y editar/borrar un recuerdo hace 1 lectura ligera en vez de 3 replays completos.
+- **Tamaño:** M–L.
+
+### AUD-06 · Limpieza de código muerto, duplicación y dependencias · `nuevo`
+- **Hallazgos:** #15, #17, #19.
+- **Evidencia:** 5 componentes sin referencias (`campaign-selector.tsx`, `party-builder.tsx`, `class-icon.tsx`, `sound-toggle.tsx`, `theme-toggle.tsx` = 1,410 líneas); wrapper `commitEventWithRetry` sin retry real (`operations.ts:24-42`); 9 bloques repetidos en `declare-check/route.ts` y ~250 líneas duplicadas entre v1/v2 en `chat/route.ts`; `dotenv` en `dependencies`, `shiki` para chat sin código, y packs sin usar en `sensory-ui`.
+- **Qué hacer:** borrar los 5 componentes muertos y `commitEventWithRetry`; extraer helper común en `declare-check` y callbacks compartidos en `chat/route.ts`; mover `dotenv` a `devDependencies` y podar `shiki` / packs no usados de `sensory-ui`.
+- **Aceptación:** `-2,200` a `-4,400` líneas con `typecheck`, `eslint --max-warnings 0` y toda la suite verde.
+- **Tamaño:** M.
+
 ---
 
 ## Orden propuesto
@@ -199,7 +259,8 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 | 0 | BUG-01, 02, 06, 03, 04 · UI-01, UI-02 | Todos S/M y se ven al instante; **BUG-06 es el que puede arruinar una partida** |
 | 1 | FEA-01, SYS-01, FEA-02 | Reglas, acceso y configuración de sala |
 | 2 | HUD-01, HUD-02, UI-03, UI-04 | Lo que más se nota en la mesa |
-| 3 | HUD-03, HUD-04, UI-06 | Superficies nuevas: cada una necesita diseño propio |
+| 3 | HUD-03, HUD-04, HUD-05, UX-01, UI-06 | Superficies nuevas y mejoras de flujo en mesa |
+| 4 | AUD-01 → AUD-06 | Desbloquear build/migraciones, corregir Dice v2 y cerrar seguridad antes de limpiar deuda |
 
 ## Decisiones cerradas
 

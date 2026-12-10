@@ -16,6 +16,7 @@ export interface DescribedGameEvent {
   round: number | null;
   spellId?: string;
   hasDieRoll?: boolean;
+  quiet?: boolean;
 }
 
 export interface EventRoundGroup {
@@ -789,6 +790,40 @@ export function describeGameEvent(
         round,
       };
     }
+
+    case "BOARD_TOKEN_MOVED": {
+      const combatantName =
+        readString(payload, "combatantName") ?? actor;
+      const fromCoord = readString(payload, "fromCoord");
+      const toCoord = readString(payload, "toCoord") ?? "casilla";
+      const metersLabel = readString(payload, "metersLabelEs");
+      return {
+        seq: event.seq,
+        text: `${combatantName} se movió a ${toCoord}`,
+        title: `${combatantName} → ${toCoord}`,
+        detail:
+          fromCoord && metersLabel
+            ? `${fromCoord} → ${toCoord} (${metersLabel})`
+            : undefined,
+        rollText: metersLabel,
+        tone: "info",
+        toastTone: "neutral",
+        round,
+        quiet: true,
+      };
+    }
+
+    case "BOARD_UPDATED": {
+      return {
+        seq: event.seq,
+        text: "Tablero táctico actualizado",
+        title: "Tablero actualizado",
+        tone: "info",
+        toastTone: "neutral",
+        round,
+        quiet: true,
+      };
+    }
   }
 }
 
@@ -841,6 +876,9 @@ export function groupPublicEventsByRound(
 
   for (const ev of publicEvents) {
     const described = describeGameEvent(ev, { actorNames });
+    if (described.quiet) {
+      continue;
+    }
 
     if (ev.type === "COMBAT_STARTED") {
       inCombat = true;

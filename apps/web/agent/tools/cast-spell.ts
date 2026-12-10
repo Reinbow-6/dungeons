@@ -24,7 +24,7 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         slotLevel: z.number().int().min(0).max(9).optional(),
         targetId: z.string().min(1).optional(),
         actionCost: z
-          .enum(["action", "bonus_action", "reaction", "free"])
+          .enum(["action", "bonus_action", "reaction"])
           .optional(),
         mode: RollModeZod.optional(),
       })
@@ -65,6 +65,37 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         ? resolved.spell
         : undefined;
 
+      const coreSpec = CORE_SPELLS_521[canonicalId];
+      const canonicalActionCost: "action" | "bonus_action" | "reaction" =
+        coreSpec
+          ? coreSpec.castingAction === "bonus_action" ||
+            coreSpec.castingAction === "reaction"
+            ? coreSpec.castingAction
+            : "action"
+          : srdFallback?.castingTime && /bonus/i.test(srdFallback.castingTime)
+            ? "bonus_action"
+            : srdFallback?.castingTime && /reaction/i.test(srdFallback.castingTime)
+              ? "reaction"
+              : (input.actionCost ?? "action");
+
+      if (state.combat?.active && canonicalActionCost !== "reaction") {
+        const activeCombatant = state.combat.combatants[state.combat.turnIndex];
+        const casterCombatant = state.combat.combatants.find(
+          (c) => c.actorId === input.casterId || c.id === input.casterId,
+        );
+        if (
+          activeCombatant &&
+          casterCombatant &&
+          activeCombatant.id !== casterCombatant.id
+        ) {
+          return {
+            ok: false,
+            code: "NOT_ACTIVE_TURN",
+            messageEs: `No es el turno de ${casterCombatant.name}: el turno activo es de ${activeCombatant.name}. Avanzá con combat_next_turn hasta su turno antes de lanzar conjuros que consumen acción o acción adicional.`,
+          };
+        }
+      }
+
       const fallbackDamage = srdFallback?.damageAtSlotLevel
         ? (srdFallback.damageAtSlotLevel[
             String(input.slotLevel ?? srdFallback.level)
@@ -76,6 +107,7 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         {
           ...input,
           spellId: canonicalId,
+          actionCost: canonicalActionCost,
           ...(srdFallback
             ? {
                 spellMetaFallback: {
@@ -140,6 +172,15 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         parts.push(
           `slots Nv.${res.slotLevelUsed}: ${res.slotPoolAfter.current}/${res.slotPoolAfter.max}`,
         );
+      }
+      if (state.combat?.active) {
+        const costLabel =
+          canonicalActionCost === "bonus_action"
+            ? "Acción adicional usada"
+            : canonicalActionCost === "reaction"
+              ? "Reacción usada"
+              : "Acción usada (si terminó su turno, llamá a combat_next_turn)";
+        parts.push(costLabel);
       }
 
       return {

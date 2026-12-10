@@ -6,6 +6,7 @@ export * from './modifiers.js';
 export * from './events.js';
 export * from './resolvers.js';
 export * from './combat.js';
+export * from './board.js';
 export * from './spells.js';
 export * from './rest-and-death.js';
 export * from './adventure-pack.js';

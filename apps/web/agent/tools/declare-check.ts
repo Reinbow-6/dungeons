@@ -11,7 +11,7 @@ import { CheckTargetZod, RollModeZod } from "./runtime";
  */
 export const declareCheckTool = tool({
   description:
-    "Solicita al jugador que tire su dado físico real e ingrese el resultado por teclado (Modo Manual). Nunca envíes números de dado ni totales. Usá purpose: 'check' (pruebas de habilidad), 'investigate' (buscar pistas), 'save' (salvación de característica pasando str|dex|con|int|wis|cha en skill), 'attack' (ataques en combate pasando targetId y opcionalmente attackId; si acierta la UI pide el daño en un segundo paso), 'initiative' (iniciativa al iniciar combate), 'damage' (daño suelto pasando targetId y diceExpression), 'death_save' (salvación contra la muerte en 0 PG), 'spell' (conjuros con tirada de ataque, daño o curación pasando spellId y opcionalmente targetId/slotLevel) o 'short_rest' (Dados de Golpe en descanso corto pasando opcionalmente hitDiceToSpend). IMPORTANTE: bonificadores como Guía (+1d4) o Bendición (+1d4) los aplica el motor y NO dan ventaja (dejá mode: 'normal').",
+    "Solicita al jugador que tire su dado físico real e ingrese el resultado por teclado (Modo Manual). Nunca envíes números de dado ni totales. Usá purpose: 'check' (pruebas de habilidad), 'investigate' (buscar pistas), 'save' (salvación de característica pasando str|dex|con|int|wis|cha en skill), 'attack' (ataques en combate pasando targetId y opcionalmente attackId; si acierta la UI pide el daño en un segundo paso), 'initiative' (iniciativa al iniciar combate), 'damage' (daño suelto pasando targetId y diceExpression), 'death_save' (salvación contra la muerte en 0 PG), 'spell' (conjuros con tirada de ataque, daño o curación pasando spellId y opcionalmente targetId/slotLevel) o 'short_rest' (Dados de Golpe en descanso corto pasando opcionalmente hitDiceToSpend). PROHIBIDO usar declare_check para preguntar qué hace un PJ en su turno o con dc < 5 (para pedir decisión usá ask_user o narración). IMPORTANTE: bonificadores como Guía (+1d4) o Bendición (+1d4) los aplica el motor y NO dan ventaja (dejá mode: 'normal').",
   inputSchema: z
     .object({
       sceneId: z.string().min(1),
@@ -80,7 +80,7 @@ export const declareCheckTool = tool({
         .describe(
           "Solo para purpose: 'attack'. Costo en economía de acciones (por defecto 'action'; usá 'bonus_action' para ataque con arma secundaria o 'reaction' para ataque de oportunidad).",
         ),
-      dc: z.number().int().min(1).max(40).optional(),
+      dc: z.number().int().min(5).max(40).optional(),
       dcRef: z
         .string()
         .min(1)
@@ -180,11 +180,13 @@ export const declareCheckTool = tool({
     targetId: z.string().optional(),
     targetName: z.string().optional(),
     attackNameEs: z.string().optional(),
+    spellNameEs: z.string().optional(),
     hit: z.boolean().optional(),
     isCritical: z.boolean().optional(),
     damageApplied: z.number().int().optional(),
     damageType: z.string().optional(),
     damageRolls: z.array(z.number().int()).optional(),
+    healingApplied: z.number().int().optional(),
     targetHpAfter: z.number().int().optional(),
     targetDefeated: z.boolean().optional(),
     nextActiveCombatantName: z.string().optional(),

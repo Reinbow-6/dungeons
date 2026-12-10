@@ -45,6 +45,8 @@ export const EventTypeSchema = z.enum([
   'COMBAT_TURN_ADVANCED',
   'COMBAT_DISPOSITION_CHANGED',
   'COMBAT_ENDED',
+  'BOARD_TOKEN_MOVED',
+  'BOARD_UPDATED',
   'SPELL_CAST',
   'REST_TAKEN',
   'DEATH_SAVE_RESOLVED',
@@ -286,7 +288,7 @@ function cloneCharacter(char: Character): Character {
   };
 }
 
-function cloneCombatState(combat: CombatState): CombatState {
+export function cloneCombatState(combat: CombatState): CombatState {
   return {
     active: combat.active,
     round: combat.round,
@@ -302,7 +304,20 @@ function cloneCombatState(combat: CombatState): CombatState {
       ...(c.activeEffects
         ? { activeEffects: c.activeEffects.map(cloneEffect) }
         : {}),
+      ...(c.position ? { position: { ...c.position } } : {}),
     })),
+    ...(combat.board
+      ? {
+          board: {
+            cols: combat.board.cols,
+            rows: combat.board.rows,
+            cellFeet: combat.board.cellFeet,
+            ...(combat.board.tiles
+              ? { tiles: { ...combat.board.tiles } }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 

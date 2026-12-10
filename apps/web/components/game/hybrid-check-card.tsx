@@ -1,6 +1,7 @@
 "use client"
 
 import type { Character, GameEvent, GameState } from "@dungeons/rules"
+import { spellDisplayName } from "@dungeons/srd"
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -20,6 +21,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
+import { pushToast } from "@/components/ui/toaster"
 import { cn } from "@/lib/utils"
 
 export interface HybridCheckCardProps {
@@ -63,6 +65,7 @@ export interface HybridCheckCardProps {
   timeoutMs?: number
   onCancel?: (reason: "cancelled" | "timeout") => Promise<void> | void
   onStaleResult?: (messageEs: string) => void
+  onSubmittingChange?: (submitting: boolean) => void
   onVerified: (
     result: DeclareCheckToolOutput,
     nextState: GameState,
@@ -176,6 +179,7 @@ export function HybridCheckCard({
   timeoutMs = 120_000,
   onCancel,
   onStaleResult,
+  onSubmittingChange,
   onVerified,
 }: HybridCheckCardProps) {
   const { playSound } = useSensoryUI()
@@ -249,7 +253,8 @@ export function HybridCheckCard({
     playSound("interaction.tap")
     try {
       await onCancel("cancelled")
-    } finally {
+    } catch {
+      cancelTriggeredRef.current = false
       setCancelling(false)
     }
   }
@@ -260,13 +265,39 @@ export function HybridCheckCard({
     return `${mins}:${String(secs).padStart(2, "0")}`
   }, [remainingSeconds])
 
-  function rollD20(): number {
+  function rollDie(sides: number): number {
+    const safeSides = Math.max(2, Math.trunc(sides))
     if (typeof crypto !== "undefined" && crypto.getRandomValues) {
       const buf = new Uint32Array(1)
       crypto.getRandomValues(buf)
-      return (buf[0]! % 20) + 1
+      return (buf[0]! % safeSides) + 1
     }
-    return Math.floor(Math.random() * 20) + 1
+    return Math.floor(Math.random() * safeSides) + 1
+  }
+
+  function resolveAutoRollSpec(): { count: number; sides: number; label: string } {
+    if (pendingSecondStep) {
+      const m = /^\s*(\d+)?\s*d(\d+)/i.exec(pendingSecondStep.damageExpression)
+      const count = m && m[1] ? Math.max(1, Math.min(20, Number(m[1]))) : 1
+      const sides = m ? Math.max(2, Math.min(100, Number(m[2]))) : 6
+      return { count, sides, label: `${count}d${sides}` }
+    }
+    if (purpose === "damage") {
+      const raw = diceExpression ?? damageDice ?? "1d6"
+      const m = /^\s*(\d+)?\s*d(\d+)/i.exec(raw)
+      const count = m && m[1] ? Math.max(1, Math.min(20, Number(m[1]))) : 1
+      const sides = m ? Math.max(2, Math.min(100, Number(m[2]))) : 6
+      return { count, sides, label: `${count}d${sides}` }
+    }
+    if (purpose === "short_rest") {
+      const count = Math.max(1, Math.min(20, hitDiceToSpend ?? 1))
+      const dieRaw = actor?.hitDice?.die ?? "d8"
+      const m = /d(\d+)/i.exec(dieRaw)
+      const sides = m ? Math.max(4, Math.min(12, Number(m[1]))) : 8
+      return { count, sides, label: `${count}d${sides}` }
+    }
+    const count = needsTwoDice ? 2 : 1
+    return { count, sides: 20, label: `${count}d20` }
   }
 
   async function submitDieResults(dieResults: number[]) {
@@ -287,6 +318,8 @@ export function HybridCheckCard({
     setErrorMsg(null)
     setExpectedRange(null)
     setSubmitting(true)
+    onSubmittingChange?.(true)
+    let resolvedAndContinuing = false
     try {
       const isSecondStepAttack = pendingSecondStep?.kind === "attack_damage"
       const isSecondStepSpell = pendingSecondStep?.kind === "spell_damage"
@@ -396,9 +429,16 @@ export function HybridCheckCard({
       }
 
       if (!res.ok || !data.ok || !data.result || !data.state || !data.event) {
+        const message =
+          data.messageEs ?? "El motor rechazó la tirada declarada."
         playSound("notification.error")
-        setErrorMsg(data.messageEs ?? "El motor rechazó la tirada declarada.")
+        setErrorMsg(message)
         setExpectedRange(data.expectedRange ?? null)
+        pushToast({
+          title: "No se pudo validar la tirada",
+          description: message,
+          tone: "rose",
+        })
         return
       }
 
@@ -413,13 +453,24 @@ export function HybridCheckCard({
         state: data.state,
         event: data.event,
       })
+      setContinuing(true)
+      resolvedAndContinuing = true
+      onVerified(data.result, data.state, data.event)
     } catch {
-      playSound("notification.error")
-      setErrorMsg(
+      const networkMessage =
         "No pudimos conectar con el motor. Tus dados siguen guardados; intentá validar otra vez."
-      )
+      playSound("notification.error")
+      setErrorMsg(networkMessage)
+      pushToast({
+        title: "Error de conexión",
+        description: networkMessage,
+        tone: "rose",
+      })
     } finally {
       setSubmitting(false)
+      if (!resolvedAndContinuing) {
+        onSubmittingChange?.(false)
+      }
     }
   }
 
@@ -477,10 +528,21 @@ export function HybridCheckCard({
   async function handleAutoRoll() {
     if (submitting || verifiedCheck) return
     playSound("interaction.tap")
-    const r1 = rollD20()
+    const spec = resolveAutoRollSpec()
+    const isMultiDiceStep =
+      Boolean(pendingSecondStep) ||
+      purpose === "damage" ||
+      purpose === "short_rest"
+    if (isMultiDiceStep) {
+      const rolled = Array.from({ length: spec.count }, () => rollDie(spec.sides))
+      setDie1(rolled.join(", "))
+      await submitDieResults(rolled)
+      return
+    }
+    const r1 = rollDie(20)
     setDie1(String(r1))
     if (needsTwoDice) {
-      const r2 = rollD20()
+      const r2 = rollDie(20)
       setDie2(String(r2))
       await submitDieResults([r1, r2])
       return
@@ -502,10 +564,75 @@ export function HybridCheckCard({
         ? parseDieType(actor?.hitDice?.die ?? "d8")
         : "d20"
   const spellMeta = spellId ? resolveSpellIconMeta(spellId) : null
+  const spellLabel = spellId ? spellDisplayName(spellId) : "Conjuro"
+  const autoRollSpec = resolveAutoRollSpec()
+
+  const headerTitle =
+    purpose === "attack"
+      ? `Ataque${targetName ? ` contra ${targetName}` : ""}`
+      : purpose === "spell"
+        ? `${spellLabel}${targetName ? ` contra ${targetName}` : ""}`
+        : purpose === "save"
+          ? `Salvación de ${SKILL_LABELS[skill ?? ""] ?? skill ?? "Característica"}`
+          : purpose === "initiative"
+            ? "Iniciativa"
+            : purpose === "damage"
+              ? `Daño${diceExpression ? ` (${diceExpression})` : ""}`
+              : purpose === "death_save"
+                ? "Salvación contra la muerte"
+                : purpose === "short_rest"
+                  ? "Descanso corto · Dados de Golpe"
+                  : (SKILL_LABELS[skill ?? ""] ?? skill ?? "Prueba")
+
+  const targetBadgeLabel: string | null = verifiedCheck
+    ? purpose === "attack"
+      ? `CA ${verifiedCheck.result.dc}`
+      : purpose === "spell"
+        ? verifiedCheck.result.hit !== undefined
+          ? `CA ${verifiedCheck.result.dc}`
+          : verifiedCheck.result.damageApplied !== undefined
+            ? `Daño ${verifiedCheck.result.damageApplied}`
+            : verifiedCheck.result.healingApplied !== undefined
+              ? `+${verifiedCheck.result.healingApplied} PG`
+              : "Conjuro"
+        : purpose === "initiative"
+          ? `Inic. ${verifiedCheck.result.declaredTotal}`
+          : purpose === "damage"
+            ? `Daño ${verifiedCheck.result.damageApplied ?? verifiedCheck.result.declaredTotal}`
+            : purpose === "death_save"
+              ? "CD 10"
+              : purpose === "short_rest"
+                ? `+${verifiedCheck.result.declaredTotal} PG`
+                : `CD ${verifiedCheck.result.dc}`
+    : pendingSecondStep
+      ? pendingSecondStep.damageExpression
+      : purpose === "attack"
+        ? targetAc !== undefined
+          ? `CA ${targetAc}`
+          : "Combate"
+        : purpose === "spell"
+          ? targetAc !== undefined
+            ? `CA ${targetAc}`
+            : "Conjuro"
+          : purpose === "initiative"
+            ? "d20 + DES"
+            : purpose === "damage"
+              ? (diceExpression ?? damageDice ?? "Dados de daño")
+              : purpose === "death_save"
+                ? "CD 10"
+                : purpose === "short_rest"
+                  ? `${hitDiceToSpend ?? 1}${actor?.hitDice?.die ?? "d8"}`
+                  : purpose === "investigate"
+                    ? "Investigación · pistas"
+                    : dc !== undefined
+                      ? `CD ${dc}`
+                      : dcRef
+                        ? `CD · ${dcRef}`
+                        : null
 
   const content = (
     <section
-      aria-label={`Tirada física de ${skill}`}
+      aria-label={`Tirada física de ${headerTitle}`}
       className="overflow-hidden rounded-none border border-border border-l-2 border-l-amber-500 bg-card text-card-foreground"
     >
       <div className="border-b border-border bg-amber-500/[0.06] px-4 py-4 sm:px-5">
@@ -532,19 +659,11 @@ export function HybridCheckCard({
                   : ""}
               </p>
               <h2 className="mt-0.5 truncate font-serif text-lg leading-tight font-semibold sm:text-xl">
-                {purpose === "attack"
-                  ? `Ataque${targetName ? ` contra ${targetName}` : ""}`
-                  : purpose === "save"
-                    ? `Salvación de ${SKILL_LABELS[skill ?? ""] ?? skill ?? "Característica"}`
-                    : purpose === "initiative"
-                      ? "Iniciativa"
-                      : purpose === "damage"
-                        ? `Daño${diceExpression ? ` (${diceExpression})` : ""}`
-                        : (SKILL_LABELS[skill ?? ""] ?? skill ?? "Prueba")}
+                {headerTitle}
               </h2>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
             {purpose === "attack" && actionCost && actionCost !== "action" && (
               <span className="rounded-none border border-primary/35 bg-primary/10 px-2 py-1 font-mono text-[10px] font-semibold uppercase text-primary">
                 {actionCost === "bonus_action"
@@ -562,36 +681,17 @@ export function HybridCheckCard({
             {!verifiedCheck && onCancel && (
               <span
                 title="Tiempo límite antes de cerrar la tirada pendiente"
+                aria-label={`Vence en ${formattedRemaining}`}
                 className="rounded-none border border-border bg-background/80 px-2 py-1 font-mono text-[10px] font-medium text-muted-foreground tabular-nums"
               >
-                {formattedRemaining}
+                Vence en {formattedRemaining}
               </span>
             )}
-            <span className="rounded-none border border-border bg-background/80 px-2.5 py-1 font-mono text-xs font-semibold text-foreground tabular-nums">
-              {verifiedCheck
-                ? purpose === "attack"
-                  ? `CA ${verifiedCheck.result.dc}`
-                  : purpose === "initiative"
-                    ? `Inic. ${verifiedCheck.result.declaredTotal}`
-                    : purpose === "damage"
-                      ? `Daño ${verifiedCheck.result.damageApplied ?? verifiedCheck.result.declaredTotal}`
-                      : `CD ${verifiedCheck.result.dc}`
-                : purpose === "attack"
-                  ? targetAc !== undefined
-                    ? `CA ${targetAc}`
-                    : "Combate"
-                  : purpose === "initiative"
-                    ? "d20 + DES"
-                    : purpose === "damage"
-                      ? (diceExpression ?? "Dados de daño")
-                      : purpose === "investigate"
-                        ? "Investigación · pistas"
-                        : dc !== undefined
-                          ? `CD ${dc}`
-                          : dcRef
-                            ? `CD · ${dcRef}`
-                            : "CD de escena"}
-            </span>
+            {targetBadgeLabel && (
+              <span className="rounded-none border border-border bg-background/80 px-2.5 py-1 font-mono text-xs font-semibold text-foreground tabular-nums">
+                {targetBadgeLabel}
+              </span>
+            )}
           </div>
         </div>
 
@@ -611,7 +711,8 @@ export function HybridCheckCard({
                 className="flex min-w-0 items-center gap-1.5"
               >
                 <span
-                  className={`inline-flex size-5 shrink-0 items-center justify-center rounded-none border text-[10px] font-semibold ${
+                  aria-hidden="true"
+                  className={`inline-flex size-4 shrink-0 items-center justify-center rounded-none border font-mono text-[9px] font-semibold tabular-nums ${
                     isComplete
                       ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
                       : isCurrent
@@ -619,7 +720,10 @@ export function HybridCheckCard({
                         : "border-border bg-background/50 text-muted-foreground"
                   }`}
                 >
-                  {isComplete ? <CheckIcon className="size-3" /> : index + 1}
+                  {isComplete ? <CheckIcon className="size-2.5" /> : index + 1}
+                </span>
+                <span className="sr-only">
+                  Paso {index + 1} de {CHECK_STEPS.length}:{" "}
                 </span>
                 <span
                   className={`truncate text-[10px] sm:text-xs ${
@@ -721,9 +825,21 @@ export function HybridCheckCard({
                 ? verifiedCheck.result.hit
                   ? `Impacto${verifiedCheck.result.isCritical ? " CRÍTICO" : ""} contra ${verifiedCheck.result.targetName ?? "objetivo"}: ${verifiedCheck.result.damageApplied ?? 0} de daño (${verifiedCheck.result.damageType ?? ""}).${verifiedCheck.result.targetDefeated ? " ¡Derrotado!" : ` (${verifiedCheck.result.targetHpAfter ?? "?"} PG restantes)`}${verifiedCheck.result.nextActiveCombatantName ? ` · Siguiente turno: ${verifiedCheck.result.nextActiveCombatantName}.` : ""}`
                   : `El ataque no superó la CA ${verifiedCheck.result.dc}.${verifiedCheck.result.nextActiveCombatantName ? ` Siguiente turno: ${verifiedCheck.result.nextActiveCombatantName}.` : ""}`
-                : verifiedCheck.result.margin >= 0
-                  ? `Superaste la CD por ${verifiedCheck.result.margin}.`
-                  : `Te faltó ${Math.abs(verifiedCheck.result.margin)} para alcanzar la CD.`}
+                : verifiedCheck.result.purpose === "spell"
+                  ? verifiedCheck.result.hit === false
+                    ? `${verifiedCheck.result.spellNameEs ?? spellLabel} no superó la CA ${verifiedCheck.result.dc}.`
+                    : verifiedCheck.result.damageApplied !== undefined
+                      ? `${verifiedCheck.result.spellNameEs ?? spellLabel}${verifiedCheck.result.isCritical ? " ¡CRÍTICO!" : ""}: ${verifiedCheck.result.damageApplied} de daño${verifiedCheck.result.damageType ? ` (${verifiedCheck.result.damageType})` : ""}${verifiedCheck.result.targetName ? ` a ${verifiedCheck.result.targetName}` : ""}.`
+                      : verifiedCheck.result.healingApplied !== undefined
+                        ? `${verifiedCheck.result.spellNameEs ?? spellLabel}: +${verifiedCheck.result.healingApplied} PG${verifiedCheck.result.targetName ? ` para ${verifiedCheck.result.targetName}` : ""}.`
+                        : (verifiedCheck.result.messageEs ?? `${verifiedCheck.result.spellNameEs ?? spellLabel} resuelto.`)
+                  : verifiedCheck.result.purpose === "initiative"
+                    ? `Iniciativa fijada en ${verifiedCheck.result.declaredTotal}.`
+                    : verifiedCheck.result.purpose === "damage"
+                      ? `Daño aplicado: ${verifiedCheck.result.damageApplied ?? verifiedCheck.result.declaredTotal}.`
+                      : verifiedCheck.result.margin >= 0
+                        ? `Superaste la CD por ${verifiedCheck.result.margin}.`
+                        : `Te faltó ${Math.abs(verifiedCheck.result.margin)} para alcanzar la CD.`}
             </p>
             {verifiedCheck.result.unlockedClues &&
               verifiedCheck.result.unlockedClues.length > 0 && (
@@ -1039,8 +1155,9 @@ export function HybridCheckCard({
           {errorMsg && (
             <Alert
               id="hybrid-check-error"
+              role="alert"
               variant="destructive"
-              aria-live="polite"
+              aria-live="assertive"
               className="rounded-none border-l-2 border-l-destructive"
             >
               <AlertTitle>No se pudo validar la tirada</AlertTitle>
@@ -1077,7 +1194,7 @@ export function HybridCheckCard({
                 size="lg"
                 disabled={submitting || cancelling}
                 onClick={() => void handleAutoRoll()}
-                title={`Tirar ${needsTwoDice ? "2d20" : "1d20"} digitalmente por vos`}
+                title={`Tirar ${autoRollSpec.label} digitalmente por vos`}
                 className="rounded-none border-primary/45 bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary"
               >
                 <DieIcon die={activeDie} className="size-4" />

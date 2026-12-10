@@ -148,7 +148,7 @@ export function useRoomActions({
   const handleClaimActor = React.useCallback(
     async (
       actorId: string | null,
-      options?: { memberId?: string; displayName?: string },
+      options?: { memberId?: string; displayName?: string; reclaim?: boolean },
     ) => {
       if (!campaignId) return;
       const res = await fetch("/api/game/rooms/claim", {
@@ -159,6 +159,7 @@ export function useRoomActions({
           actorId,
           memberId: options?.memberId,
           displayName: options?.displayName,
+          ...(options?.reclaim ? { reclaim: true } : {}),
         }),
       });
       const data = (await res.json()) as {

@@ -12,6 +12,7 @@ const ClaimActorSchema = z.object({
   actorId: z.string().trim().min(1).nullable(),
   memberId: z.string().trim().min(1).optional(),
   displayName: z.string().trim().max(40).optional(),
+  reclaim: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
@@ -62,6 +63,7 @@ export async function POST(req: Request) {
       {
         targetMemberId: parsed.data.memberId,
         displayName: parsed.data.displayName,
+        reclaim: parsed.data.reclaim,
       },
     );
 

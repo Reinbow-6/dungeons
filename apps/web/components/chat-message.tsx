@@ -1,6 +1,6 @@
 "use client";
 
-import type { Character, RulesetProfile } from "@dungeons/rules";
+import type { Character, GameEvent, RulesetProfile } from "@dungeons/rules";
 import {
   ChevronDownIcon,
   SparklesIcon,
@@ -61,6 +61,7 @@ type StepPart = Extract<
       | "tool-combat_next_turn"
       | "tool-combat_end"
       | "tool-combat_disposition"
+      | "tool-move_combatant"
       | "tool-apply_condition"
       | "tool-remember_fact"
       | "tool-update_npc"
@@ -88,6 +89,7 @@ function isDmToolPart(part: StepPart): part is DmToolPart {
     part.type === "tool-combat_next_turn" ||
     part.type === "tool-combat_end" ||
     part.type === "tool-combat_disposition" ||
+    part.type === "tool-move_combatant" ||
     part.type === "tool-apply_condition" ||
     part.type === "tool-remember_fact" ||
     part.type === "tool-update_npc" ||
@@ -196,7 +198,7 @@ function CollapsibleEngineTrace({
         <DieIcon die="d20" className="size-3.5 text-dice" />
         <span>
           {dmParts.length > 0
-            ? `${dmParts.length} resolución${dmParts.length > 1 ? "es" : ""} del motor`
+            ? `${dmParts.length} ${dmParts.length > 1 ? "resoluciones" : "resolución"} del motor`
             : `${filteredBlock.length} paso${filteredBlock.length > 1 ? "s" : ""}`}
         </span>
         {highestSeq !== null && (
@@ -237,6 +239,7 @@ export const ChatMessage = React.memo(function ChatMessage({
   onRollback,
   characterName,
   charactersById,
+  events,
   activeChar,
   ruleset,
   turnOutcome,
@@ -264,6 +267,7 @@ export const ChatMessage = React.memo(function ChatMessage({
   characterName?: string;
   characterClassName?: string;
   charactersById?: Record<string, Character>;
+  events?: readonly GameEvent[];
   activeChar?: Character | null;
   ruleset?: RulesetProfile;
   turnOutcome?: TurnOutcomeSummary | null;
@@ -490,6 +494,15 @@ export const ChatMessage = React.memo(function ChatMessage({
                     part.type === "tool-combat_start" &&
                     part.state === "output-available" &&
                     part.output.ok
+                  ) &&
+                  !(
+                    part.state === "output-available" &&
+                    "output" in part &&
+                    part.output &&
+                    typeof part.output === "object" &&
+                    (part.output as { ok?: unknown; code?: unknown }).ok ===
+                      false &&
+                    (part.output as { code?: unknown }).code === "WRONG_MODE"
                   ),
               );
               return (
@@ -498,6 +511,7 @@ export const ChatMessage = React.memo(function ChatMessage({
                     <CombatStartBanner
                       key={cp.toolCallId}
                       output={cp.output}
+                      events={events}
                     />
                   ))}
                   {diceParts.map((dp) => (
@@ -691,6 +705,7 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
     part.type === "tool-combat_next_turn" ||
     part.type === "tool-combat_end" ||
     part.type === "tool-combat_disposition" ||
+    part.type === "tool-move_combatant" ||
     part.type === "tool-apply_condition" ||
     part.type === "tool-remember_fact" ||
     part.type === "tool-update_npc" ||

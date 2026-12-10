@@ -1,6 +1,7 @@
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
 
 import "./globals.css";
+import { AuthDialogHost } from "@/components/auth-dialog";
 import { SettingsPanel } from "@/components/settings-panel";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/toaster";
@@ -50,6 +51,7 @@ export default function RootLayout({
               {children}
             </div>
             <SettingsPanel />
+            <AuthDialogHost />
             <Toaster />
           </TooltipProvider>
         </ThemeProvider>

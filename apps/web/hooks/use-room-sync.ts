@@ -178,10 +178,10 @@ export function useRoomSync<TCampaign>(params: {
         }
 
         if (data.changed && data.campaign) {
-          if (typeof data.stateVersion === "number") {
-            versionRef.current = data.stateVersion;
-          }
           if (!isLocalBusyRef.current || shouldForce) {
+            if (typeof data.stateVersion === "number") {
+              versionRef.current = data.stateVersion;
+            }
             onSyncedRef.current(data.campaign);
           } else {
             pendingSyncRef.current = true;
@@ -336,11 +336,11 @@ export function useRoomSync<TCampaign>(params: {
       ? presenceState.online
       : EMPTY_SET;
 
-  // Fallback polling (3s without Realtime, 15s safety net with Realtime) + focus sync.
+  // Fallback polling (3s without Realtime, 5s safety net with Realtime) + focus + cross-tab sync.
   React.useEffect(() => {
     if (!active || !campaignId) return;
 
-    const intervalMs = realtimeConnected ? 15_000 : 3_000;
+    const intervalMs = realtimeConnected ? 5_000 : 3_000;
     const id = window.setInterval(() => {
       if (document.hidden) return;
       void syncNow(false);
@@ -351,11 +351,35 @@ export function useRoomSync<TCampaign>(params: {
         void syncNow(false);
       }
     };
+    const onFocus = () => {
+      void syncNow(false);
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel("dungeons-room-sync");
+        bc.onmessage = (event: MessageEvent<{ campaignId?: string; version?: number }>) => {
+          if (event.data?.campaignId !== campaignId) return;
+          if (
+            typeof event.data.version !== "number" ||
+            event.data.version > versionRef.current
+          ) {
+            void syncNow(false);
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
 
     return () => {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      bc?.close();
     };
   }, [active, campaignId, realtimeConnected, syncNow]);
 
@@ -388,12 +412,29 @@ export function useRoomSync<TCampaign>(params: {
 
   const notifyPeers = React.useCallback((signal: RoomPeerSignal) => {
     const channel = channelRef.current;
-    if (!channel) return;
-    void channel.send({
-      type: "broadcast",
-      event: "room_sync",
-      payload: signal,
-    });
+    if (channel) {
+      void channel.send({
+        type: "broadcast",
+        event: "room_sync",
+        payload: signal,
+      });
+    }
+    if (
+      signal.reason !== "dm_busy_only" &&
+      campaignIdRef.current &&
+      typeof BroadcastChannel !== "undefined"
+    ) {
+      try {
+        const bc = new BroadcastChannel("dungeons-room-sync");
+        bc.postMessage({
+          campaignId: campaignIdRef.current,
+          version: signal.version,
+        });
+        bc.close();
+      } catch {
+        // Non-fatal cross-tab broadcast failure
+      }
+    }
   }, []);
 
   const notifyTyping = React.useCallback((isTyping: boolean) => {

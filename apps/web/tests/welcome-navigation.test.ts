@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { GET as campaignsGet } from "@/app/api/game/campaigns/route";
+import { AppSidebar } from "@/components/game/app-sidebar";
 import { ChatHeader } from "@/components/game/chat-header";
 import { WelcomeScreen } from "@/components/game/welcome-screen";
 import { NewChatButton } from "@/components/new-chat-button";
@@ -82,7 +83,7 @@ describe("UI-01 & UI-02: Welcome-first startup, Cargar partida & Partida nueva",
     expect(returningHtml).toContain("Crónica más reciente");
   });
 
-  it("exposes Partida nueva in NewChatButton and campaign selector access in ChatHeader on welcome", () => {
+  it("exposes Partida nueva in NewChatButton, Nueva campaña in ChatHeader, and Cargar partida in AppSidebar", () => {
     const newBtnHtml = renderToStaticMarkup(
       React.createElement(NewChatButton, { onNewGame: () => {} }),
     );
@@ -90,9 +91,6 @@ describe("UI-01 & UI-02: Welcome-first startup, Cargar partida & Partida nueva",
 
     const welcomeHeaderHtml = renderWithSensory(
       React.createElement(ChatHeader, {
-        campaignMenuOpen: false,
-        onCampaignMenuOpenChange: () => {},
-        campaignsCount: 2,
         hasActiveConversation: false,
         sceneOrAdventureTitle: "Aguas Quietas",
         questStageProgress: null,
@@ -108,8 +106,25 @@ describe("UI-01 & UI-02: Welcome-first startup, Cargar partida & Partida nueva",
         onToggleSidebar: () => {},
       }),
     );
-    expect(welcomeHeaderHtml).toContain("Partidas (2)");
-    expect(welcomeHeaderHtml).toContain("Menú de campañas");
+    expect(welcomeHeaderHtml).toContain("Nueva campaña");
+
+    const sidebarHtml = renderWithSensory(
+      React.createElement(AppSidebar, {
+        collapsed: false,
+        onToggleCollapsed: () => {},
+        mobileOpen: false,
+        onMobileOpenChange: () => {},
+        hasActiveConversation: false,
+        activeCampaignId: null,
+        campaigns: sampleCampaigns,
+        onNewCampaign: () => {},
+        panelOpen: false,
+        activeSurface: "ficha",
+        onSelectSurface: () => {},
+      }),
+    );
+    expect(sidebarHtml).toContain("Cargar partida");
+    expect(sidebarHtml).toContain("Crónica más reciente");
   });
 
   it("returns saved campaigns sorted with the latest campaign first in GET /api/game/campaigns?list=1", async () => {

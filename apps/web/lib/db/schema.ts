@@ -59,6 +59,7 @@ export const campaigns = pgTable(
       modelId: string | null;
       reasoningEffort: string | null;
       rollMode: "digital" | "hybrid";
+      shareHostModel?: boolean;
     } | null>(),
     turnLockOwnerGuestId: text("turn_lock_owner_guest_id"),
     turnLockActorId: text("turn_lock_actor_id"),
