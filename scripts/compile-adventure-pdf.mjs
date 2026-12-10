@@ -15,6 +15,17 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import {
+  CHAPTER_SYSTEM_PROMPT,
+  ENVELOPE_SYSTEM_PROMPT,
+  buildEnvelopeInput,
+  chapterInput,
+  detectChapters,
+  attachReadAloud,
+  mergeChapters,
+  verifyReadAloud,
+} from "./chapter-synthesis.mjs";
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -51,9 +62,17 @@ Opciones:
   --pages <rangos>          Páginas 1-based a compilar (ej: "5-12,33-48,211-220")
   --bestiary-pages <rangos> Páginas adicionales con bloques de monstruos (opcional)
   --out <ruta>              Ruta de salida JSON (ej: data/packs/mi-campana.json)
-  --model <id>              Modelo OpenRouter (default: google/gemini-2.5-flash)
-  --ocr <auto|off|gemini>   Estrategia ante páginas escaneadas <50 chars (default: auto)
+  --model <id>              Modelo OpenRouter (default: anthropic/claude-haiku-5.5;
+                            para el pack final: anthropic/claude-sonnet-5.5)
+  --ocr <auto|off>         OCR en páginas sin capa de texto (default: auto)
+  --extractor <hybrid|legacy>
+                           hybrid = pdf2pack/LiteParse (markdown + statblocks);
+                           legacy = pdfjs con heurístico de columnas (default: hybrid)
   --max-scenes <n>          Máximo sugerido de escenas (default: 10)
+  --mode <chapter|monolithic>
+                            chapter = una llamada por capítulo + sobre (default);
+                            monolithic = una sola síntesis con destilado
+  --extract-only            Extrae y muestra el bestiario, sin llamar al modelo
   --resume                  Reutiliza checkpoints en <out>.work/ si existen
   --help                    Muestra esta ayuda`);
 }
@@ -67,10 +86,13 @@ function parseArgs(argv) {
     pages: null,
     bestiaryPages: null,
     out: null,
-    model: "google/gemini-2.5-flash",
+    model: "anthropic/claude-haiku-5.5",
     ocr: "auto",
+    extractor: "hybrid",
+    mode: "chapter",
     maxScenes: 10,
     resume: false,
+    extractOnly: false,
     help: false,
   };
 
@@ -82,6 +104,14 @@ function parseArgs(argv) {
       opts.inspect = true;
     } else if (arg === "--resume") {
       opts.resume = true;
+    } else if (arg === "--mode") {
+      const value = argv[++i] ?? "";
+      if (!["chapter", "monolithic"].includes(value)) {
+        throw new Error(`--mode inválido: "${value}" (usá chapter o monolithic)`);
+      }
+      opts.mode = value;
+    } else if (arg === "--extract-only") {
+      opts.extractOnly = true;
     } else if (arg === "--id") {
       opts.id = argv[++i] ?? null;
     } else if (arg === "--title") {
@@ -96,6 +126,12 @@ function parseArgs(argv) {
       opts.model = argv[++i] ?? opts.model;
     } else if (arg === "--ocr") {
       opts.ocr = argv[++i] ?? opts.ocr;
+    } else if (arg === "--extractor") {
+      const value = argv[++i] ?? "";
+      if (!["hybrid", "legacy"].includes(value)) {
+        throw new Error(`--extractor inválido: "${value}" (usá hybrid o legacy)`);
+      }
+      opts.extractor = value;
     } else if (arg === "--max-scenes") {
       opts.maxScenes = Math.max(4, Math.min(24, Number(argv[++i]) || 10));
     } else if (!arg.startsWith("--") && !opts.pdfPath) {
@@ -299,26 +335,298 @@ async function extractPdfPages(pdfPath, pageNumbers) {
   return { numPages, pages };
 }
 
+/**
+ * Extracción híbrida (pdf2pack + LiteParse): markdown con jerarquía por página
+ * y statblocks parseados. Devuelve la misma forma que `extractPdfPages` para no
+ * tocar el resto del pipeline, más `statblocks` para alimentar el bestiario.
+ */
+async function extractPdfPagesHybrid(pdfPath, pageNumbers, opts) {
+  const modulePath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "packages",
+    "pdf2pack",
+    "src",
+    "extract.mjs",
+  );
+  const { extractPages } = await import(pathToFileURL(modulePath).href);
+
+  const ranges = pageNumbers && pageNumbers.length > 0 ? toPageRanges(pageNumbers) : undefined;
+  const data = await extractPages({
+    pdfPath,
+    pages: ranges,
+    ocr: opts.ocr !== "off",
+    workers: opts.workers,
+  });
+
+  return {
+    numPages: data.source.totalPages,
+    extractor: "hybrid",
+    mode: "chapter",
+    compiler: data.compiler,
+    stats: data.stats,
+    pages: data.pages.map((page) => ({
+      page: page.page,
+      chars: page.markdown.length,
+      scanned: page.signals.scanned,
+      headings: page.signals.headings,
+      text: page.markdown,
+      statblock: page.statblock,
+      abilityTable: page.abilityTable,
+      readAloud: page.readAloud ?? [],
+    })),
+    statblocks: data.pages
+      .filter((page) => page.statblock)
+      .map((page) => ({ page: page.page, ...page.statblock })),
+  };
+}
+
+/** [10,11,12,20] -> "10-12,20" */
+function toPageRanges(pages) {
+  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  const parts = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (const page of sorted.slice(1)) {
+    if (page === prev + 1) {
+      prev = page;
+      continue;
+    }
+    parts.push(start === prev ? `${start}` : `${start}-${prev}`);
+    start = page;
+    prev = page;
+  }
+  parts.push(start === prev ? `${start}` : `${start}-${prev}`);
+  return parts.join(",");
+}
+
+/**
+ * Bestiario extraído -> forma compacta para el prompt. Los valores vienen de
+ * coordenadas del PDF (CA/PG/CR/atributos), así que el modelo no debe
+ * reinterpretarlos ni completarlos con lo que "recuerda" del manual.
+ */
+function compactBestiary(statblocks) {
+  const seen = new Set();
+  const out = [];
+  for (const stat of statblocks) {
+    const name = (stat.name ?? "").trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push({
+      name,
+      nameEs: name,
+      typeEs: stat.typeLine ?? null,
+      ac: stat.ac,
+      hp: stat.hp,
+      hitDice: stat.hitDice ?? null,
+      speed: stat.speed ?? null,
+      cr: stat.cr ?? null,
+      xp: stat.crXp ?? null,
+      saves: stat.saves ?? null,
+      skills: stat.skills ?? null,
+      abilities: stat.abilities
+        ? Object.fromEntries(
+            Object.entries(stat.abilities).map(([key, value]) => [key, value.score]),
+          )
+        : null,
+    });
+  }
+  return out;
+}
+
+const tokenUsage = [];
+
+const MODEL_STALE_DAYS = 90;
+
+/**
+ * Un default hardcodeado envejece en silencio: si el modelo pinneado ya no
+ * existe o tiene más de 90 días, se avisa y se sugieren los más nuevos del
+ * mismo perfil. No bloquea la corrida.
+ */
+async function checkModelFreshness(model) {
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/models", {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return;
+    const catalog = await res.json();
+    const entries = catalog?.data ?? [];
+    const found = entries.find((entry) => entry.id === model);
+    const nowSeconds = Date.now() / 1000;
+
+    if (!found) {
+      console.warn(`Aviso: el modelo "${model}" no está en el catálogo de OpenRouter.`);
+    } else {
+      const ageDays = Math.round((nowSeconds - (found.created ?? nowSeconds)) / 86400);
+      if (ageDays <= MODEL_STALE_DAYS) return;
+      const alternatives = entries
+        .filter(
+          (entry) =>
+            (entry.supported_parameters ?? []).includes("structured_outputs") &&
+            (entry.context_length ?? 0) >= 200_000 &&
+            (entry.created ?? 0) > (found.created ?? 0),
+        )
+        .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
+        .slice(0, 3)
+        .map((entry) => `${entry.id} (${Math.round((nowSeconds - entry.created) / 86400)}d)`);
+      console.warn(
+        `Aviso: "${model}" tiene ${ageDays} días. Más nuevos con structured outputs y ≥200k de contexto: ${alternatives.join(", ")}`,
+      );
+    }
+  } catch {
+    // Sin red o catálogo caído: no es motivo para abortar una compilación.
+  }
+}
+
+/**
+ * Modelos que no aceptan desactivar el razonamiento (Gemini 4, por ejemplo):
+ * se detectan en el primer 400 y se recuerdan para no repetir el error.
+ */
+const reasoningMandatory = new Set();
+
+/**
+ * M2: una llamada por capítulo + una llamada chica para el "sobre".
+ * Cada capítulo lleva sus páginas, sus statblocks y sus textos de lectura, así
+ * la asignación de la caja deja de depender de que el modelo recuerde dónde
+ * estaba en 60k caracteres.
+ */
+async function synthesizeByChapter({ apiKey, model, extracted, bestiary, opts }) {
+  const NL = String.fromCharCode(10);
+  const pagesByNumber = new Map(extracted.pages.map((page) => [page.page, page]));
+  const chapters = detectChapters(extracted.pages, opts.chapterRanges);
+  console.log(`Síntesis por capítulo: ${chapters.length} capítulos.`);
+
+  const chapterResults = [];
+  for (const chapter of chapters) {
+    const input = chapterInput(chapter, pagesByNumber);
+    const user = [
+      `CAPÍTULO: ${chapter.titleEs}`,
+      `PÁGINAS: ${chapter.pages.join(", ")}`,
+      input.stats ? `CRIATURAS DEL CAPÍTULO (referencia, no las inventes): ${input.stats}` : "",
+      input.readAloud.length
+        ? `TEXTOS DE LECTURA DETECTADOS EN ESTAS PÁGINAS:
+${input.readAloud
+            .map((entry) => `- [p.${entry.page}] ${entry.text}`)
+            .join(NL)}`
+        : "",
+      `MATERIAL:
+${input.material}`,
+    ]
+      .filter(Boolean)
+      .join(NL + NL);
+
+    const parsed = await callOpenRouterJson({
+      apiKey,
+      model,
+      system: CHAPTER_SYSTEM_PROMPT,
+      user,
+      maxTokens: 12000,
+    });
+
+    const beforeVerify = (parsed.scenes ?? []).filter(
+      (scene) => typeof scene.readAloudEs === "string" && scene.readAloudEs.trim(),
+    ).length;
+    const scenes = (parsed.scenes ?? []).map((scene) => {
+      const verified = verifyReadAloud(scene, input.readAloud);
+      return { ...scene, readAloudEs: verified?.text ?? null };
+    });
+    if (beforeVerify > 0) {
+      const afterVerify = scenes.filter((scene) => scene.readAloudEs).length;
+      console.log(
+        `    readAloud: modelo propuso ${beforeVerify}, verificación aceptó ${afterVerify}`,
+      );
+    }
+
+    chapterResults.push({
+      index: chapter.index,
+      chapterTitleEs: parsed.chapterTitleEs ?? chapter.titleEs,
+      scenes,
+      lorebook: parsed.lorebook ?? [],
+      npcs: parsed.npcs ?? [],
+    });
+
+    console.log(
+      `  capítulo ${chapter.index + 1}/${chapters.length}: ${scenes.length} escenas` +
+        (input.readAloud.length ? ` · ${input.readAloud.length} textos de lectura` : ""),
+    );
+  }
+
+  const envelope = await callOpenRouterJson({
+    apiKey,
+    model,
+    system: ENVELOPE_SYSTEM_PROMPT,
+    user: buildEnvelopeInput(
+      chapterResults.map((result) => ({ titleEs: result.chapterTitleEs, scenes: result.scenes })),
+    ),
+    maxTokens: 6000,
+  });
+
+  const pack = mergeChapters({
+    chapters,
+    chapterResults,
+    bestiary,
+    envelope,
+    meta: { id: opts.id, title: opts.title || opts.id },
+  });
+
+  // Red de seguridad: si el modelo no copió la caja, se asigna por similitud
+  // con el resumen de cada escena. Es determinista y el texto es literal.
+  const allReadAloud = chapters.flatMap((chapter) =>
+    chapterInput(chapter, pagesByNumber).readAloud,
+  );
+  const attached = attachReadAloud(pack, allReadAloud);
+  if (attached.length > 0) {
+    console.log(`Textos de lectura asignados por similitud: ${attached.length}`);
+  }
+
+  return pack;
+}
+
 async function callOpenRouterJson({ apiKey, model, system, user, maxTokens = 16000 }) {
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": "https://dungeons.local",
-      "X-Title": "Dungeons AdventurePack PDF Compiler",
-    },
-    body: JSON.stringify({
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${apiKey}`,
+    "HTTP-Referer": "https://dungeons.local",
+    "X-Title": "Dungeons AdventurePack PDF Compiler",
+  };
+
+  const buildBody = () => {
+    const body = {
       model,
       temperature: 0.2,
       max_tokens: maxTokens,
       response_format: { type: "json_object" },
+      usage: { include: true },
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-    }),
-  });
+    };
+    // Sin esto, un modelo con thinking activado gasta el presupuesto de salida
+    // en razonar y devuelve el JSON truncado. Algunos endpoints (Gemini 4) lo
+    // exigen y responden 400: en ese caso se reintenta sin el parámetro.
+    if (!reasoningMandatory.has(model)) body.reasoning = { enabled: false };
+    return body;
+  };
+
+  const send = () =>
+    fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(buildBody()),
+    });
+
+  let res = await send();
+  if (!res.ok && res.status === 400) {
+    const errText = await res.text();
+    if (/reasoning is mandatory|cannot be disabled/i.test(errText)) {
+      reasoningMandatory.add(model);
+      console.warn(`Aviso: ${model} exige razonamiento; se reintenta sin desactivarlo.`);
+      res = await send();
+    } else {
+      throw new Error(`OpenRouter HTTP ${res.status}: ${errText.slice(0, 400)}`);
+    }
+  }
 
   if (!res.ok) {
     const errText = await res.text();
@@ -326,6 +634,20 @@ async function callOpenRouterJson({ apiKey, model, system, user, maxTokens = 160
   }
 
   const payload = await res.json();
+  const usage = payload?.usage;
+  if (usage) {
+    tokenUsage.push({
+      model,
+      prompt: usage.prompt_tokens ?? 0,
+      completion: usage.completion_tokens ?? 0,
+      cost: typeof usage.cost === "number" ? usage.cost : null,
+    });
+    console.log(
+      `  ${model}: ${usage.prompt_tokens ?? "?"} in / ${usage.completion_tokens ?? "?"} out` +
+        (typeof usage.cost === "number" ? ` · $${usage.cost.toFixed(4)}` : ""),
+    );
+  }
+
   const content = payload?.choices?.[0]?.message?.content;
   if (typeof content !== "string" || !content.trim()) {
     throw new Error("OpenRouter devolvió respuesta vacía.");
@@ -450,6 +772,17 @@ function repairAdventurePackShape(raw, { id, title }) {
         )
       : [];
 
+    // readAloudEs es la voz del módulo: se conserva tal cual (saneada) o se omite.
+    const readAloud =
+      typeof sc.readAloudEs === "string"
+        ? sc.readAloudEs
+            .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+            .replace(/[*_`#>]+/g, "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 1200)
+        : "";
+
     const cleanScene = {
       id: cleanId,
       titleEs: String(sc.titleEs || `Escena ${idx + 1}`).trim(),
@@ -460,6 +793,7 @@ function repairAdventurePackShape(raw, { id, title }) {
       summaryEs: String(
         sc.summaryEs || "Escena clave del Acto I.",
       ).trim(),
+      ...(readAloud ? { readAloudEs: readAloud } : {}),
       narrativeHookEs: String(
         sc.narrativeHookEs || sc.summaryEs || "El entorno aguarda tu primer paso.",
       ).trim(),
@@ -696,6 +1030,29 @@ function repairAdventurePackShape(raw, { id, title }) {
     })),
   };
 
+  // readAloudEs: texto plano, sin markdown ni espacios repetidos, acotado, y
+  // sin repetir: el mismo párrafo en dos escenas significa que el modelo lo
+  // asignó a ciegas, así que se conserva el primero.
+  const seenReadAloud = new Set();
+  for (const scene of Object.values(pack.scenes ?? {})) {
+    if (typeof scene.readAloudEs !== "string") {
+      delete scene.readAloudEs;
+      continue;
+    }
+    const text = scene.readAloudEs
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/[*_`#>]+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const key = text.toLowerCase().slice(0, 120);
+    if (text.length === 0 || seenReadAloud.has(key)) {
+      delete scene.readAloudEs;
+      continue;
+    }
+    seenReadAloud.add(key);
+    scene.readAloudEs = text.length > 1200 ? `${text.slice(0, 1197).trimEnd()}…` : text;
+  }
+
   // Normalize bestiary (AdventureCreatureSchema)
   const seenCreatures = new Set();
   pack.bestiary = (Array.isArray(pack.bestiary) ? pack.bestiary : [])
@@ -866,7 +1223,7 @@ Reglas estrictas del output JSON:
    - \`recommendedRuleset\`: "5e-full" | "5e-lite"
    - \`initialSceneId\`: string (clave dentro de \`scenes\`)
    - \`epilogueSceneIds\`: string[] (claves dentro de \`scenes\` SIN transiciones salientes \`allowedTransitions: []\`)
-   - \`scenes\`: diccionario { [sceneId]: { id, titleEs, shortLabelEs, baseTension (5-95), summaryEs, narrativeHookEs, allowedTransitions: string[], transitionRequirements?: { [targetSceneId]: { requiredClues?: string[], requiredFlags?: string[] } }, clues: [{ id, dc (5-30), titleEs, descriptionEs, tacticalEffectEs }] } }
+   - \`scenes\`: diccionario { [sceneId]: { id, titleEs, shortLabelEs, baseTension (5-95), summaryEs, readAloudEs (1-3 oraciones de descripción sensorial, la voz del módulo: qué se ve, se oye y se huele al entrar; sin mecánica ni decisiones), narrativeHookEs, allowedTransitions: string[], transitionRequirements?: { [targetSceneId]: { requiredClues?: string[], requiredFlags?: string[] } }, clues: [{ id, dc (5-30), titleEs, descriptionEs, tacticalEffectEs }] } }
    - \`quest\`: { id, titleEs, objectiveEs, stages: [{ id, order (1..N), titleEs, goalEs, sceneIds: string[], actTitleEs, dramaticBeatEs }], endings: [{ id, titleEs, summaryEs, isStandard: boolean, requiredClueGroups: string[][], hintEs }] }
    - \`intro\`: { soloParagraphsEs: [string, string con {{charName}}], groupParagraphsEs: [string, string con {{partyNames}}], suggestedActions: exactamente 3 items { skill, tone: "blue"|"emerald"|"violet"|"amber", label } }
    - \`bestiary\`: array de criaturas del módulo { id, nameEs, srdBaseIndex, cr, ac, hp, speedTextEs, abilities: { str, dex, con, int, wis, cha }, skills: {}, vulnerabilities: [], immunities: [], traitsEs: string[], attacks: [{ id, nameEs, kind: "melee"|"ranged", attackBonus, damageDice ("NdM+K"), damageType, rangeText }] }
@@ -877,6 +1234,7 @@ Reglas estrictas del output JSON:
    - Toda \`epilogueSceneIds\` debe tener \`allowedTransitions: []\`.
    - Los IDs de pistas (\`clues[].id\`) deben ser únicos en toda la aventura.
    - NO inventes mecánicas incompatibles ni ataques sin \`damageDice\` válido (\`1d8+3\`, \`2d6+2\`, etc.).
+   - Si el usuario incluye un bloque "BESTIARIO EXTRAÍDO DEL PDF", esos son valores leídos del original: copiá \`ac\`, \`hp\`, \`cr\` y \`abilities\` tal cual, y no agregues criaturas que no aparezcan ahí ni en el texto.
 3. Respetá fielmente los lugares, personajes, pistas, monstruos y tono del texto del PDF provisto. Sé conciso y directo en los textos (\`summaryEs\` 2–3 oraciones, \`narrativeHookEs\` 1–2 oraciones, \`contentEs\` 1–2 oraciones; 8–10 escenas clave, 1–2 pistas por escena, 5–8 criaturas representativas, 6–8 lorebook, 4–6 \`npcMinds\`) para que el JSON completo resulte ágil, denso y menor a 22 KB.`;
 
 async function loadRulesValidators() {
@@ -953,6 +1311,7 @@ async function main() {
   }
 
   const apiKey = loadOpenRouterApiKey();
+  await checkModelFreshness(opts.model);
   if (!apiKey) {
     console.error(
       "Falta OPENROUTER_API_KEY en el entorno o en apps/web/.env.local.",
@@ -968,24 +1327,47 @@ async function main() {
   mkdirSync(path.dirname(outPath), { recursive: true });
   mkdirSync(workDir, { recursive: true });
 
-  const extractCache = path.join(workDir, "extracted.json");
+  const extractCache = path.join(workDir, `extracted.${opts.extractor}.json`);
+  const extractMetaPath = path.join(workDir, `extracted.${opts.extractor}.meta.json`);
+
+  const probe = await extractPdfPages(pdfPath, [1]);
+  const mainPages = parsePageRanges(opts.pages, probe.numPages);
+  const extraPages = opts.bestiaryPages
+    ? parsePageRanges(opts.bestiaryPages, probe.numPages)
+    : [];
+  const combinedPages = Array.from(new Set([...mainPages, ...extraPages])).sort(
+    (a, b) => a - b,
+  );
+
+  // La caché se identifica por extractor + páginas + OCR: reusar un checkpoint
+  // de otra selección de páginas produce un pack del rango equivocado.
+  const extractMeta = {
+    extractor: opts.extractor,
+    pages: combinedPages.join(","),
+    ocr: opts.ocr !== "off",
+  };
+  const cacheMatches =
+    existsSync(extractCache) &&
+    existsSync(extractMetaPath) &&
+    readFileSync(extractMetaPath, "utf8").trim() === JSON.stringify(extractMeta);
+
   let extracted;
-  if (opts.resume && existsSync(extractCache)) {
+  if (opts.resume && cacheMatches) {
     extracted = JSON.parse(readFileSync(extractCache, "utf8"));
+    console.log(`Reusando extracción cacheada (${opts.extractor}).`);
   } else {
-    const probe = await extractPdfPages(pdfPath, [1]);
-    const mainPages = parsePageRanges(opts.pages, probe.numPages);
-    const extraPages = opts.bestiaryPages
-      ? parsePageRanges(opts.bestiaryPages, probe.numPages)
-      : [];
-    const combinedPages = Array.from(new Set([...mainPages, ...extraPages])).sort(
-      (a, b) => a - b,
-    );
+    if (opts.resume && existsSync(extractCache)) {
+      console.warn("La caché de extracción no coincide con estos argumentos: se re-extrae.");
+    }
     console.log(
-      `Extrayendo ${combinedPages.length} páginas seleccionadas de ${probe.numPages} totales…`,
+      `Extrayendo ${combinedPages.length} páginas de ${probe.numPages} con extractor "${opts.extractor}"…`,
     );
-    extracted = await extractPdfPages(pdfPath, combinedPages);
+    extracted =
+      opts.extractor === "hybrid"
+        ? await extractPdfPagesHybrid(pdfPath, combinedPages, opts)
+        : await extractPdfPages(pdfPath, combinedPages);
     writeFileSync(extractCache, JSON.stringify(extracted, null, 2), "utf8");
+    writeFileSync(extractMetaPath, JSON.stringify(extractMeta), "utf8");
   }
 
   const scannedPages = extracted.pages.filter((p) => p.scanned);
@@ -1002,32 +1384,85 @@ async function main() {
     .map((p) => `--- PÁGINA ${p.page} ---\n${p.text}`)
     .join("\n\n");
 
+  const bestiary = compactBestiary(extracted.statblocks ?? []);
+
+  // Textos de lectura detectados en el PDF: se ofrecen como material literal
+  // para `readAloudEs`. Son la voz del módulo, no un resumen.
+  const readAloudTexts = extracted.pages.flatMap((page) =>
+    (page.readAloud ?? []).map((text) => ({ page: page.page, text })),
+  );
+
+  if (opts.extractOnly) {
+    console.log(`
+Extractor: ${opts.extractor} · páginas ${extracted.pages.length}`);
+    console.log(`Caracteres: ${combinedText.length}`);
+    console.log(`Bestiario extraído: ${bestiary.length} criaturas`);
+    console.log(`Textos de lectura detectados: ${readAloudTexts.length}`);
+    console.log(JSON.stringify(bestiary, null, 1));
+    return;
+  }
+  // Los textos de lectura van inline en el material, después de "lee lo
+  // siguiente". Pasarlos como lista suelta hizo que el modelo los asignara a
+  // escenas equivocadas: se le indica dónde están, no se le da una lista.
+  const readAloudPrompt =
+    readAloudTexts.length > 0
+      ? `TEXTOS DE LECTURA: el material incluye ${readAloudTexts.length} párrafos marcados como texto de lectura (bajo "lee lo siguiente", o listados en "TEXTOS DE LECTURA VERBATIM DE ESTE BLOQUE"). Copiá en \`readAloudEs\` el que corresponda a esa escena, recortado a 1–3 oraciones.
+REGLA DURA: solo si el material trae ese párrafo para la escena. Si no lo trae, OMITÍ el campo. No describas la escena por tu cuenta, no lo derives del resumen y no reutilices el de otra escena: es preferible que el campo falte a que sea inventado.
+
+`
+      : "";
+
+  const bestiaryPrompt =
+    bestiary.length > 0
+      ? `BESTIARIO EXTRAÍDO DEL PDF (valores leídos por coordenadas del original; usalos tal cual en \`bestiary\`, sin redondear ni completar de memoria):
+\`\`\`json
+${JSON.stringify(bestiary, null, 1)}
+\`\`\`
+Reglas: si una criatura del PDF no está en esta lista, omitila en vez de inventarla. Si una criatura aparece con \`abilities: null\`, no inventes sus atributos.
+
+`
+      : "";
+
   let sourceForSynthesis = combinedText;
-  if (combinedText.length > 105000) {
+  if (opts.mode === "monolithic" && combinedText.length > 105000) {
     const chunks = [];
     let current = "";
+    let currentPages = [];
     for (const pageObj of extracted.pages) {
       const block = `--- PÁGINA ${pageObj.page} ---\n${pageObj.text}\n\n`;
       if (current.length + block.length > 36000 && current.length > 0) {
-        chunks.push(current);
+        chunks.push({ text: current, pages: currentPages });
         current = "";
+        currentPages = [];
       }
       current += block;
+      currentPages.push(pageObj.page);
     }
-    if (current.trim()) chunks.push(current);
+    if (current.trim()) chunks.push({ text: current, pages: currentPages });
 
     const distilled = [];
     for (let i = 0; i < chunks.length; i += 1) {
+      const summary = await distillChunkIfNeeded({
+        apiKey,
+        model: opts.model,
+        chunkText: chunks[i].text,
+        index: i + 1,
+        total: chunks.length,
+        workDir,
+        resume: opts.resume,
+      });
+
+      // El destilado comprime y puede perder los párrafos de lectura: se
+      // reinjectan verbatim, con su página, para que el modelo pueda copiarlos
+      // en la escena correcta sin inventar.
+      const chunkReadAloud = chunks[i].pages.flatMap((pageNumber) => {
+        const pageObj = extracted.pages.find((page) => page.page === pageNumber);
+        return (pageObj?.readAloud ?? []).map((text) => `- [p.${pageNumber}] ${text}`);
+      });
       distilled.push(
-        await distillChunkIfNeeded({
-          apiKey,
-          model: opts.model,
-          chunkText: chunks[i],
-          index: i + 1,
-          total: chunks.length,
-          workDir,
-          resume: opts.resume,
-        }),
+        chunkReadAloud.length > 0
+          ? `${summary}\n\nTEXTOS DE LECTURA VERBATIM DE ESTE BLOQUE:\n${chunkReadAloud.join("\n")}`
+          : summary,
       );
     }
     sourceForSynthesis = distilled
@@ -1035,10 +1470,19 @@ async function main() {
       .join("\n\n");
   }
 
-  const draftCache = path.join(workDir, "draft_pack.json");
+  const draftCache = path.join(workDir, `draft_pack.${opts.mode}.json`);
   let rawDraft;
   if (opts.resume && existsSync(draftCache)) {
     rawDraft = JSON.parse(readFileSync(draftCache, "utf8"));
+  } else if (opts.mode === "chapter") {
+    rawDraft = await synthesizeByChapter({
+      apiKey,
+      model: opts.model,
+      extracted,
+      bestiary,
+      opts,
+    });
+    writeFileSync(draftCache, JSON.stringify(rawDraft, null, 2), "utf8");
   } else {
     console.log(
       `Compilando AdventurePack "${opts.id}" con modelo ${opts.model} (${sourceForSynthesis.length} chars de contexto)…`,
@@ -1052,7 +1496,7 @@ async function main() {
 ID requerido: "${opts.id}"
 Título requerido: "${opts.title || opts.id}"
 
-MATERIAL DEL PDF:
+${readAloudPrompt}${bestiaryPrompt}MATERIAL DEL PDF:
 ${sourceForSynthesis}`,
     });
     writeFileSync(draftCache, JSON.stringify(rawDraft, null, 2), "utf8");
@@ -1062,6 +1506,7 @@ ${sourceForSynthesis}`,
     id: opts.id,
     title: opts.title,
   });
+  let repairsUsed = 0;
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const zodResult = AdventurePackSchema.safeParse(candidate);
@@ -1077,8 +1522,18 @@ ${sourceForSynthesis}`,
         0,
       );
       console.log(
-        `OK: Pack compilado y validado en ${outPath} (${sceneCount} escenas, ${clueCount} pistas, ${zodResult.data.bestiary.length} criaturas, ${zodResult.data.lorebook.length} lorebook, ${zodResult.data.npcMinds.length} NPCs).`,
+        `OK: Pack compilado y validado en ${outPath} (${sceneCount} escenas, ${clueCount} pistas, ${zodResult.data.bestiary.length} criaturas, ${zodResult.data.lorebook.length} lorebook, ${zodResult.data.npcMinds.length} NPCs) · ${repairsUsed === 0 ? "sin reparaciones" : `${repairsUsed} reparaciones`}.`,
       );
+      if (tokenUsage.length > 0) {
+        const total = tokenUsage.reduce((sum, entry) => sum + (entry.cost ?? 0), 0);
+        console.log(
+          `Tokens: ${tokenUsage.map((entry) => `${entry.model.split("/").pop()} ${entry.prompt}in/${entry.completion}out`).join(" · ")}`,
+        );
+        console.log(`Costo: $${total.toFixed(4)}`);
+      }
+      for (const warning of (graphResult.warnings ?? []).slice(0, 6)) {
+        console.warn(`Aviso del validador: ${warning}`);
+      }
       return;
     }
 
@@ -1091,6 +1546,7 @@ ${sourceForSynthesis}`,
       ...(graphResult.valid ? [] : graphResult.errors.map((e) => `GRAPH: ${e}`)),
     ];
     console.warn(`Intento de reparación ${attempt}/2 por ${errors.length} errores…`);
+    repairsUsed += 1;
     const repaired = await callOpenRouterJson({
       apiKey,
       model: opts.model,

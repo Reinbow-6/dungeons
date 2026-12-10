@@ -430,6 +430,11 @@ export interface SceneDefinition {
   id: string;
   titleEs: string;
   summaryEs: string;
+  /**
+   * Texto de lectura en voz alta (boxed text del módulo): lo que el DM narra
+   * casi literal al entrar a la escena. Sin mecánica ni decisiones.
+   */
+  readAloudEs?: string;
   narrativeHookEs?: string;
   /** Etiqueta corta opcional para listas de partidas (p. ej. "Orilla del Río"). */
   shortLabelEs?: string;

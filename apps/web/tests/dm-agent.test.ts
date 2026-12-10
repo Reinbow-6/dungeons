@@ -104,6 +104,26 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
     expect(promptHybrid).toContain("Lira Vael");
   });
 
+  it("incluye el texto de lectura al entrar a una escena y lo retira al cambiar", async () => {
+    const { rt } = await setupRuntime({ mode: "digital", presetId: "pc_kael" });
+
+    const startPrompt = buildDmSystemPrompt(rt.getState(), rt.getEvents());
+    expect(startPrompt).toContain("Texto de lectura");
+    expect(startPrompt).toContain("lámina de estaño");
+
+    const tools = createDmTools(rt);
+    const moved = await execTool(tools.transition_scene, {
+      targetSceneId: "escena_03_parlamento",
+      actorId: "pc_kael",
+      reason: "Hablar con los exploradores",
+    });
+    expect(moved.ok).toBe(true);
+
+    const afterPrompt = buildDmSystemPrompt(rt.getState(), rt.getEvents());
+    expect(afterPrompt).toContain("barba trenzada");
+    expect(afterPrompt).not.toContain("lámina de estaño");
+  });
+
   it("rejects LLM-injected numeric roll/total/modifier fields across all DM tool input schemas", async () => {
     const { rt } = await setupRuntime();
     const tools = createDmTools(rt);

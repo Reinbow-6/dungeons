@@ -133,6 +133,12 @@ export const SceneDefinitionSchema: z.ZodType<SceneDefinition> = z.object({
   id: z.string().min(1),
   titleEs: z.string().min(1),
   summaryEs: z.string().min(1),
+  /**
+   * Texto de lectura en voz alta (el "boxed text" del módulo). Es lo que el DM
+   * narra casi literal cuando el grupo entra a la escena: describe lo que se ve,
+   * se oye y se huele, sin mecánica ni decisiones.
+   */
+  readAloudEs: z.string().min(1).max(1200).optional(),
   narrativeHookEs: z.string().min(1).optional(),
   shortLabelEs: z.string().min(1).optional(),
   baseTension: z.number().int().min(0).max(100).optional(),
@@ -374,6 +380,21 @@ export function validateAdventurePackGraph(
         `La escena "${sceneId}" no es alcanzable desde initialSceneId ("${pack.initialSceneId}").`,
       );
     }
+  }
+
+  // Un pack sin texto de lectura obliga al DM a improvisar la primera impresión
+  // de cada lugar: es la diferencia entre narrar el módulo y resumirlo.
+  const scenesWithReadAloud = sceneEntries.filter(
+    ([, scene]) => (scene.readAloudEs ?? '').trim().length > 0,
+  ).length;
+  if (scenesWithReadAloud === 0) {
+    warnings.push(
+      'Ninguna escena define readAloudEs: el DM tendrá que improvisar la descripción de entrada.',
+    );
+  } else if (scenesWithReadAloud < sceneEntries.length) {
+    warnings.push(
+      `Solo ${scenesWithReadAloud}/${sceneEntries.length} escenas tienen readAloudEs.`,
+    );
   }
 
   return {

@@ -537,6 +537,22 @@ ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
           .join("; ")
       : `ninguno todavía (solo final estándar: ${defaultEndingTitle})`;
 
+  // El texto de lectura se ofrece solo cuando el grupo acaba de entrar a la
+  // escena: repetirlo en cada turno haría que el DM recitara la misma
+  // descripción una y otra vez.
+  const recentEvents = events.slice(-3).reverse();
+  const justEnteredScene =
+    state.lastSeq === 0 ||
+    recentEvents.some(
+      (event) =>
+        event.type === "SCENE_TRANSITION" &&
+        (event.payload as { toSceneId?: string } | null)?.toSceneId === state.sceneId,
+    );
+  const readAloudBlock =
+    justEnteredScene && currentScene?.readAloudEs?.trim()
+      ? `- **Texto de lectura (narralo casi textual, sin datos nuevos):** ${currentScene.readAloudEs.trim()}`
+      : "";
+
   const dynamicTurnContext = `## Estado vivo de la campaña (fuente autoritativa)
 - **Ruleset:** \`${state.ruleset}\` | **Sesión actual:** #${memoryContext?.sessionNumber ?? 1} | **Última secuencia (\`lastSeq\`):** ${state.lastSeq} | **Fase de turno (\`turnPhase\`):** \`${turnCtx.phase}\`${turnCtx.activeActorName ? ` (${turnCtx.activeActorName})` : ""}
 - **Misión principal (${progress.quest.titleEs}):** ${progress.quest.objectiveEs}
@@ -545,7 +561,7 @@ ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
 - **Progreso de pistas:** ${progress.discoveredCount}/${progress.totalClues} totales | **Finales alternativos desbloqueados:** ${unlockedEndingsStr}
 - **Escena actual (\`sceneId\`):** \`${state.sceneId}\` — **${currentScene?.titleEs ?? state.sceneId}**
 - **Resumen de escena:** ${currentScene?.summaryEs ?? ""}
-${state.lastSeq === 0 && currentScene?.narrativeHookEs ? `- **Gancho narrativo:** ${currentScene.narrativeHookEs}` : ""}
+${state.lastSeq === 0 && currentScene?.narrativeHookEs ? `- **Gancho narrativo:** ${currentScene.narrativeHookEs}\n` : ""}${readAloudBlock}
 
 ### Transiciones permitidas desde esta escena
 ${allowedTransitionsText}

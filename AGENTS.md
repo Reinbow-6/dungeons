@@ -49,8 +49,14 @@ Este documento define las invariantes técnicas y convenciones de trabajo para e
 | `apps/web/agent/` | Prompt en capas + filtrado de tools (`agent.ts`), reglas del DM (`instructions.md`), `tools/*`, subagente de memoria (`subagents/memory/`). |
 | `apps/web/app/api/` | Endpoints `chat`, `game/campaigns` (`GET`/`POST`/`DELETE`), `game/campaigns/intro`, `game/packs` (`GET`/`POST`/`DELETE`), `game/declare-check`, `game/mode`, `game/party`, `game/rollback`, `game/sessions`, `auth/status`, `stt`, `tts`, `usage`. |
 | `apps/web/lib/` | Store Postgres/InMemory (`game/store.ts`), packs (`game/adventure-packs.ts`), presets e intros (`game/presets.ts`, `game/intro.ts`), Drizzle (`db/schema.ts`), auth/whitelist (`auth/`), guardrails/provider (`ai/`, `guardrails/`). |
-| `scripts/` | Compilador CLI `compile-adventure-pdf.mjs` (`PDF → AdventurePack JSON`). |
+| `packages/pdf2pack/src/` | Extractor híbrido PDF → páginas estructuradas (`extract.mjs`), reconstrucción posicional de tablas y statblocks (`layout.mjs`), CLI (`cli.mjs`). |
+| `scripts/` | Compilador CLI `compile-adventure-pdf.mjs` (`PDF → AdventurePack JSON`), síntesis por capítulo (`chapter-synthesis.mjs`), comparador de packs (`compare-packs.mjs`) y listado de modelos (`list-openrouter-models.mjs`). |
 | `apps/web/components/` | `chat.tsx`, `chat-message.tsx`, `prompt-form.tsx`, `settings-panel.tsx`, `auth-dialog.tsx`, `game/*` (`welcome-screen`, `welcome-dialogs`, `campaign-sidebar`, `game-sidebar`, `dice-roll-card`, `hybrid-check-card`, `suggested-actions`, `epilogue-card`, `combat-tracker`, `party-builder`) y primitivos `ui/*`. |
+
+**Pipeline de packs:** `PDF → pdf2pack → síntesis por capítulo (M2) → validador`. Antes de tocar
+`scripts/compile-adventure-pdf.mjs`, `scripts/chapter-synthesis.mjs` o `packages/pdf2pack/`, leer
+[docs/pdf2pack-hybrid.md](docs/pdf2pack-hybrid.md): ahí están las decisiones, las mediciones y las
+seis trampas que ya costaron un bug cada una.
 
 ---
 

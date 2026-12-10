@@ -1,0 +1,18 @@
+{
+  "name": "@dungeons/pdf2pack",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "description": "Extractor híbrido PDF -> páginas estructuradas para el compilador de AdventurePacks",
+  "bin": {
+    "pdf2pack": "./src/cli.mjs"
+  },
+  "scripts": {
+    "extract": "node src/cli.mjs extract",
+    "check": "node --check src/cli.mjs && node --check src/extract.mjs && node --check src/layout.mjs"
+  },
+  "dependencies": {
+    "@llamaindex/liteparse": "^2.23.3"
+  }
+}

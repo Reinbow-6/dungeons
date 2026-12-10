@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-10** — cierra `HUD-03` (tablero fase 1) + fixes de playtest UXFF, y agrega **Tanda 4 (Auditoría)** + `HUD-05` + `UX-01`.
+Última actualización: **2026-12-10** — cierra `HUD-03` (tablero fase 1) + fixes de playtest UXFF, agrega **Tanda 4 (Auditoría)** + `HUD-05` + `UX-01`, y **Tanda 5 (compilador de packs)** con `PACK-01..03` + `LOOK-01`.
 
 ---
 
@@ -208,7 +208,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
 Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chicos y verificables.
 
-### AUD-01 · Desbloquear `pnpm` y registrar migraciones 0008/0009 · `nuevo` (Prioridad 0)
+### AUD-01 · Desbloquear `pnpm` y registrar migraciones 0008/0009 · `hecho` (Prioridad 0)
 - **Hallazgos:** #1, #2, #16.
 - **Evidencia:** `pnpm-workspace.yaml:4-7` (`set this to true or false` rompe `pnpm test/typecheck/build`); `apps/web/drizzle/meta/_journal.json` corta en `0007` y omite `0008_campaign_engine.sql` y `0009_room_settings.sql`; `eng.traineddata` (5.2 MB) sin ignorar en `.gitignore` y 37 PNGs de auditoría (10.5 MB) en `docs/`.
 - **Qué hacer:** definir `allowBuilds` booleanos en `pnpm-workspace.yaml` (o sacar `packages/pdf2pack` del workspace hasta terminarlo); agregar `0008` y `0009` a `drizzle/meta/_journal.json`; borrar `eng.traineddata`, sumar `*.traineddata` (y `.worktrees/`) a `.gitignore` y limpiar PNGs temporales de `docs/`.
@@ -252,6 +252,32 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 
 ---
 
+## Tanda 5 — Compilador de packs (pdf2pack / M2)
+
+### PACK-01 · Asignación de textos de lectura por llamada dedicada · `nuevo`
+- **Evidencia:** `scripts/chapter-synthesis.mjs` — `verifyReadAloud` acepta 4/14 con haiku y 2/15 con sonnet porque **el modelo parafrasea** en vez de copiar; `attachReadAloud` (umbral 0.3) no alcanza en la muestra.
+- **Qué hacer:** una llamada por caja detectada: "¿a qué escena de esta lista pertenece este párrafo?", salida `{sceneTitle}`. El texto se copia de la fuente, nunca del modelo.
+- **Aceptación:** cada caja detectada en el rango queda en exactamente una escena y el texto es idéntico al extraído.
+- **Tamaño:** S. **Depende de:** nada.
+
+### PACK-02 · Tests de `pdf2pack` con fixtures · `nuevo`
+- **Evidencia:** `packages/pdf2pack` no tiene tests; tres bugs (página `markdown` vs `text`, `nameEs`, cajas duplicadas) los habría atrapado un fixture de 3 páginas.
+- **Qué hacer:** fixtures (dos columnas / tabla / escaneada) + snapshot de `statblock`, `abilityTable` y `readAloud`.
+- **Aceptación:** `pnpm --filter @dungeons/pdf2pack test` corre en CI y falla si cambia la salida.
+- **Tamaño:** S.
+
+### PACK-03 · Una sola fuente de bestiario · `nuevo`
+- **Evidencia:** `packages/srd/src/aguas-quietas-bestiary.ts` duplica las criaturas de `packages/rules/src/adventures/aguas-quietas.ts` (`explorador_espesura`, `necrofago_de_rio`, `comandante_mireia`).
+- **Qué hacer:** el `AdventurePack` es la fuente; `packages/srd` recibe las criaturas de campaña del pack en vez de hardcodearlas.
+- **Aceptación:** `lookupRules` devuelve las criaturas de campaña sin hardcodeo y el dedupe del tool deja de ser necesario.
+- **Tamaño:** M.
+
+### LOOK-01 · Endurecer `lookup_rules` · `nuevo`
+- **Evidencia:** `packages/srd/src/catalog.ts:743` — `scoreMatch` compara el query entero por substring; sin sinónimos, sin fuzzy, `[]` silencioso; los monstruos SRD salen sin ataques.
+- **Qué hacer:** (1) tokenizar y exigir AND de tokens ≥3 chars + sinónimos ES desde `translations-es.ts`; (2) `server_event: lookup_rules_miss` + `hintEs` cuando no hay resultados; (3) `mode: "summary" | "full"` con tope de chars y ataques/traits para monstruos SRD; (4) parámetro `index` para lookup determinista.
+- **Aceptación:** "veneno" encuentra `poisoned`; "salvar contra miedo" devuelve `frightened`; un typo devuelve `hintEs` en vez de `[]`.
+- **Tamaño:** S (cada punto por separado).
+
 ## Orden propuesto
 
 | Tanda | Contenido | Por qué primero |
@@ -261,12 +287,15 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 | 2 | HUD-01, HUD-02, UI-03, UI-04 | Lo que más se nota en la mesa |
 | 3 | HUD-03, HUD-04, HUD-05, UX-01, UI-06 | Superficies nuevas y mejoras de flujo en mesa |
 | 4 | AUD-01 → AUD-06 | Desbloquear build/migraciones, corregir Dice v2 y cerrar seguridad antes de limpiar deuda |
+| 5 | PACK-01, PACK-02, LOOK-01, PACK-03 | Cerrar la cobertura de `readAloudEs`, blindar el extractor con tests y arreglar el lookup de reglas |
 
 ## Decisiones cerradas
 
 1. **SYS-01:** el motor v2 se llama **Dice** (*"Dice v2 · Beta"*).
 2. **FEA-01:** el jugador carga **solo el valor de los dados** (d20 o dados de daño) y el motor suma los modificadores cuando corresponda.
 3. **Retirados por ahora:** `BUG-05` (sin reproducir) y `FEA-03` (idea aún en desarrollo).
+4. **PACK:** `readAloudEs` se toma **solo** de los párrafos que el módulo marca como lectura. Si una escena no tiene caja, el campo se omite; no se deriva del resumen (decisión de producto, 2026-12-10).
+5. **PACK:** el pack se compila por capítulo (M2), no en un monolito con destilado: el destilado comprimía dos veces y perdía las cajas y las compuertas.
 
 ## Descartado / no hacer (para no volver a discutirlo)
 
@@ -274,4 +303,5 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Tablero con visión, muros o plantillas de área:** es un VTT (Foundry), no este producto.
 - **Rotar la lista de iniciativa:** se pierde de vista a quién le toca; se fija y se resalta.
 - **Chat de mesa en solitario:** no hay a quién hablarle.
+- **Derivar `readAloudEs` del resumen con el modelo:** el texto deja de ser la voz del módulo. Ya se probó (v3, 10/10 derivados) y se descartó.
 - **Compartir el composer entre DM y mesa:** un mensaje mal dirigido no se puede recuperar.

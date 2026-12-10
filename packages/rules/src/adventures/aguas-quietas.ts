@@ -38,6 +38,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
       'Islote de barro seco entre juncos junto al río fronterizo; exploradores ocultos vigilan desde la maleza.',
     narrativeHookEs:
       'Tras huir del asedio en la capital del sur, llegás al atardecer a un banco de tierra firme rodeado de ciénaga. El río es demasiado ancho para cruzarlo a nado y al este se eleva una columna de humo entre los árboles.',
+    readAloudEs:
+      'El río Brumoso se extiende como una lámina de estaño bajo un cielo sin sol. Los juncos crujen a tu espalda y, del otro lado del agua, la niebla se traga cualquier sonido que no sea tu propia respiración.',
     allowedTransitions: ['escena_02_batalla_orilla', 'escena_03_parlamento'],
     clues: [
       {
@@ -67,6 +69,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
     baseTension: 74,
     summaryEs:
       'Los exploradores se saben superados y buscan replegarse al campamento en tres rondas para dar la alarma.',
+    readAloudEs:
+      'Una flecha se clava en el barro a tus pies. Entre la maleza se mueven siluetas de capas empapadas y, del este, el humo se espesa de golpe.',
     allowedTransitions: ['escena_01_orilla', 'escena_05_asalto_campamento'],
     clues: [],
   },
@@ -77,6 +81,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
     baseTension: 42,
     summaryEs:
       'Negociación tensa con los exploradores de la espesura: piden monedas o mano de obra para reparar el portón del muelle.',
+    readAloudEs:
+      'Un hombre de barba trenzada baja el arco a medias, sin soltarlo. «Este es un cruce de paso, forastero. Decí tu nombre y qué buscás antes de que alguien se arrepienta.»',
     allowedTransitions: ['escena_04_campamento', 'escena_02_batalla_orilla'],
     clues: [
       {
@@ -99,6 +105,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
       'Aldea ribereña cercada por troncos atados con sogas y un portón quemado; una barcaza espera amarrada al muelle.',
     narrativeHookEs:
       'La empalizada se alza entre la niebla húmeda. Desde las pasarelas improvisadas, vigías con el rostro pintado siguen tus movimientos sin bajar los arcos.',
+    readAloudEs:
+      'La empalizada aparece entre la niebla como una mandíbula de troncos atados con sogas. El portón está negro de hollín y, desde las pasarelas, media docena de miradas pintadas siguen tus movimientos.',
     allowedTransitions: [
       'escena_06_comandante',
       'escena_04b_reparar_porton',
@@ -157,6 +165,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
     baseTension: 52,
     summaryEs:
       'Tres tareas técnicas para reforzar bisagras dobladas, una hoja partida y madera calcinada antes de acceder al muelle.',
+    readAloudEs:
+      'Las bisagras dobladas gimen cuando el viento las empuja. Astillas y olor a pólvora vieja salen de la base del portón: alguien voló esto a propósito y nadie quiso arreglarlo.',
     allowedTransitions: ['escena_06_comandante', 'escena_05_asalto_campamento'],
     clues: [
       {
@@ -177,6 +187,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
     baseTension: 84,
     summaryEs:
       'Cruzar la empalizada por sigilo o fuerza hasta soltar las amarras de la barcaza bajo fuego de los defensores.',
+    readAloudEs:
+      'Las antorchas del campamento se encienden una tras otra. Se oyen órdenes a los gritos y el chasquido metálico de los arcos que se tensan en la oscuridad.',
     allowedTransitions: ['escena_07_travesia_barcaza'],
     clues: [],
   },
@@ -187,6 +199,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
     baseTension: 66,
     summaryEs:
       'Interrogatorio frente a la Comandante Mireia, agotada y recelosa de infiltrados del sur, pero más interesada en proteger a los suyos que en matar por odio.',
+    readAloudEs:
+      'La comandante Mireia te espera de pie junto a una mesa de mapas, la armadura abollada y el casco bajo el brazo. No te saluda: corre una figura de madera sobre el plano y pregunta, sin levantar la vista, cuántos hijos tiene tu familia.',
     allowedTransitions: [
       'escena_07_travesia_barcaza',
       'escena_05_asalto_campamento',
@@ -210,6 +224,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
     baseTension: 88,
     summaryEs:
       'Cuatro rondas tirando de la cadena mientras necrófagos de río emergen de las aguas oscuras.',
+    readAloudEs:
+      'La barcaza cruje al despegarse del muelle. El agua se cierra sobre los remos y la niebla borra la orilla en menos de veinte pasos; atrás quedan las antorchas, cada vez más chicas.',
     allowedTransitions: ['escena_08_otra_orilla'],
     clues: [],
   },
@@ -220,6 +236,8 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
     baseTension: 14,
     summaryEs:
       'La barcaza toca tierra norte y los bosques fronterizos ofrecen resguardo temporal lejos del frente.',
+    readAloudEs:
+      'La proa toca tierra en la otra orilla. No cantan pájaros: sólo el goteo de la madera y un viento que huele a ceniza, aunque no se vea fuego en ninguna parte.',
     allowedTransitions: [],
     clues: [],
   },

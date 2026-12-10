@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -207,6 +207,25 @@ describe("Audit Tanda 1 fixes", () => {
       "adventure_packs",
     ]) {
       expect(sqlText).toContain(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY;`);
+    }
+  });
+
+  it("registers every SQL migration file (including 0008 and 0009) in drizzle/meta/_journal.json", () => {
+    const drizzleDir = path.join(process.cwd(), "drizzle");
+    const sqlTags = readdirSync(drizzleDir)
+      .filter((name) => name.endsWith(".sql"))
+      .map((name) => name.replace(/\.sql$/, ""))
+      .sort();
+    const journal = JSON.parse(
+      readFileSync(path.join(drizzleDir, "meta", "_journal.json"), "utf8"),
+    ) as { entries: Array<{ idx: number; when: number; tag: string }> };
+
+    expect(journal.entries.map((e) => e.tag)).toEqual(sqlTags);
+    expect(sqlTags).toContain("0008_campaign_engine");
+    expect(sqlTags).toContain("0009_room_settings");
+    for (let i = 1; i < journal.entries.length; i += 1) {
+      expect(journal.entries[i]!.idx).toBeGreaterThan(journal.entries[i - 1]!.idx);
+      expect(journal.entries[i]!.when).toBeGreaterThan(journal.entries[i - 1]!.when);
     }
   });
 
