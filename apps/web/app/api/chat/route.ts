@@ -54,7 +54,7 @@ import {
   normalizeDeclareCheckPurpose,
 } from "@/lib/game/chat-helpers";
 import { resolveCanonicalConversationMessages } from "@/lib/game/conversation";
-import { commitEventWithRetry, performRollback } from "@/lib/game/operations";
+import { performRollback } from "@/lib/game/operations";
 import {
   expandPartyMessageForDm,
   formatGroupRoundMessage,
@@ -444,24 +444,16 @@ export async function POST(req: Request) {
     getEvents: () => currentEvents,
     getLogHeadSeq: () => currentLogHeadSeq,
     commitEvent: async (event, nextState, expectedSeq) => {
-      const outcome = await commitEventWithRetry({
-        store,
+      await store.appendEvent(
         campaignId,
         sessionId,
-        guestId: guest.guestId,
         event,
         nextState,
-        expectedSeq: expectedSeq ?? currentLogHeadSeq,
-      });
-      if (outcome.reloaded) {
-        currentState = outcome.state;
-        currentEvents = outcome.events;
-        currentLogHeadSeq = outcome.logHeadSeq;
-      } else {
-        currentState = nextState;
-        currentEvents = [...currentEvents, event];
-        currentLogHeadSeq = outcome.logHeadSeq;
-      }
+        expectedSeq ?? currentLogHeadSeq,
+      );
+      currentState = nextState;
+      currentEvents = [...currentEvents, event];
+      currentLogHeadSeq = event.seq;
 
       const derived = extractDeterministicFactsFromEvent(event, currentState);
       if (derived.length > 0) {
@@ -987,6 +979,154 @@ export async function POST(req: Request) {
         : ({} as typeof activeTools)
       : activeTools;
 
+    const createMetadataCallback = (params: {
+      systemPromptTokensEst: number;
+      fallbackContextTokensEst: number;
+      pass1Usage?: {
+        promptTokens: number;
+        completionTokens: number;
+        cachedTokens: number;
+      };
+    }) => {
+      const lastMessage = messages.at(-1);
+      let reasoningCount =
+        lastMessage?.role === "assistant"
+          ? lastMessage.parts.filter((part) => part.type === "reasoning")
+              .length
+          : 0;
+      const reasoningStarts = new Map<
+        string,
+        { index: number; time: number }
+      >();
+      let lastStepInputTokens = 0;
+      let stepCachedTokens = 0;
+
+      const callback = ({
+        part,
+      }: Parameters<
+        NonNullable<Parameters<typeof toUIMessageStream>[0]["messageMetadata"]>
+      >[0]) => {
+        if (part.type === "reasoning-start") {
+          reasoningStarts.set(part.id, {
+            index: reasoningCount++,
+            time: Date.now(),
+          });
+          return undefined;
+        }
+        if (part.type === "reasoning-end") {
+          const start = reasoningStarts.get(part.id);
+          if (start) {
+            return {
+              reasoningDurations: { [start.index]: Date.now() - start.time },
+            };
+          }
+          return undefined;
+        }
+        if (part.type === "finish-step") {
+          const stepStats = extractUsageTelemetry(part.usage);
+          if (stepStats.promptTokens > 0) {
+            lastStepInputTokens = stepStats.promptTokens;
+          }
+          if (stepStats.cachedTokens > 0) {
+            stepCachedTokens += stepStats.cachedTokens;
+          }
+          return undefined;
+        }
+        if (part.type === "finish") {
+          const finishUsage = extractUsageTelemetry(part.totalUsage);
+          const p1 = params.pass1Usage;
+          const totalInput = (p1?.promptTokens ?? 0) + finishUsage.promptTokens;
+          const outputTokens =
+            (p1?.completionTokens ?? 0) + finishUsage.completionTokens;
+          const baseCached =
+            finishUsage.cachedTokens > 0
+              ? finishUsage.cachedTokens
+              : p1
+                ? stepCachedTokens
+                : finishUsage.promptTokens > 0
+                  ? Math.min(stepCachedTokens, finishUsage.promptTokens)
+                  : stepCachedTokens;
+          const cachedTokens = (p1?.cachedTokens ?? 0) + baseCached;
+          const cacheHitRate =
+            totalInput > 0
+              ? Math.round((cachedTokens / totalInput) * 1000) / 1000
+              : 0;
+          const reportedContext =
+            lastStepInputTokens > 0
+              ? lastStepInputTokens
+              : finishUsage.promptTokens;
+          const isExact = reportedContext > 0;
+          const contextTokens = isExact
+            ? reportedContext
+            : params.fallbackContextTokensEst;
+          const totalTurnTokens = p1
+            ? totalInput + outputTokens > 0
+              ? totalInput + outputTokens
+              : contextTokens + outputTokens
+            : finishUsage.totalTokens > 0
+              ? finishUsage.totalTokens
+              : contextTokens + outputTokens;
+
+          return {
+            contextUsage: {
+              contextTokens,
+              outputTokens,
+              totalTurnTokens,
+              cachedTokens,
+              cacheHitRate,
+              windowMessages: compacted.recentMessages.length,
+              maxWindowMessages: compacted.maxRecentMessages,
+              trimmedMessages: compacted.trimmedCount,
+              systemPromptTokensEst: params.systemPromptTokensEst,
+              isExact,
+            },
+          };
+        }
+        return undefined;
+      };
+      return callback;
+    };
+
+    const createStreamErrorHandler =
+      (params: {
+        provider: string;
+        modelId: string;
+        engine?: "v2";
+        userMessageEs: string;
+      }) =>
+      (err: unknown) => {
+        const latencyMs = Date.now() - startedAt;
+        const detail =
+          err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        logServerEvent({
+          level: "error",
+          requestId,
+          route: "/api/chat",
+          event: "chat_stream_error",
+          provider: params.provider,
+          modelId: params.modelId,
+          ...(params.engine ? { engine: params.engine } : {}),
+          errorCode: "PROVIDER_UNAVAILABLE",
+          lastSeq: currentState.lastSeq,
+          latencyMs,
+          guestIdHash,
+          detail,
+        });
+        scheduleAfter(async () => {
+          await Promise.allSettled([
+            releaseLockOnce(),
+            recordProviderHealth({
+              provider: params.provider,
+              modelId: params.modelId,
+              ok: false,
+              latencyMs,
+              errorCode: "PROVIDER_UNAVAILABLE",
+            }),
+          ]);
+        });
+        return params.userMessageEs;
+      };
+
     const headers = new Headers();
     if (guest.setCookieHeader) {
       headers.set("Set-Cookie", guest.setCookieHeader);
@@ -1096,18 +1236,6 @@ export async function POST(req: Request) {
             pass15.hasBlockingInteraction,
           );
 
-          const lastMessage = messages.at(-1);
-          let reasoningCount =
-            lastMessage?.role === "assistant"
-              ? lastMessage.parts.filter((part) => part.type === "reasoning")
-                  .length
-              : 0;
-          const reasoningStarts = new Map<
-            string,
-            { index: number; time: number }
-          >();
-          let lastStepInputTokens = 0;
-          let stepCachedTokens = 0;
           const systemPromptTokensEst = Math.ceil(
             (pass2EffectiveSystem.length +
               (hasUserMessage ? pass2DynamicBlock.length : 0)) /
@@ -1256,83 +1384,11 @@ export async function POST(req: Request) {
               stream: pass2Result.stream,
               sendStart: false,
               sendSources: true,
-              messageMetadata: ({ part }) => {
-                if (part.type === "reasoning-start") {
-                  reasoningStarts.set(part.id, {
-                    index: reasoningCount++,
-                    time: Date.now(),
-                  });
-                }
-
-                if (part.type === "reasoning-end") {
-                  const start = reasoningStarts.get(part.id);
-                  if (start) {
-                    return {
-                      reasoningDurations: {
-                        [start.index]: Date.now() - start.time,
-                      },
-                    };
-                  }
-                  return undefined;
-                }
-
-                if (part.type === "finish-step") {
-                  const stepStats = extractUsageTelemetry(part.usage);
-                  if (stepStats.promptTokens > 0) {
-                    lastStepInputTokens = stepStats.promptTokens;
-                  }
-                  if (stepStats.cachedTokens > 0) {
-                    stepCachedTokens += stepStats.cachedTokens;
-                  }
-                  return undefined;
-                }
-
-                if (part.type === "finish") {
-                  const finishUsage = extractUsageTelemetry(part.totalUsage);
-                  const totalInput =
-                    pass1Usage.promptTokens + finishUsage.promptTokens;
-                  const outputTokens =
-                    pass1Usage.completionTokens + finishUsage.completionTokens;
-                  const pass2Cached =
-                    finishUsage.cachedTokens > 0
-                      ? finishUsage.cachedTokens
-                      : stepCachedTokens;
-                  const cachedTokens = pass1Usage.cachedTokens + pass2Cached;
-                  const cacheHitRate =
-                    totalInput > 0
-                      ? Math.round((cachedTokens / totalInput) * 1000) / 1000
-                      : 0;
-                  const reportedContext =
-                    lastStepInputTokens > 0
-                      ? lastStepInputTokens
-                      : finishUsage.promptTokens;
-                  const isExact = reportedContext > 0;
-                  const contextTokens = isExact
-                    ? reportedContext
-                    : fallbackContextTokensEst;
-                  const totalTurnTokens =
-                    totalInput + outputTokens > 0
-                      ? totalInput + outputTokens
-                      : contextTokens + outputTokens;
-
-                  return {
-                    contextUsage: {
-                      contextTokens,
-                      outputTokens,
-                      totalTurnTokens,
-                      cachedTokens,
-                      cacheHitRate,
-                      windowMessages: compacted.recentMessages.length,
-                      maxWindowMessages: compacted.maxRecentMessages,
-                      trimmedMessages: compacted.trimmedCount,
-                      systemPromptTokensEst,
-                      isExact,
-                    },
-                  };
-                }
-
-                return undefined;
-              },
+              messageMetadata: createMetadataCallback({
+                systemPromptTokensEst,
+                fallbackContextTokensEst,
+                pass1Usage,
+              }),
             }),
           );
         },
@@ -1390,38 +1446,13 @@ export async function POST(req: Request) {
             await releaseLockOnce();
           }
         },
-        onError: (err) => {
-          const latencyMs = Date.now() - startedAt;
-          const detail =
-            err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-          logServerEvent({
-            level: "error",
-            requestId,
-            route: "/api/chat",
-            event: "chat_stream_error",
-            provider: diceModels.pass2.provider,
-            modelId: diceModels.pass2.modelId,
-            engine: "v2",
-            errorCode: "PROVIDER_UNAVAILABLE",
-            lastSeq: currentState.lastSeq,
-            latencyMs,
-            guestIdHash,
-            detail,
-          });
-          scheduleAfter(async () => {
-            await Promise.allSettled([
-              releaseLockOnce(),
-              recordProviderHealth({
-                provider: diceModels.pass2.provider,
-                modelId: diceModels.pass2.modelId,
-                ok: false,
-                latencyMs,
-                errorCode: "PROVIDER_UNAVAILABLE",
-              }),
-            ]);
-          });
-          return "El motor Dice v2 no pudo completar la respuesta. Intentá de nuevo o cambiá de modelo.";
-        },
+        onError: createStreamErrorHandler({
+          provider: diceModels.pass2.provider,
+          modelId: diceModels.pass2.modelId,
+          engine: "v2",
+          userMessageEs:
+            "El motor Dice v2 no pudo completar la respuesta. Intentá de nuevo o cambiá de modelo.",
+        }),
       });
 
       return createUIMessageStreamResponse({
@@ -1579,14 +1610,6 @@ export async function POST(req: Request) {
       },
     });
 
-    const lastMessage = messages.at(-1);
-    let reasoningCount =
-      lastMessage?.role === "assistant"
-        ? lastMessage.parts.filter((part) => part.type === "reasoning").length
-        : 0;
-    const reasoningStarts = new Map<string, { index: number; time: number }>();
-    let lastStepInputTokens = 0;
-    let stepCachedTokens = 0;
     const systemPromptTokensEst = Math.ceil(
       (effectiveSystemPrompt.length +
         (hasUserMessage ? promptLayers.dynamicTurnContext.length : 0)) /
@@ -1605,78 +1628,10 @@ export async function POST(req: Request) {
         stream: result.stream,
         originalMessages: messages,
         sendSources: true,
-        messageMetadata: ({ part }) => {
-          if (part.type === "reasoning-start") {
-            reasoningStarts.set(part.id, {
-              index: reasoningCount++,
-              time: Date.now(),
-            });
-          }
-
-          if (part.type === "reasoning-end") {
-            const start = reasoningStarts.get(part.id);
-            if (start) {
-              return {
-                reasoningDurations: { [start.index]: Date.now() - start.time },
-              };
-            }
-            return undefined;
-          }
-
-          if (part.type === "finish-step") {
-            const stepStats = extractUsageTelemetry(part.usage);
-            if (stepStats.promptTokens > 0) {
-              lastStepInputTokens = stepStats.promptTokens;
-            }
-            if (stepStats.cachedTokens > 0) {
-              stepCachedTokens += stepStats.cachedTokens;
-            }
-            return undefined;
-          }
-
-          if (part.type === "finish") {
-            const finishUsage = extractUsageTelemetry(part.totalUsage);
-            const totalInput = finishUsage.promptTokens;
-            const outputTokens = finishUsage.completionTokens;
-            const cachedTokens =
-              finishUsage.cachedTokens > 0
-                ? finishUsage.cachedTokens
-                : totalInput > 0
-                  ? Math.min(stepCachedTokens, totalInput)
-                  : stepCachedTokens;
-            const cacheHitRate =
-              totalInput > 0
-                ? Math.round((cachedTokens / totalInput) * 1000) / 1000
-                : 0;
-            const reportedContext =
-              lastStepInputTokens > 0 ? lastStepInputTokens : totalInput;
-            const isExact = reportedContext > 0;
-            const contextTokens = isExact
-              ? reportedContext
-              : fallbackContextTokensEst;
-            const totalTurnTokens =
-              finishUsage.totalTokens > 0
-                ? finishUsage.totalTokens
-                : contextTokens + outputTokens;
-
-            return {
-              contextUsage: {
-                contextTokens,
-                outputTokens,
-                totalTurnTokens,
-                cachedTokens,
-                cacheHitRate,
-                windowMessages: compacted.recentMessages.length,
-                maxWindowMessages: compacted.maxRecentMessages,
-                trimmedMessages: compacted.trimmedCount,
-                systemPromptTokensEst,
-                isExact,
-              },
-            };
-          }
-
-          return undefined;
-        },
+        messageMetadata: createMetadataCallback({
+          systemPromptTokensEst,
+          fallbackContextTokensEst,
+        }),
         onFinish: async ({ messages: finalMessages, isAborted }) => {
           try {
             if (isAborted) return;
@@ -1765,37 +1720,12 @@ export async function POST(req: Request) {
             await releaseLockOnce();
           }
         },
-        onError: (err) => {
-          const latencyMs = Date.now() - startedAt;
-          const detail =
-            err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-          logServerEvent({
-            level: "error",
-            requestId,
-            route: "/api/chat",
-            event: "chat_stream_error",
-            provider: resolved.provider,
-            modelId: resolved.modelId,
-            errorCode: "PROVIDER_UNAVAILABLE",
-            lastSeq: currentState.lastSeq,
-            latencyMs,
-            guestIdHash,
-            detail,
-          });
-          scheduleAfter(async () => {
-            await Promise.allSettled([
-              releaseLockOnce(),
-              recordProviderHealth({
-                provider: resolved.provider,
-                modelId: resolved.modelId,
-                ok: false,
-                latencyMs,
-                errorCode: "PROVIDER_UNAVAILABLE",
-              }),
-            ]);
-          });
-          return "El proveedor de IA no pudo completar la respuesta. Intentá de nuevo o cambiá de modelo.";
-        },
+        onError: createStreamErrorHandler({
+          provider: resolved.provider,
+          modelId: resolved.modelId,
+          userMessageEs:
+            "El proveedor de IA no pudo completar la respuesta. Intentá de nuevo o cambiá de modelo.",
+        }),
       }),
     });
   } catch (err) {

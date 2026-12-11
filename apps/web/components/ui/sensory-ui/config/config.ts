@@ -101,9 +101,9 @@ export function resolveRole(
   const override = config.overrides[role];
   if (override) return override;
 
-  // Look up the active pack, fall back to "aero" if pack name is unknown
+  // Look up the active pack, fall back to "crisp" if pack name is unknown
   const packName = config.theme as SoundPackName;
-  const pack = packRegistry[packName] ?? packRegistry.aero;
+  const pack = packRegistry[packName] ?? packRegistry.crisp;
   const source = pack[role];
 
   return source ?? null;

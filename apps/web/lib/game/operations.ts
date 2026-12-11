@@ -1,5 +1,3 @@
-import type { GameEvent, GameState } from "@dungeons/rules";
-
 import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
 import { CHARACTER_PRESETS } from "@/lib/game/presets";
 import {
@@ -10,40 +8,6 @@ import {
   type StoredMemoryFact,
   type StoredMessage,
 } from "@/lib/game/store";
-
-export type CommitOutcome =
-  | { reloaded: false; logHeadSeq: number }
-  | {
-      reloaded: true;
-      state: GameState;
-      events: GameEvent[];
-      logHeadSeq: number;
-    };
-
-/**
- * Commit optimista estricto con `expectedSeq` (referido a `logHeadSeq`, el máximo `seq`
- * real de `event_log`). Ante concurrencia (`StaleSeqError`), propaga el error para que el
- * caller recargue y re-resuelva en lugar de sobrescribir estado con una mutación vieja.
- */
-export async function commitEventWithRetry(params: {
-  store: GameStore;
-  campaignId: string;
-  sessionId: string;
-  guestId: string;
-  event: GameEvent;
-  nextState: GameState;
-  expectedSeq?: number;
-}): Promise<CommitOutcome> {
-  const { store, campaignId, sessionId, event, nextState, expectedSeq } = params;
-  await store.appendEvent(
-    campaignId,
-    sessionId,
-    event,
-    nextState,
-    expectedSeq,
-  );
-  return { reloaded: false, logHeadSeq: event.seq };
-}
 
 export type PerformRollbackOutcome =
   | (Extract<StoreRollbackResult, { ok: true }> & {

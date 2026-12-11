@@ -8,7 +8,6 @@ import {
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { commitEventWithRetry } from "@/lib/game/operations";
 import {
   assertHostPermission,
   canControlActor,
@@ -253,18 +252,13 @@ export async function POST(req: Request) {
 
     let authoritativeState = res.nextState;
     try {
-      const outcome = await commitEventWithRetry({
-        store,
-        campaignId: loaded.campaignId,
-        sessionId: loaded.sessionId,
-        guestId: guest.guestId,
-        event: res.event,
-        nextState: res.nextState,
-        expectedSeq: loaded.logHeadSeq,
-      });
-      if (outcome.reloaded) {
-        authoritativeState = outcome.state;
-      }
+      await store.appendEvent(
+        loaded.campaignId,
+        loaded.sessionId,
+        res.event,
+        res.nextState,
+        loaded.logHeadSeq,
+      );
     } catch (err) {
       if (!isStaleSeqError(err)) {
         throw err;
@@ -301,15 +295,13 @@ export async function POST(req: Request) {
         );
       }
       try {
-        await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: res.event,
-          nextState: res.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
+        await store.appendEvent(
+          loaded.campaignId,
+          loaded.sessionId,
+          res.event,
+          res.nextState,
+          loaded.logHeadSeq,
+        );
         authoritativeState = res.nextState;
       } catch (retryErr) {
         if (isStaleSeqError(retryErr)) {

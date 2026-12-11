@@ -3,7 +3,6 @@
 import * as React from "react"
 import { type ExtraProps } from "react-markdown"
 
-import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import {
   CodeBlock,
   CodeBlockActions,
@@ -45,7 +44,7 @@ function MarkdownCodeBlock({
   code: string
   language: string
 }) {
-  const lines = useHighlightedCode(code, language)
+  const lines = React.useMemo(() => code.split("\n"), [code])
 
   return (
     <CodeBlock className="not-typeset mt-(--typeset-flow)">

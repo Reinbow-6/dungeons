@@ -4,7 +4,6 @@ import { z } from "zod";
 
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { commitEventWithRetry } from "@/lib/game/operations";
 import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
@@ -134,20 +133,15 @@ export async function POST(req: Request) {
       );
     }
 
-    let authoritativeState = result.state;
+    const authoritativeState = result.state;
     try {
-      const outcome = await commitEventWithRetry({
-        store,
-        campaignId: loaded.campaignId,
-        sessionId: loaded.sessionId,
-        guestId: guest.guestId,
-        event: result.event,
-        nextState: result.state,
-        expectedSeq: loaded.logHeadSeq,
-      });
-      if (outcome.reloaded) {
-        authoritativeState = outcome.state;
-      }
+      await store.appendEvent(
+        loaded.campaignId,
+        loaded.sessionId,
+        result.event,
+        result.state,
+        loaded.logHeadSeq,
+      );
     } catch (err) {
       if (isStaleSeqError(err)) {
         return Response.json(

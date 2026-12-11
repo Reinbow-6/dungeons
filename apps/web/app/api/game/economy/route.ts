@@ -5,13 +5,14 @@ import {
   resolveCurrencyTransfer,
   resolveEquipItem,
   resolveTrade,
+  type GameEvent,
+  type GameState,
 } from "@dungeons/rules";
 import { z } from "zod";
 
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { lookupShopCatalogFallback } from "@/agent/tools/economy-transaction";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { commitEventWithRetry } from "@/lib/game/operations";
 import { canControlActor, isCampaignHost } from "@/lib/game/permissions";
 import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
@@ -40,14 +41,18 @@ async function commitAndRecordFacts(params: {
   campaignId: string;
   sessionId: string;
   guestId: string;
-  event: Parameters<typeof commitEventWithRetry>[0]["event"];
-  nextState: Parameters<typeof commitEventWithRetry>[0]["nextState"];
+  event: GameEvent;
+  nextState: GameState;
   expectedSeq: number;
 }) {
-  const outcome = await commitEventWithRetry(params);
-  const authoritativeState = outcome.reloaded
-    ? outcome.state
-    : params.nextState;
+  await params.store.appendEvent(
+    params.campaignId,
+    params.sessionId,
+    params.event,
+    params.nextState,
+    params.expectedSeq,
+  );
+  const authoritativeState = params.nextState;
 
   const derivedFacts = extractDeterministicFactsFromEvent(
     params.event,
@@ -67,7 +72,7 @@ async function commitAndRecordFacts(params: {
 
   return {
     authoritativeState,
-    logHeadSeq: outcome.logHeadSeq,
+    logHeadSeq: params.event.seq,
   };
 }
 

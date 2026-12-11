@@ -14,7 +14,7 @@ import {
   createGuestSessionToken,
   GUEST_COOKIE_NAME,
 } from "@/lib/auth/guest-session";
-import { commitEventWithRetry, performRollback } from "@/lib/game/operations";
+import { performRollback } from "@/lib/game/operations";
 import {
   getDefaultGameStore,
   InMemoryGameStore,
@@ -111,17 +111,14 @@ describe("seq atómico y logHeadSeq (P0 fix 4 + post-rollback)", () => {
       ctx,
     );
     if (!first.ok) throw new Error(first.messageEs);
-    const firstCommit = await commitEventWithRetry({
-      store,
-      campaignId: loaded.campaignId,
-      sessionId: loaded.sessionId,
-      guestId: GUEST,
-      event: first.event,
-      nextState: first.nextState,
-      expectedSeq: 0,
-    });
-    expect(firstCommit.reloaded).toBe(false);
-    expect(firstCommit.logHeadSeq).toBe(1);
+    await store.appendEvent(
+      loaded.campaignId,
+      loaded.sessionId,
+      first.event,
+      first.nextState,
+      0,
+    );
+    expect(first.event.seq).toBe(1);
 
     // Otra petición escribe el seq 2 antes de que se reintente el segundo commit.
     const concurrent = resolveCheck(
@@ -151,15 +148,13 @@ describe("seq atómico y logHeadSeq (P0 fix 4 + post-rollback)", () => {
     );
     if (!staleNext.ok) throw new Error(staleNext.messageEs);
     await expect(
-      commitEventWithRetry({
-        store,
-        campaignId: loaded.campaignId,
-        sessionId: loaded.sessionId,
-        guestId: GUEST,
-        event: staleNext.event,
-        nextState: staleNext.nextState,
-        expectedSeq: 0,
-      }),
+      store.appendEvent(
+        loaded.campaignId,
+        loaded.sessionId,
+        staleNext.event,
+        staleNext.nextState,
+        0,
+      ),
     ).rejects.toThrow(StaleSeqError);
 
     const reloaded = await store.loadCampaign(loaded.campaignId, GUEST);
@@ -168,7 +163,7 @@ describe("seq atómico y logHeadSeq (P0 fix 4 + post-rollback)", () => {
     expect(reloaded?.state.flags["check:check_concurrente:success"]).toBeDefined();
   });
 
-  it("tras rollback a seq 0, commitEventWithRetry usa logHeadSeq sin falsos STALE_SEQ", async () => {
+  it("tras rollback a seq 0, appendEvent usa logHeadSeq sin falsos STALE_SEQ", async () => {
     const store = new InMemoryGameStore();
     const loaded = await store.createCampaign({ guestId: GUEST });
     const ctx = makeCtx();
@@ -215,17 +210,14 @@ describe("seq atómico y logHeadSeq (P0 fix 4 + post-rollback)", () => {
     );
     if (!nextAfterRb.ok) throw new Error(nextAfterRb.messageEs);
 
-    const direct = await commitEventWithRetry({
-      store,
-      campaignId: loaded.campaignId,
-      sessionId: loaded.sessionId,
-      guestId: GUEST,
-      event: nextAfterRb.event,
-      nextState: nextAfterRb.nextState,
-      expectedSeq: freshAfterRb!.logHeadSeq,
-    });
-    expect(direct.reloaded).toBe(false);
-    expect(direct.logHeadSeq).toBe(3);
+    await store.appendEvent(
+      loaded.campaignId,
+      loaded.sessionId,
+      nextAfterRb.event,
+      nextAfterRb.nextState,
+      freshAfterRb!.logHeadSeq,
+    );
+    expect(nextAfterRb.event.seq).toBe(3);
 
     // 2) Si un caller antiguo pasara expectedSeq=0 (state.lastSeq tras rollback),
     //    el commit estricto rechaza con StaleSeqError para evitar sobrescribir estado.
@@ -241,15 +233,13 @@ describe("seq atómico y logHeadSeq (P0 fix 4 + post-rollback)", () => {
     );
     if (!another.ok) throw new Error(another.messageEs);
     await expect(
-      commitEventWithRetry({
-        store,
-        campaignId: loaded.campaignId,
-        sessionId: loaded.sessionId,
-        guestId: GUEST,
-        event: another.event,
-        nextState: another.nextState,
-        expectedSeq: 0,
-      }),
+      store.appendEvent(
+        loaded.campaignId,
+        loaded.sessionId,
+        another.event,
+        another.nextState,
+        0,
+      ),
     ).rejects.toThrow(StaleSeqError);
   });
 

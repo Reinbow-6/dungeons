@@ -9,7 +9,6 @@ import { z } from "zod";
 
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { commitEventWithRetry } from "@/lib/game/operations";
 import { assertHostPermission } from "@/lib/game/permissions";
 import {
   createPresetCharacter,
@@ -167,20 +166,15 @@ export async function POST(req: Request) {
       );
     }
 
-    let authoritativeState = result.nextState;
+    const authoritativeState = result.nextState;
     try {
-      const outcome = await commitEventWithRetry({
-        store,
-        campaignId: loaded.campaignId,
-        sessionId: loaded.sessionId,
-        guestId: guest.guestId,
-        event: result.event,
-        nextState: result.nextState,
-        expectedSeq: loaded.logHeadSeq,
-      });
-      if (outcome.reloaded) {
-        authoritativeState = outcome.state;
-      }
+      await store.appendEvent(
+        loaded.campaignId,
+        loaded.sessionId,
+        result.event,
+        result.nextState,
+        loaded.logHeadSeq,
+      );
     } catch (err) {
       if (isStaleSeqError(err)) {
         return Response.json(
@@ -316,20 +310,15 @@ export async function DELETE(req: Request) {
       );
     }
 
-    let authoritativeState = result.nextState;
+    const authoritativeState = result.nextState;
     try {
-      const outcome = await commitEventWithRetry({
-        store,
-        campaignId: loaded.campaignId,
-        sessionId: loaded.sessionId,
-        guestId: guest.guestId,
-        event: result.event,
-        nextState: result.nextState,
-        expectedSeq: loaded.logHeadSeq,
-      });
-      if (outcome.reloaded) {
-        authoritativeState = outcome.state;
-      }
+      await store.appendEvent(
+        loaded.campaignId,
+        loaded.sessionId,
+        result.event,
+        result.nextState,
+        loaded.logHeadSeq,
+      );
     } catch (err) {
       if (isStaleSeqError(err)) {
         return Response.json(

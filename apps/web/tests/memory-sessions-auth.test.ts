@@ -11,7 +11,7 @@ import {
 } from "@/agent/subagents/memory/agent";
 import type { DmChatUIMessage } from "@/agent/types";
 import { compactConversationContext } from "@/lib/ai/context-window";
-import { commitEventWithRetry, performRollback } from "@/lib/game/operations";
+import { performRollback } from "@/lib/game/operations";
 import { InMemoryGameStore } from "@/lib/game/store";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -170,24 +170,16 @@ describe("P1.5 sessions lifecycle & persistent memory coherent with rollback", (
       getEvents: () => currentEvents,
       getLogHeadSeq: () => currentLogHeadSeq,
       commitEvent: async (event, nextState, expectedSeq) => {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: OWNER,
+        await store.appendEvent(
+          loaded.campaignId,
+          loaded.sessionId,
           event,
           nextState,
-          expectedSeq: expectedSeq ?? currentLogHeadSeq,
-        });
-        if (outcome.reloaded) {
-          currentState = outcome.state;
-          currentEvents = outcome.events;
-          currentLogHeadSeq = outcome.logHeadSeq;
-        } else {
-          currentState = nextState;
-          currentEvents = [...currentEvents, event];
-          currentLogHeadSeq = outcome.logHeadSeq;
-        }
+          expectedSeq ?? currentLogHeadSeq,
+        );
+        currentState = nextState;
+        currentEvents = [...currentEvents, event];
+        currentLogHeadSeq = event.seq;
         const extracted = extractDeterministicFactsFromEvent(event, currentState);
         if (extracted.length > 0) {
           await store.saveMemoryFacts(loaded.campaignId, loaded.sessionId, extracted);

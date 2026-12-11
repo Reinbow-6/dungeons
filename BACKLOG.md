@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-10** — Tandas 0–3 completas (`hecho` tras `HUD-05` + `UX-01`); para el cierre v1.0 restan **Tanda 4 (`AUD-02..06`)** y **Tanda 5 (`PACK-01..03` + `LOOK-01`)**.
+Última actualización: **2026-12-10** — Tandas 0–4 completas (`hecho` tras `AUD-06` + limpieza de `docs/` históricos y `.agents/skills/`); **Tanda 5 (`PACK-01..03` + `LOOK-01`)** pospuesta por decisión del usuario.
 
 ---
 
@@ -229,11 +229,11 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** suite de `SupabaseGameStore` pasa en Postgres real y editar/borrar un recuerdo hace 0 replays en lugar de 3 replays completos.
 - **Tamaño:** M–L.
 
-### AUD-06 · Limpieza de código muerto, duplicación y dependencias · `nuevo`
+### AUD-06 · Limpieza de código muerto, duplicación y dependencias · `hecho`
 - **Hallazgos:** #15, #17, #19.
-- **Evidencia:** 5 componentes sin referencias (`campaign-selector.tsx`, `party-builder.tsx`, `class-icon.tsx`, `sound-toggle.tsx`, `theme-toggle.tsx` = 1,410 líneas); wrapper `commitEventWithRetry` sin retry real (`operations.ts:24-42`); 9 bloques repetidos en `declare-check/route.ts` y ~250 líneas duplicadas entre v1/v2 en `chat/route.ts`; `dotenv` en `dependencies`, `shiki` para chat sin código, y packs sin usar en `sensory-ui`.
-- **Qué hacer:** borrar los 5 componentes muertos y `commitEventWithRetry`; extraer helper común en `declare-check` y callbacks compartidos en `chat/route.ts`; mover `dotenv` a `devDependencies` y podar `shiki` / packs no usados de `sensory-ui`.
-- **Aceptación:** `-2,200` a `-4,400` líneas con `typecheck`, `eslint --max-warnings 0` y toda la suite verde.
+- **Evidencia:** eliminados los 5 componentes sin referencias (`campaign-selector.tsx`, `party-builder.tsx`, `class-icon.tsx`, `sound-toggle.tsx`, `theme-toggle.tsx`), `commitEventWithRetry` (`operations.ts` + 8 rutas/tests), `shiki` + `lib/highlighter.tsx` + `hooks/use-highlighted-code.ts`, y 8 packs sin uso en `sensory-ui` (solo `"crisp"`); `dotenv` movido a `devDependencies`; extraídos `commitDeclaredEventOrStale`/`finishDeclaredResponse` en `declare-check/route.ts` y `createMetadataCallback`/`createStreamErrorHandler` compartidos v1/v2 en `chat/route.ts`; además borrados `docs/` históricos (preservando `docs/pdf2pack-hybrid.md`) y `.agents/skills/`.
+- **Qué hacer:** completar limpieza de código muerto, deduplicación y dependencias.
+- **Aceptación:** `599` inserciones / `12,951` borrados totales (incluyendo `docs/` y `.agents/`), con `pnpm.cmd typecheck`, `eslint --max-warnings 0 .`, `vitest run` (`32` archivos / `192` tests) y `next build` verdes.
 - **Tamaño:** M.
 
 ---

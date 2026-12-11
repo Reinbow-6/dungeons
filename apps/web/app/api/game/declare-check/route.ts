@@ -12,6 +12,8 @@ import {
   resolveInvestigate,
   resolveSave,
   resolveTakeRest,
+  type GameEvent,
+  type GameState,
 } from "@dungeons/rules";
 import { resolveSpellQuery, spellDisplayName } from "@dungeons/srd";
 import { z } from "zod";
@@ -22,11 +24,11 @@ import {
   buildCancelledDeclareCheckOutput,
   normalizeDeclareCheckPurpose,
 } from "@/lib/game/chat-helpers";
-import { commitEventWithRetry } from "@/lib/game/operations";
 import { canControlActor, isCampaignHost } from "@/lib/game/permissions";
 import {
   getDefaultGameStore,
   isStaleSeqError,
+  type GameStore,
   type StoredMessage,
 } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
@@ -107,6 +109,74 @@ const DeclareCheckHttpSchema = z.object({
   mode: z.enum(["normal", "advantage", "disadvantage"]).optional(),
   checkId: z.string().min(1).optional(),
 });
+
+async function commitDeclaredEventOrStale(params: {
+  store: GameStore;
+  campaignId: string;
+  sessionId: string;
+  event: GameEvent;
+  nextState: GameState;
+  expectedSeq: number;
+}): Promise<Response | null> {
+  try {
+    await params.store.appendEvent(
+      params.campaignId,
+      params.sessionId,
+      params.event,
+      params.nextState,
+      params.expectedSeq,
+    );
+    return null;
+  } catch (err) {
+    if (isStaleSeqError(err)) {
+      return Response.json(
+        {
+          ok: false,
+          code: "STALE_SEQ",
+          messageEs:
+            "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
+        },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
+}
+
+async function finishDeclaredResponse(params: {
+  store: GameStore;
+  campaignId: string;
+  checkId?: string;
+  result: Record<string, unknown>;
+  state: GameState;
+  event: GameEvent;
+  setCookieHeader: string | null;
+}): Promise<Response> {
+  if (params.checkId) {
+    try {
+      await params.store.patchAssistantToolOutput(
+        params.campaignId,
+        params.checkId,
+        params.result,
+      );
+    } catch {
+      // Non-fatal shared message patch
+    }
+  }
+  const headers = new Headers();
+  if (params.setCookieHeader) {
+    headers.set("Set-Cookie", params.setCookieHeader);
+  }
+  return Response.json(
+    {
+      ok: true,
+      result: params.result,
+      state: params.state,
+      event: params.event,
+    },
+    { status: 200, headers },
+  );
+}
 
 export async function POST(req: Request) {
   let guest;
@@ -425,34 +495,15 @@ export async function POST(req: Request) {
         );
       }
 
-      let authoritativeState = initRes.nextState;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: initRes.event,
-          nextState: initRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) {
-          authoritativeState = outcome.state;
-        }
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: initRes.event,
+        nextState: initRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
 
       const initResultPayload = {
         ok: true,
@@ -469,32 +520,15 @@ export async function POST(req: Request) {
         success: true,
         margin: initRes.total,
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(
-            loaded.campaignId,
-            checkId,
-            initResultPayload,
-          );
-        } catch {
-          // Non-fatal shared message patch
-        }
-      }
-
-      const headers = new Headers();
-      if (guest.setCookieHeader) {
-        headers.set("Set-Cookie", guest.setCookieHeader);
-      }
-
-      return Response.json(
-        {
-          ok: true,
-          result: initResultPayload,
-          state: authoritativeState,
-          event: initRes.event,
-        },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: initResultPayload,
+        state: initRes.nextState,
+        event: initRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     if (purpose === "damage") {
@@ -534,34 +568,15 @@ export async function POST(req: Request) {
         );
       }
 
-      let authoritativeState = dmgRes.nextState;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: dmgRes.event,
-          nextState: dmgRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) {
-          authoritativeState = outcome.state;
-        }
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: dmgRes.event,
+        nextState: dmgRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
 
       const targetChar = loaded.state.characters[effectiveTargetId];
       const dmgResultPayload = {
@@ -586,32 +601,15 @@ export async function POST(req: Request) {
         targetHpAfter: dmgRes.hpAfter,
         targetDefeated: dmgRes.hpAfter <= 0,
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(
-            loaded.campaignId,
-            checkId,
-            dmgResultPayload,
-          );
-        } catch {
-          // Non-fatal shared message patch
-        }
-      }
-
-      const headers = new Headers();
-      if (guest.setCookieHeader) {
-        headers.set("Set-Cookie", guest.setCookieHeader);
-      }
-
-      return Response.json(
-        {
-          ok: true,
-          result: dmgResultPayload,
-          state: authoritativeState,
-          event: dmgRes.event,
-        },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: dmgResultPayload,
+        state: dmgRes.nextState,
+        event: dmgRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     if (purpose === "death_save") {
@@ -631,32 +629,15 @@ export async function POST(req: Request) {
           { status: 422 },
         );
       }
-      let authoritativeState = dsRes.nextState;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: dsRes.event,
-          nextState: dsRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) authoritativeState = outcome.state;
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: dsRes.event,
+        nextState: dsRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
       const success =
         dsRes.outcome === "success" ||
         dsRes.outcome === "stabilized" ||
@@ -676,19 +657,15 @@ export async function POST(req: Request) {
         margin: dsRes.total - 10,
         messageEs: `Salvación contra la muerte: ${dsRes.outcome} (Éxitos ${dsRes.deathSavesAfter.successes}/3, Fallos ${dsRes.deathSavesAfter.failures}/3, PG ${dsRes.hpAfter}).`,
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(loaded.campaignId, checkId, dsPayload);
-        } catch {
-          // Non-fatal
-        }
-      }
-      const headers = new Headers();
-      if (guest.setCookieHeader) headers.set("Set-Cookie", guest.setCookieHeader);
-      return Response.json(
-        { ok: true, result: dsPayload, state: authoritativeState, event: dsRes.event },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: dsPayload,
+        state: dsRes.nextState,
+        event: dsRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     if (purpose === "short_rest") {
@@ -709,32 +686,15 @@ export async function POST(req: Request) {
           { status: 422 },
         );
       }
-      let authoritativeState = restRes.nextState;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: restRes.event,
-          nextState: restRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) authoritativeState = outcome.state;
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: restRes.event,
+        nextState: restRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
       const restPayload = {
         ok: true,
         code: "OK",
@@ -750,19 +710,15 @@ export async function POST(req: Request) {
         margin: restRes.hpHealed,
         messageEs: `Descanso corto: +${restRes.hpHealed} PG (${restRes.hpBefore} → ${restRes.hpAfter}). Dados de Golpe restantes: ${restRes.hitDiceAfter.current}/${restRes.hitDiceAfter.max}.`,
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(loaded.campaignId, checkId, restPayload);
-        } catch {
-          // Non-fatal
-        }
-      }
-      const headers = new Headers();
-      if (guest.setCookieHeader) headers.set("Set-Cookie", guest.setCookieHeader);
-      return Response.json(
-        { ok: true, result: restPayload, state: authoritativeState, event: restRes.event },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: restPayload,
+        state: restRes.nextState,
+        event: restRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     if (purpose === "spell") {
@@ -863,32 +819,15 @@ export async function POST(req: Request) {
           { status: 200, headers },
         );
       }
-      let authoritativeState = spellRes.nextState;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: spellRes.event,
-          nextState: spellRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) authoritativeState = outcome.state;
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: spellRes.event,
+        nextState: spellRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
       const spellPayload = {
         ok: true,
         code: "OK",
@@ -931,19 +870,15 @@ export async function POST(req: Request) {
         targetHpAfter: spellRes.targetHpAfter,
         messageEs: spellRes.summaryEs,
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(loaded.campaignId, checkId, spellPayload);
-        } catch {
-          // Non-fatal
-        }
-      }
-      const headers = new Headers();
-      if (guest.setCookieHeader) headers.set("Set-Cookie", guest.setCookieHeader);
-      return Response.json(
-        { ok: true, result: spellPayload, state: authoritativeState, event: spellRes.event },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: spellPayload,
+        state: spellRes.nextState,
+        event: spellRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     if (purpose === "attack") {
@@ -1027,35 +962,17 @@ export async function POST(req: Request) {
       }
 
       let authoritativeState = atkRes.nextState;
-      let expectedSeqAfterAttack = loaded.logHeadSeq + 1;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: atkRes.event,
-          nextState: atkRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) {
-          authoritativeState = outcome.state;
-        }
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: atkRes.event,
+        nextState: atkRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
 
+      const expectedSeqAfterAttack = loaded.logHeadSeq + 1;
       let nextActiveCombatantName: string | undefined;
       if (
         (actionCost ?? "action") === "action" &&
@@ -1071,19 +988,14 @@ export async function POST(req: Request) {
         );
         if (turnRes.ok) {
           try {
-            const turnOutcome = await commitEventWithRetry({
-              store,
-              campaignId: loaded.campaignId,
-              sessionId: loaded.sessionId,
-              guestId: guest.guestId,
-              event: turnRes.event,
-              nextState: turnRes.nextState,
-              expectedSeq: expectedSeqAfterAttack,
-            });
-            authoritativeState = turnOutcome.reloaded
-              ? turnOutcome.state
-              : turnRes.nextState;
-            expectedSeqAfterAttack += 1;
+            await store.appendEvent(
+              loaded.campaignId,
+              loaded.sessionId,
+              turnRes.event,
+              turnRes.nextState,
+              expectedSeqAfterAttack,
+            );
+            authoritativeState = turnRes.nextState;
             nextActiveCombatantName = turnRes.activeCombatant.name;
           } catch {
             // Turn advance is non-fatal if another action already advanced
@@ -1118,32 +1030,15 @@ export async function POST(req: Request) {
         targetDefeated: atkRes.targetDefeated,
         ...(nextActiveCombatantName ? { nextActiveCombatantName } : {}),
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(
-            loaded.campaignId,
-            checkId,
-            attackResultPayload,
-          );
-        } catch {
-          // Non-fatal shared message patch
-        }
-      }
-
-      const headers = new Headers();
-      if (guest.setCookieHeader) {
-        headers.set("Set-Cookie", guest.setCookieHeader);
-      }
-
-      return Response.json(
-        {
-          ok: true,
-          result: attackResultPayload,
-          state: authoritativeState,
-          event: atkRes.event,
-        },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: attackResultPayload,
+        state: authoritativeState,
+        event: atkRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     if (purpose === "save") {
@@ -1194,34 +1089,15 @@ export async function POST(req: Request) {
         );
       }
 
-      let authoritativeState = saveRes.nextState;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: saveRes.event,
-          nextState: saveRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) {
-          authoritativeState = outcome.state;
-        }
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: saveRes.event,
+        nextState: saveRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
 
       const saveResultPayload = {
         ok: true,
@@ -1240,32 +1116,15 @@ export async function POST(req: Request) {
         success: saveRes.success,
         margin: saveRes.margin,
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(
-            loaded.campaignId,
-            checkId,
-            saveResultPayload,
-          );
-        } catch {
-          // Non-fatal shared message patch
-        }
-      }
-
-      const headers = new Headers();
-      if (guest.setCookieHeader) {
-        headers.set("Set-Cookie", guest.setCookieHeader);
-      }
-
-      return Response.json(
-        {
-          ok: true,
-          result: saveResultPayload,
-          state: authoritativeState,
-          event: saveRes.event,
-        },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: saveResultPayload,
+        state: saveRes.nextState,
+        event: saveRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     const sceneClues = loaded.state.scenes[sceneId]?.clues ?? [];
@@ -1311,38 +1170,19 @@ export async function POST(req: Request) {
         );
       }
 
-      let authoritativeState = invRes.nextState;
-      try {
-        const outcome = await commitEventWithRetry({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: invRes.event,
-          nextState: invRes.nextState,
-          expectedSeq: loaded.logHeadSeq,
-        });
-        if (outcome.reloaded) {
-          authoritativeState = outcome.state;
-        }
-      } catch (err) {
-        if (isStaleSeqError(err)) {
-          return Response.json(
-            {
-              ok: false,
-              code: "STALE_SEQ",
-              messageEs:
-                "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-            },
-            { status: 409 },
-          );
-        }
-        throw err;
-      }
+      const stale = await commitDeclaredEventOrStale({
+        store,
+        campaignId: loaded.campaignId,
+        sessionId: loaded.sessionId,
+        event: invRes.event,
+        nextState: invRes.nextState,
+        expectedSeq: loaded.logHeadSeq,
+      });
+      if (stale) return stale;
 
       const derivedFacts = extractDeterministicFactsFromEvent(
         invRes.event,
-        authoritativeState,
+        invRes.nextState,
       );
       if (derivedFacts.length > 0) {
         try {
@@ -1389,32 +1229,15 @@ export async function POST(req: Request) {
           tacticalEffectEs: c.tacticalEffectEs,
         })),
       };
-      if (checkId) {
-        try {
-          await store.patchAssistantToolOutput(
-            loaded.campaignId,
-            checkId,
-            investigateResultPayload,
-          );
-        } catch {
-          // Non-fatal shared message patch
-        }
-      }
-
-      const headers = new Headers();
-      if (guest.setCookieHeader) {
-        headers.set("Set-Cookie", guest.setCookieHeader);
-      }
-
-      return Response.json(
-        {
-          ok: true,
-          result: investigateResultPayload,
-          state: authoritativeState,
-          event: invRes.event,
-        },
-        { status: 200, headers },
-      );
+      return finishDeclaredResponse({
+        store,
+        campaignId: loaded.campaignId,
+        checkId,
+        result: investigateResultPayload,
+        state: invRes.nextState,
+        event: invRes.event,
+        setCookieHeader: guest.setCookieHeader,
+      });
     }
 
     const hasMatchingClue = Boolean(
@@ -1465,38 +1288,19 @@ export async function POST(req: Request) {
       );
     }
 
-    let authoritativeState = result.nextState;
-    try {
-      const outcome = await commitEventWithRetry({
-        store,
-        campaignId: loaded.campaignId,
-        sessionId: loaded.sessionId,
-        guestId: guest.guestId,
-        event: result.event,
-        nextState: result.nextState,
-        expectedSeq: loaded.logHeadSeq,
-      });
-      if (outcome.reloaded) {
-        authoritativeState = outcome.state;
-      }
-    } catch (err) {
-      if (isStaleSeqError(err)) {
-        return Response.json(
-          {
-            ok: false,
-            code: "STALE_SEQ",
-            messageEs:
-              "La campaña cambió en paralelo. Recargá el estado e intentá nuevamente.",
-          },
-          { status: 409 },
-        );
-      }
-      throw err;
-    }
+    const stale = await commitDeclaredEventOrStale({
+      store,
+      campaignId: loaded.campaignId,
+      sessionId: loaded.sessionId,
+      event: result.event,
+      nextState: result.nextState,
+      expectedSeq: loaded.logHeadSeq,
+    });
+    if (stale) return stale;
 
     const derivedFacts = extractDeterministicFactsFromEvent(
       result.event,
-      authoritativeState,
+      result.nextState,
     );
     if (derivedFacts.length > 0) {
       try {
@@ -1529,32 +1333,15 @@ export async function POST(req: Request) {
       success: result.success,
       margin: result.margin,
     };
-    if (checkId) {
-      try {
-        await store.patchAssistantToolOutput(
-          loaded.campaignId,
-          checkId,
-          checkResultPayload,
-        );
-      } catch {
-        // Non-fatal shared message patch
-      }
-    }
-
-    const headers = new Headers();
-    if (guest.setCookieHeader) {
-      headers.set("Set-Cookie", guest.setCookieHeader);
-    }
-
-    return Response.json(
-      {
-        ok: true,
-        result: checkResultPayload,
-        state: authoritativeState,
-        event: result.event,
-      },
-      { status: 200, headers },
-    );
+    return finishDeclaredResponse({
+      store,
+      campaignId: loaded.campaignId,
+      checkId,
+      result: checkResultPayload,
+      state: result.nextState,
+      event: result.event,
+      setCookieHeader: guest.setCookieHeader,
+    });
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/declare-check",

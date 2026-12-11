@@ -42,88 +42,8 @@ export interface InstrumentConfig {
 }
 
 // ---------------------------------------------------------------------------
-// Preset Instruments - 9 distinct feels
+// Preset Instrument — Crisp (active theme)
 // ---------------------------------------------------------------------------
-
-/** Soft: Warm, rounded, gentle - like felt mallets on soft pads */
-export const SOFT_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 2000,
-  q: 1,
-  oscType: "sine",
-  decayMult: 1.5,
-  gainMult: 0.7,
-  pitchMult: 0.8,
-};
-
-/** Aero: Airy, breathy, ethereal - like wind through chimes */
-export const AERO_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 3500,
-  q: 2,
-  oscType: "sine",
-  decayMult: 1.0,
-  gainMult: 0.9,
-  pitchMult: 1.0,
-};
-
-/** Arcade: 8-bit chiptune - square waves, stepped pitch, punchy */
-export const ARCADE_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 4000,
-  q: 8,
-  oscType: "square",
-  decayMult: 0.5,
-  gainMult: 1.0,
-  pitchMult: 1.5,
-};
-
-/** Organic: Natural, warm, wooden - like marimba or wood blocks */
-export const ORGANIC_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 2500,
-  q: 3,
-  oscType: "triangle",
-  decayMult: 1.3,
-  gainMult: 0.85,
-  pitchMult: 0.9,
-};
-
-/** Glass: Crystalline, bright, resonant - like struck glass or bells */
-export const GLASS_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 6000,
-  q: 10,
-  oscType: "sine",
-  decayMult: 1.2,
-  gainMult: 0.75,
-  pitchMult: 1.8,
-};
-
-/** Industrial: Metallic, harsh, mechanical - like machines and metal */
-export const INDUSTRIAL_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 3000,
-  q: 12,
-  oscType: "sawtooth",
-  decayMult: 0.6,
-  gainMult: 1.0,
-  pitchMult: 0.7,
-};
-
-/** Minimal: Clean, sparse, understated - pure tones, no embellishment */
-export const MINIMAL_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 2000,
-  q: 1,
-  oscType: "sine",
-  decayMult: 0.8,
-  gainMult: 0.4,
-  pitchMult: 1.0,
-};
-
-/** Retro: Analog synth, warm square waves - like vintage synthesizers */
-export const RETRO_INSTRUMENT: InstrumentConfig = {
-  filterFreq: 1500,
-  q: 2,
-  oscType: "square",
-  decayMult: 1.1,
-  gainMult: 0.8,
-  pitchMult: 0.85,
-};
 
 /** Crisp: Sharp, defined, precise - like high-quality headphones */
 export const CRISP_INSTRUMENT: InstrumentConfig = {
@@ -140,14 +60,6 @@ export const CRISP_INSTRUMENT: InstrumentConfig = {
 // ---------------------------------------------------------------------------
 
 export const INSTRUMENTS = {
-  soft: SOFT_INSTRUMENT,
-  aero: AERO_INSTRUMENT,
-  arcade: ARCADE_INSTRUMENT,
-  organic: ORGANIC_INSTRUMENT,
-  glass: GLASS_INSTRUMENT,
-  industrial: INDUSTRIAL_INSTRUMENT,
-  minimal: MINIMAL_INSTRUMENT,
-  retro: RETRO_INSTRUMENT,
   crisp: CRISP_INSTRUMENT,
 } as const;
 
