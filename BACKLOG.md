@@ -201,9 +201,9 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** `pnpm typecheck`, `pnpm test` y `pnpm --filter @dungeons/web db:migrate` corren limpios sin flags extra.
 - **Tamaño:** S.
 
-### AUD-02 · Arreglar tools interactivos y spend cap en Dice v2 · `nuevo`
+### AUD-02 · Arreglar tools interactivos y spend cap en Dice v2 · `hecho`
 - **Hallazgos:** #3, #9, #10.
-- **Evidencia:** `apps/web/agent/dice-engine.ts:335-338` descarta `declare_check` y `ask_user` porque no tienen `toolResults`; `apps/web/app/api/chat/route.ts:926-942` emite `tool-output-available` siempre y `1048-1093` no llama a `recordSpendUsagePersistent`; `campaigns/route.ts:128-146`, `rooms/join/route.ts:114-132` y `rooms/sync/route.ts:91-108` omiten `engine`.
+- **Evidencia:** `apps/web/agent/dice-engine.ts` (`ExecutedPass1Tool.pending`, preservando `declare_check` y `ask_user` pendientes en Pass 1.5), `apps/web/app/api/chat/route.ts` (emite solo `tool-input-available` en pendientes y suma `recordSpendUsagePersistent` al `onFinish` de v2), `apps/web/lib/game/operations.ts` (`serializeCampaignPayload` con `engine` reutilizado en `/api/game/campaigns`, `/api/game/rooms/join` y `/api/game/rooms/sync`) y `apps/web/tests/dice-engine.test.ts`.
 - **Qué hacer:** conservar llamadas pendientes de `declare_check`/`ask_user` en Pass 1.5 y emitir solo `tool-input-available` en el stream (corrigiendo `dice-engine.test.ts`); sumar `recordSpendUsagePersistent` al `onFinish` de v2; extraer un serializer único de campaña que incluya `engine`.
 - **Aceptación:** modo Híbrido y `ask_user` funcionan en Dice v2 con test real sin `toolResults` falsos; los tokens de v2 cuentan para el cupo diario; recargar o sincronizar sala mantiene `engine: "v2"`.
 - **Tamaño:** M.

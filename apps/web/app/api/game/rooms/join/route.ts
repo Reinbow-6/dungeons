@@ -1,8 +1,7 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
-import { CHARACTER_PRESETS } from "@/lib/game/presets";
+import { serializeCampaignPayload } from "@/lib/game/operations";
 import { getDefaultGameStore } from "@/lib/game/store";
 import {
   checkRateLimitPersistent,
@@ -109,26 +108,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const c = joined.campaign;
     return jsonWithGuestCookie(
       {
         ok: true,
-        campaignId: c.campaignId,
-        sessionId: c.sessionId,
-        sessionNumber: c.sessionNumber,
-        title: c.title,
-        adventureId: c.adventureId,
-        adventurePack: c.adventurePack ?? getFallbackAdventurePack(),
-        ruleset: c.ruleset,
-        worldSummary: c.worldSummary,
-        state: c.state,
-        logHeadSeq: c.logHeadSeq,
-        events: c.events,
-        messages: c.messages,
-        sessionSummaries: c.sessionSummaries,
-        memoryFacts: c.memoryFacts,
-        room: c.room,
-        presets: CHARACTER_PRESETS,
+        ...serializeCampaignPayload(joined.campaign),
       },
       200,
       guest.setCookieHeader,

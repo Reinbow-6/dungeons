@@ -17,13 +17,23 @@ import {
   stripSpoilersFromDynamicContext,
 } from "@/agent/dice-engine";
 import { POST as chatPost } from "@/app/api/chat/route";
-import { POST as campaignsPost } from "@/app/api/game/campaigns/route";
+import {
+  GET as campaignsGet,
+  POST as campaignsPost,
+} from "@/app/api/game/campaigns/route";
+import { POST as roomsJoinPost } from "@/app/api/game/rooms/join/route";
+import { GET as roomsSyncGet } from "@/app/api/game/rooms/sync/route";
 import {
   buildOpenRouterSessionId,
   resolveDiceEngineModels,
   resolveLanguageModel,
 } from "@/lib/ai/provider";
-import { InMemoryGameStore } from "@/lib/game/store";
+import {
+  createGuestSessionToken,
+  GUEST_COOKIE_NAME,
+} from "@/lib/auth/guest-session";
+import { serializeCampaignPayload } from "@/lib/game/operations";
+import { getDefaultGameStore, InMemoryGameStore } from "@/lib/game/store";
 import {
   DICE_ENGINE_MODEL_ID,
   DICE_PASS1_MODEL_ID,
@@ -266,26 +276,48 @@ describe("Dice v2 two-pass engine & cache stickiness", () => {
       "[RECHAZADO] cast_spell: No conocés ese conjuro.",
     );
 
-    const blockedValidation = buildPass15Validation([
+    // Real Pass 1 interactive tool calls (declare_check / ask_user) arrive without toolResults
+    const blockedDeclareValidation = buildPass15Validation([
       {
         toolCalls: [
           {
             toolCallId: "tc-3",
             toolName: "declare_check",
-            input: { skill: "stealth", dc: 13 },
+            input: { actorId: "pc_kael", skill: "stealth", dc: 13 },
           },
         ],
-        toolResults: [
-          {
-            toolCallId: "tc-3",
-            toolName: "declare_check",
-            output: { ok: true, promptEs: "Tirá Sigilo (1d20)." },
-          },
-        ],
+        toolResults: [],
       },
     ]);
-    expect(blockedValidation.hasPendingDeclareCheck).toBe(true);
-    expect(blockedValidation.hasBlockingInteraction).toBe(true);
+    expect(blockedDeclareValidation.executedTools).toHaveLength(1);
+    expect(blockedDeclareValidation.executedTools[0]?.pending).toBe(true);
+    expect(blockedDeclareValidation.executedTools[0]?.output).toBeUndefined();
+    expect(blockedDeclareValidation.hasPendingDeclareCheck).toBe(true);
+    expect(blockedDeclareValidation.hasPendingAskUser).toBe(false);
+    expect(blockedDeclareValidation.hasBlockingInteraction).toBe(true);
+    expect(blockedDeclareValidation.turnResolutionBlock).toContain(
+      "[PENDIENTE] declare_check",
+    );
+
+    const blockedAskValidation = buildPass15Validation([
+      {
+        toolCalls: [
+          {
+            toolCallId: "tc-4",
+            toolName: "ask_user",
+            input: { questions: [{ question: "¿Abrís el cofre?" }] },
+          },
+        ],
+        toolResults: [],
+      },
+    ]);
+    expect(blockedAskValidation.executedTools).toHaveLength(1);
+    expect(blockedAskValidation.executedTools[0]?.pending).toBe(true);
+    expect(blockedAskValidation.hasPendingAskUser).toBe(true);
+    expect(blockedAskValidation.hasBlockingInteraction).toBe(true);
+    expect(blockedAskValidation.turnResolutionBlock).toContain(
+      "[PENDIENTE] ask_user",
+    );
   });
 
   it("persists campaign engine updates in the game store", async () => {
@@ -307,5 +339,75 @@ describe("Dice v2 two-pass engine & cache stickiness", () => {
 
     const reloaded = await store.loadCampaign(created.campaignId, guestId);
     expect(reloaded?.engine).toBe("v2");
+  });
+
+  it("includes engine in serializeCampaignPayload and GET /campaigns, /rooms/join, and /rooms/sync responses", async () => {
+    const store = getDefaultGameStore();
+    const hostGuestId = randomUUID();
+    const peerGuestId = randomUUID();
+    const hostCookie = `${GUEST_COOKIE_NAME}=${createGuestSessionToken(hostGuestId)}`;
+    const peerCookie = `${GUEST_COOKIE_NAME}=${createGuestSessionToken(peerGuestId)}`;
+
+    const created = await store.createCampaign({
+      guestId: hostGuestId,
+      party: [{ presetId: "pc_kael" }, { presetId: "pc_brenna" }],
+      mode: "digital",
+      engine: "v2",
+    });
+
+    expect(serializeCampaignPayload(created).engine).toBe("v2");
+
+    const latestRes = await campaignsGet(
+      new Request("http://localhost/api/game/campaigns", {
+        headers: { cookie: hostCookie },
+      }),
+    );
+    expect(latestRes.status).toBe(200);
+    const latestJson = (await latestRes.json()) as { engine?: string };
+    expect(latestJson.engine).toBe("v2");
+
+    const byIdRes = await campaignsGet(
+      new Request(
+        `http://localhost/api/game/campaigns?campaignId=${created.campaignId}`,
+        { headers: { cookie: hostCookie } },
+      ),
+    );
+    expect(byIdRes.status).toBe(200);
+    const byIdJson = (await byIdRes.json()) as { engine?: string };
+    expect(byIdJson.engine).toBe("v2");
+
+    const openedRoom = await store.openRoom(created.campaignId, hostGuestId);
+    if (!openedRoom?.roomCode) {
+      throw new Error("No se pudo abrir la sala de prueba.");
+    }
+
+    const joinRes = await roomsJoinPost(
+      new Request("http://localhost/api/game/rooms/join", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: peerCookie,
+        },
+        body: JSON.stringify({
+          roomCode: openedRoom.roomCode,
+          displayName: "Compañero",
+        }),
+      }),
+    );
+    expect(joinRes.status).toBe(200);
+    const joinJson = (await joinRes.json()) as { engine?: string };
+    expect(joinJson.engine).toBe("v2");
+
+    const syncRes = await roomsSyncGet(
+      new Request(
+        `http://localhost/api/game/rooms/sync?campaignId=${created.campaignId}`,
+        { headers: { cookie: peerCookie } },
+      ),
+    );
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      campaign?: { engine?: string };
+    };
+    expect(syncJson.campaign?.engine).toBe("v2");
   });
 });

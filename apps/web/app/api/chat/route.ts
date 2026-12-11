@@ -1041,11 +1041,13 @@ export async function POST(req: Request) {
                 toolName: executed.toolName,
                 input: executed.input,
               });
-              writer.write({
-                type: "tool-output-available",
-                toolCallId: executed.toolCallId,
-                output: executed.output,
-              });
+              if (!executed.pending) {
+                writer.write({
+                  type: "tool-output-available",
+                  toolCallId: executed.toolCallId,
+                  output: executed.output,
+                });
+              }
             }
             writer.write({ type: "finish-step" });
           }
@@ -1179,6 +1181,20 @@ export async function POST(req: Request) {
 
               scheduleAfter(async () => {
                 await Promise.allSettled([
+                  ...(access.tier !== "whitelisted"
+                    ? [
+                        recordSpendUsagePersistent(
+                          guest.guestId,
+                          {
+                            requests: 0,
+                            totalTokens: promptTokens + completionTokens,
+                          },
+                          undefined,
+                          undefined,
+                          clientIp,
+                        ),
+                      ]
+                    : []),
                   recordModelUsage({
                     guestId: guest.guestId,
                     userId: access.userId,

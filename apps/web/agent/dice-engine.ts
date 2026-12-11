@@ -20,7 +20,10 @@ export interface ExecutedPass1Tool {
   input: unknown;
   output: unknown;
   ok: boolean;
+  pending?: boolean;
 }
+
+const INTERACTIVE_PASS1_TOOLS = new Set(["declare_check", "ask_user"]);
 
 export interface Pass15ValidationResult {
   executedTools: ExecutedPass1Tool[];
@@ -243,6 +246,16 @@ export function selectDicePass2Tools(
 }
 
 function summarizeToolOutcome(tool: ExecutedPass1Tool): string {
+  if (tool.pending) {
+    if (tool.toolName === "declare_check") {
+      const serialized = JSON.stringify(tool.input ?? {});
+      const clipped =
+        serialized.length > 300 ? `${serialized.slice(0, 300)}…` : serialized;
+      return `- [PENDIENTE] declare_check: tirada física solicitada al jugador (${clipped}).`;
+    }
+    return `- [PENDIENTE] ${tool.toolName}: aclaración solicitada al jugador.`;
+  }
+
   const out =
     tool.output && typeof tool.output === "object"
       ? (tool.output as Record<string, unknown>)
@@ -334,6 +347,16 @@ export function buildPass15Validation(
     }
     for (const call of step.toolCalls) {
       if (!resultById.has(call.toolCallId)) {
+        if (INTERACTIVE_PASS1_TOOLS.has(call.toolName)) {
+          executedTools.push({
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            input: call.input,
+            output: undefined,
+            ok: true,
+            pending: true,
+          });
+        }
         continue;
       }
       const output = resultById.get(call.toolCallId);
@@ -348,15 +371,16 @@ export function buildPass15Validation(
         input: call.input,
         output,
         ok,
+        pending: false,
       });
     }
   }
 
   const hasPendingDeclareCheck = executedTools.some(
-    (t) => t.toolName === "declare_check" && t.ok,
+    (t) => t.toolName === "declare_check" && (t.pending || t.ok),
   );
   const hasPendingAskUser = executedTools.some(
-    (t) => t.toolName === "ask_user" && t.ok,
+    (t) => t.toolName === "ask_user" && (t.pending || t.ok),
   );
   const hasBlockingInteraction = hasPendingDeclareCheck || hasPendingAskUser;
 

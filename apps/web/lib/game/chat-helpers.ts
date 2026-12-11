@@ -21,6 +21,8 @@ export interface CampaignApiPayload {
   title?: string | null;
   adventureId?: string | null;
   adventurePack?: AdventurePack | null;
+  ruleset?: "5e-lite" | "5e-full";
+  engine?: "v1" | "v2";
   worldSummary?: string;
   state: GameState | null;
   events: GameEvent[];

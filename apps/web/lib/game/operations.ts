@@ -1,8 +1,11 @@
 import type { GameEvent, GameState, RollbackResult } from "@dungeons/rules";
 
+import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
+import { CHARACTER_PRESETS } from "@/lib/game/presets";
 import {
   getDefaultGameStore,
   type GameStore,
+  type LoadedCampaign,
   type StoredMemoryFact,
   type StoredMessage,
 } from "@/lib/game/store";
@@ -76,5 +79,31 @@ export async function performRollback(params: {
     messages: reloaded?.messages ?? [],
     memoryFacts: reloaded?.memoryFacts ?? [],
     logHeadSeq: reloaded?.logHeadSeq ?? rb.rollbackEvent.seq,
+  };
+}
+
+/**
+ * Serializer único de campaña para endpoints REST (`/campaigns`, `/rooms/join`, `/rooms/sync`),
+ * garantizando que `engine`, `ruleset` y `adventurePack` viajen siempre completos.
+ */
+export function serializeCampaignPayload(loaded: LoadedCampaign) {
+  return {
+    campaignId: loaded.campaignId,
+    sessionId: loaded.sessionId,
+    sessionNumber: loaded.sessionNumber,
+    title: loaded.title,
+    adventureId: loaded.adventureId,
+    adventurePack: loaded.adventurePack ?? getFallbackAdventurePack(),
+    ruleset: loaded.ruleset,
+    engine: loaded.engine,
+    worldSummary: loaded.worldSummary,
+    state: loaded.state,
+    logHeadSeq: loaded.logHeadSeq,
+    events: loaded.events,
+    messages: loaded.messages,
+    sessionSummaries: loaded.sessionSummaries,
+    memoryFacts: loaded.memoryFacts,
+    room: loaded.room,
+    presets: CHARACTER_PRESETS,
   };
 }

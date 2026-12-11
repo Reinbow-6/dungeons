@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
-import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
+import { serializeCampaignPayload } from "@/lib/game/operations";
 import {
   CHARACTER_PRESETS,
   type PartyMemberSpec,
@@ -73,25 +73,7 @@ export async function GET(req: Request) {
       }
 
       return jsonWithGuestCookie(
-        {
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          sessionNumber: loaded.sessionNumber,
-          title: loaded.title,
-          adventureId: loaded.adventureId,
-          adventurePack: loaded.adventurePack ?? getFallbackAdventurePack(),
-          ruleset: loaded.ruleset,
-          engine: loaded.engine,
-          worldSummary: loaded.worldSummary,
-          state: loaded.state,
-          logHeadSeq: loaded.logHeadSeq,
-          events: loaded.events,
-          messages: loaded.messages,
-          sessionSummaries: loaded.sessionSummaries,
-          memoryFacts: loaded.memoryFacts,
-          room: loaded.room,
-          presets: CHARACTER_PRESETS,
-        },
+        serializeCampaignPayload(loaded),
         200,
         guest.setCookieHeader,
       );
@@ -126,24 +108,7 @@ export async function GET(req: Request) {
     }
 
     return jsonWithGuestCookie(
-      {
-        campaignId: latest.campaignId,
-        sessionId: latest.sessionId,
-        sessionNumber: latest.sessionNumber,
-        title: latest.title,
-        adventureId: latest.adventureId,
-        adventurePack: latest.adventurePack ?? getFallbackAdventurePack(),
-        ruleset: latest.ruleset,
-        worldSummary: latest.worldSummary,
-        state: latest.state,
-        logHeadSeq: latest.logHeadSeq,
-        events: latest.events,
-        messages: latest.messages,
-        sessionSummaries: latest.sessionSummaries,
-        memoryFacts: latest.memoryFacts,
-        room: latest.room,
-        presets: CHARACTER_PRESETS,
-      },
+      serializeCampaignPayload(latest),
       200,
       guest.setCookieHeader,
     );
@@ -340,25 +305,7 @@ export async function POST(req: Request) {
     });
 
     return jsonWithGuestCookie(
-      {
-        campaignId: created.campaignId,
-        sessionId: created.sessionId,
-        sessionNumber: created.sessionNumber,
-        title: created.title,
-        adventureId: created.adventureId,
-        adventurePack: created.adventurePack ?? getFallbackAdventurePack(),
-        ruleset: created.ruleset,
-        engine: created.engine,
-        worldSummary: created.worldSummary,
-        state: created.state,
-        logHeadSeq: created.logHeadSeq,
-        events: created.events,
-        messages: created.messages,
-        sessionSummaries: created.sessionSummaries,
-        memoryFacts: created.memoryFacts,
-        room: created.room,
-        presets: CHARACTER_PRESETS,
-      },
+      serializeCampaignPayload(created),
       201,
       guest.setCookieHeader,
     );

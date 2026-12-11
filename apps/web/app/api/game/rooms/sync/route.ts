@@ -1,6 +1,5 @@
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
-import { CHARACTER_PRESETS } from "@/lib/game/presets";
+import { serializeCampaignPayload } from "@/lib/game/operations";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -88,24 +87,7 @@ export async function GET(req: Request) {
         stateVersion: loaded.room.stateVersion,
         dmBusy: loaded.room.dmBusy,
         dmBusyActorId: loaded.room.dmBusyActorId,
-        campaign: {
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          sessionNumber: loaded.sessionNumber,
-          title: loaded.title,
-          adventureId: loaded.adventureId,
-          adventurePack: loaded.adventurePack ?? getFallbackAdventurePack(),
-          ruleset: loaded.ruleset,
-          worldSummary: loaded.worldSummary,
-          state: loaded.state,
-          logHeadSeq: loaded.logHeadSeq,
-          events: loaded.events,
-          messages: loaded.messages,
-          sessionSummaries: loaded.sessionSummaries,
-          memoryFacts: loaded.memoryFacts,
-          room: loaded.room,
-          presets: CHARACTER_PRESETS,
-        },
+        campaign: serializeCampaignPayload(loaded),
       },
       200,
       guest.setCookieHeader,
