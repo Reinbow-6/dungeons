@@ -49,6 +49,7 @@ import {
 import {
   StaleSeqError,
   type AcquireTurnLockResult,
+  type CampaignAccessInfo,
   type ClaimActorResult,
   type CreateCampaignInput,
   type GameStore,
@@ -415,6 +416,36 @@ export class InMemoryGameStore implements GameStore {
         queue: found.queue,
       }),
     }
+  }
+
+  async getCampaignAccess(
+    campaignId: string,
+    guestId: string
+  ): Promise<CampaignAccessInfo | null> {
+    const found = this.campaigns.get(campaignId)
+    if (!found || !this.hasAccess(found, guestId)) {
+      return null
+    }
+    return {
+      campaignId: found.campaignId,
+      sessionId: found.sessionId,
+      ownerGuestId: found.ownerGuestId,
+      isHost: found.ownerGuestId === guestId,
+      logHeadSeq: computeLogHeadSeq(found.events),
+    }
+  }
+
+  async listMemoryFacts(
+    campaignId: string,
+    guestId: string
+  ): Promise<StoredMemoryFact[] | null> {
+    const found = this.campaigns.get(campaignId)
+    if (!found || !this.hasAccess(found, guestId)) {
+      return null
+    }
+    return sortMemoryFacts(
+      found.memoryFacts.filter((f) => f.revertedBySeq == null)
+    ).map((f) => ({ ...f }))
   }
 
   async startNewSession(

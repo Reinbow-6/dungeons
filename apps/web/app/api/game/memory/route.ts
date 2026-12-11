@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -87,11 +86,11 @@ export async function POST(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
-    const loaded = await store.loadCampaign(
+    const access = await store.getCampaignAccess(
       parsed.data.campaignId,
       guest.guestId,
     );
-    if (!loaded) {
+    if (!access) {
       return Response.json(
         {
           ok: false,
@@ -103,20 +102,20 @@ export async function POST(req: Request) {
     }
 
     const created = await store.saveMemoryFacts(
-      loaded.campaignId,
-      loaded.sessionId,
+      access.campaignId,
+      access.sessionId,
       [
         {
           category: parsed.data.category,
           content: parsed.data.content,
           importance: parsed.data.importance ?? 4,
-          eventSeq: loaded.logHeadSeq,
+          eventSeq: access.logHeadSeq,
           source: "player",
         },
       ],
     );
-    const refreshed = await store.loadCampaign(
-      parsed.data.campaignId,
+    const memoryFacts = await store.listMemoryFacts(
+      access.campaignId,
       guest.guestId,
     );
 
@@ -129,7 +128,7 @@ export async function POST(req: Request) {
       {
         ok: true,
         fact: created[0] ?? null,
-        memoryFacts: refreshed?.memoryFacts ?? loaded.memoryFacts,
+        memoryFacts: memoryFacts ?? created,
       },
       { status: 200, headers },
     );
@@ -178,11 +177,11 @@ export async function PATCH(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
-    const existing = await store.loadCampaign(
+    const access = await store.getCampaignAccess(
       parsed.data.campaignId,
       guest.guestId,
     );
-    if (!existing) {
+    if (!access) {
       return Response.json(
         {
           ok: false,
@@ -192,11 +191,14 @@ export async function PATCH(req: Request) {
         { status: 404 },
       );
     }
-    const hostCheck = assertHostPermission(existing.room);
-    if (!hostCheck.ok) {
+    if (!access.isHost) {
       return Response.json(
-        { ok: false, code: hostCheck.code, messageEs: hostCheck.messageEs },
-        { status: hostCheck.status },
+        {
+          ok: false,
+          code: "HOST_ONLY",
+          messageEs: "Solo el anfitrión de la sala puede realizar esta acción.",
+        },
+        { status: 403 },
       );
     }
 
@@ -221,7 +223,7 @@ export async function PATCH(req: Request) {
       );
     }
 
-    const refreshed = await store.loadCampaign(
+    const memoryFacts = await store.listMemoryFacts(
       parsed.data.campaignId,
       guest.guestId,
     );
@@ -235,7 +237,7 @@ export async function PATCH(req: Request) {
       {
         ok: true,
         fact: updated,
-        memoryFacts: refreshed?.memoryFacts ?? [updated],
+        memoryFacts: memoryFacts ?? [updated],
       },
       { status: 200, headers },
     );
@@ -284,11 +286,11 @@ export async function DELETE(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
-    const existing = await store.loadCampaign(
+    const access = await store.getCampaignAccess(
       parsed.data.campaignId,
       guest.guestId,
     );
-    if (!existing) {
+    if (!access) {
       return Response.json(
         {
           ok: false,
@@ -298,11 +300,14 @@ export async function DELETE(req: Request) {
         { status: 404 },
       );
     }
-    const hostCheck = assertHostPermission(existing.room);
-    if (!hostCheck.ok) {
+    if (!access.isHost) {
       return Response.json(
-        { ok: false, code: hostCheck.code, messageEs: hostCheck.messageEs },
-        { status: hostCheck.status },
+        {
+          ok: false,
+          code: "HOST_ONLY",
+          messageEs: "Solo el anfitrión de la sala puede realizar esta acción.",
+        },
+        { status: 403 },
       );
     }
 
@@ -322,7 +327,7 @@ export async function DELETE(req: Request) {
       );
     }
 
-    const refreshed = await store.loadCampaign(
+    const memoryFacts = await store.listMemoryFacts(
       parsed.data.campaignId,
       guest.guestId,
     );
@@ -336,7 +341,7 @@ export async function DELETE(req: Request) {
       {
         ok: true,
         deletedId: parsed.data.factId,
-        memoryFacts: refreshed?.memoryFacts ?? [],
+        memoryFacts: memoryFacts ?? [],
       },
       { status: 200, headers },
     );

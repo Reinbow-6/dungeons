@@ -189,6 +189,14 @@ export interface CreateCampaignInput {
   title?: string
 }
 
+export interface CampaignAccessInfo {
+  campaignId: string
+  sessionId: string
+  ownerGuestId: string
+  isHost: boolean
+  logHeadSeq: number
+}
+
 export type StoreRollbackResult =
   | RollbackResult
   | {
@@ -213,6 +221,14 @@ export interface GameStore {
     campaignId: string,
     guestId: string
   ): Promise<LoadedCampaign | null>
+  getCampaignAccess(
+    campaignId: string,
+    guestId: string
+  ): Promise<CampaignAccessInfo | null>
+  listMemoryFacts(
+    campaignId: string,
+    guestId: string
+  ): Promise<StoredMemoryFact[] | null>
   listCampaignsForGuest(
     guestId: string,
     options?: { limit?: number; offset?: number }

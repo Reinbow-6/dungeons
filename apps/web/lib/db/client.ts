@@ -36,4 +36,13 @@ export function getDb(): DungeonsDb {
   return cachedDb;
 }
 
+export async function closeDbForTests(): Promise<void> {
+  if (cachedClient) {
+    const client = cachedClient;
+    cachedClient = null;
+    cachedDb = null;
+    await client.end({ timeout: 2 });
+  }
+}
+
 export { schema };

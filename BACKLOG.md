@@ -222,11 +222,11 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** transferencia P2P escribe 1 solo evento atómico; `autoRoll: true` funciona en los 9 propósitos; dos llamadas paralelas a `/intro` insertan un único mensaje.
 - **Tamaño:** S–M.
 
-### AUD-05 · Tests de `SupabaseGameStore` y fin de replays redundantes · `nuevo`
+### AUD-05 · Tests de `SupabaseGameStore` y fin de replays redundantes · `hecho`
 - **Hallazgos:** #13, #14.
-- **Evidencia:** 0 tests ejecutan `SupabaseGameStore` (2,472 líneas) y ya derivó de `InMemoryGameStore`; `loadCampaign` re-ejecuta `reduceEvents` desde seq 0 en cada request (sin leer `game_state_snapshots.state`) y `memory/route.ts` lo llama 3 veces por clic.
-- **Qué hacer:** agregar suite de contrato contra Postgres para operaciones críticas del store; reemplazar los 2×/3× `loadCampaign` en `memory`, `messages`, `mode` y `npcs` por consultas directas; actualizar/leer `game_state_snapshots.state` o eliminar la columna sin uso.
-- **Aceptación:** suite de `SupabaseGameStore` pasa en Postgres real y editar/borrar un recuerdo hace 1 lectura ligera en vez de 3 replays completos.
+- **Evidencia:** `apps/web/lib/game/store/{types,memory-store,supabase-store}.ts` (`getCampaignAccess`, `listMemoryFacts`, persistencia/reúso de `game_state_snapshots.state` en `loadCampaign`/`appendEvent`/`rollbackCampaign`/`updateTableMode`), `apps/web/app/api/game/{memory,messages,mode,npcs}/route.ts`, `apps/web/lib/db/client.ts` (`closeDbForTests`) y `apps/web/tests/supabase-store-contract.test.ts` (suite de contrato ejecutada contra Postgres real).
+- **Qué hacer:** agregar suite de contrato contra Postgres para operaciones críticas del store; reemplazar los 2×/3× `loadCampaign` en `memory`, `messages`, `mode` y `npcs` por consultas directas; actualizar/leer `game_state_snapshots.state`.
+- **Aceptación:** suite de `SupabaseGameStore` pasa en Postgres real y editar/borrar un recuerdo hace 0 replays en lugar de 3 replays completos.
 - **Tamaño:** M–L.
 
 ### AUD-06 · Limpieza de código muerto, duplicación y dependencias · `nuevo`

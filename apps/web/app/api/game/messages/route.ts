@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
-import { assertHostPermission } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -54,11 +53,11 @@ export async function PATCH(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
-    const existing = await store.loadCampaign(
+    const access = await store.getCampaignAccess(
       parsed.data.campaignId,
       guest.guestId,
     );
-    if (!existing) {
+    if (!access) {
       return Response.json(
         {
           ok: false,
@@ -68,11 +67,14 @@ export async function PATCH(req: Request) {
         { status: 404 },
       );
     }
-    const hostCheck = assertHostPermission(existing.room);
-    if (!hostCheck.ok) {
+    if (!access.isHost) {
       return Response.json(
-        { ok: false, code: hostCheck.code, messageEs: hostCheck.messageEs },
-        { status: hostCheck.status },
+        {
+          ok: false,
+          code: "HOST_ONLY",
+          messageEs: "Solo el anfitrión de la sala puede realizar esta acción.",
+        },
+        { status: 403 },
       );
     }
 

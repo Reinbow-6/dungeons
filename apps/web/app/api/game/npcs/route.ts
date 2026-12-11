@@ -179,7 +179,7 @@ export async function POST(req: Request) {
       }
     }
 
-    const refreshed = await store.loadCampaign(
+    const memoryFacts = await store.listMemoryFacts(
       parsed.data.campaignId,
       guest.guestId,
     );
@@ -195,7 +195,7 @@ export async function POST(req: Request) {
         npc: authoritativeState.npcs?.[result.npc.id] ?? result.npc,
         state: authoritativeState,
         event: result.event,
-        memoryFacts: refreshed?.memoryFacts ?? loaded.memoryFacts,
+        memoryFacts: memoryFacts ?? loaded.memoryFacts,
       },
       { status: 200, headers },
     );

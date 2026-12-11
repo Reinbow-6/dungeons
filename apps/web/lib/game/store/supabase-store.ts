@@ -69,6 +69,7 @@ import {
 import {
   StaleSeqError,
   type AcquireTurnLockResult,
+  type CampaignAccessInfo,
   type ClaimActorResult,
   type CreateCampaignInput,
   type GameStore,
@@ -721,48 +722,63 @@ export class SupabaseGameStore implements GameStore {
       return null
     }
 
-    const [charRows, eventRows, messageRows, factRows, memberRows, queueRows] =
-      await Promise.all([
-        db
-          .select()
-          .from(characters)
-          .where(eq(characters.campaignId, campaign.id)),
-        db
-          .select()
-          .from(eventLog)
-          .where(eq(eventLog.campaignId, campaign.id))
-          .orderBy(asc(eventLog.seq)),
-        db
-          .select()
-          .from(messages)
-          .where(
-            and(
-              eq(messages.campaignId, campaign.id),
-              isNull(messages.revertedBySeq)
-            )
+    const [
+      charRows,
+      eventRows,
+      messageRows,
+      factRows,
+      memberRows,
+      queueRows,
+      snapshotRows,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(characters)
+        .where(eq(characters.campaignId, campaign.id)),
+      db
+        .select()
+        .from(eventLog)
+        .where(eq(eventLog.campaignId, campaign.id))
+        .orderBy(asc(eventLog.seq)),
+      db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.campaignId, campaign.id),
+            isNull(messages.revertedBySeq)
           )
-          .orderBy(asc(messages.createdAt)),
-        db
-          .select()
-          .from(memoryFacts)
-          .where(
-            and(
-              eq(memoryFacts.campaignId, campaign.id),
-              isNull(memoryFacts.revertedBySeq)
-            )
+        )
+        .orderBy(asc(messages.createdAt)),
+      db
+        .select()
+        .from(memoryFacts)
+        .where(
+          and(
+            eq(memoryFacts.campaignId, campaign.id),
+            isNull(memoryFacts.revertedBySeq)
           )
-          .orderBy(desc(memoryFacts.importance), desc(memoryFacts.eventSeq)),
-        db
-          .select()
-          .from(campaignMembers)
-          .where(eq(campaignMembers.campaignId, campaign.id))
-          .orderBy(asc(campaignMembers.joinedAt)),
-        db
-          .select()
-          .from(roomActionQueue)
-          .where(eq(roomActionQueue.campaignId, campaign.id))
-          .orderBy(asc(roomActionQueue.createdAt)),
-      ])
+        )
+        .orderBy(desc(memoryFacts.importance), desc(memoryFacts.eventSeq)),
+      db
+        .select()
+        .from(campaignMembers)
+        .where(eq(campaignMembers.campaignId, campaign.id))
+        .orderBy(asc(campaignMembers.joinedAt)),
+      db
+        .select()
+        .from(roomActionQueue)
+        .where(eq(roomActionQueue.campaignId, campaign.id))
+        .orderBy(asc(roomActionQueue.createdAt)),
+      db
+        .select({
+          lastSeq: gameStateSnapshots.lastSeq,
+          state: gameStateSnapshots.state,
+        })
+        .from(gameStateSnapshots)
+        .where(eq(gameStateSnapshots.campaignId, campaign.id))
+        .limit(1),
+    ])
 
     const pack =
       (await this.getAdventurePack(
@@ -776,7 +792,19 @@ export class SupabaseGameStore implements GameStore {
       adventurePack: pack,
     })
     const events = eventRows.map(mapEventRow)
-    const state = reduceEvents(initialState, events)
+    const logHeadSeq = computeLogHeadSeq(events)
+    const snapshot = snapshotRows[0]
+    const canReuseSnapshot =
+      Boolean(snapshot?.state) &&
+      snapshot!.lastSeq === logHeadSeq &&
+      events.every((e) => e.revertedByEventId === null && e.type !== "ROLLBACK")
+    const state = canReuseSnapshot
+      ? {
+          ...snapshot!.state,
+          campaignId: campaign.id,
+          sessionId: activeSession.id,
+        }
+      : reduceEvents(initialState, events)
 
     const room = buildRoomState({
       ownerGuestId: campaign.ownerGuestId,
@@ -820,7 +848,7 @@ export class SupabaseGameStore implements GameStore {
       worldSummary: campaign.worldSummary,
       initialState,
       state,
-      logHeadSeq: computeLogHeadSeq(events),
+      logHeadSeq,
       events,
       messages: messageRows.map((m) => ({
         id: m.id,
@@ -840,6 +868,94 @@ export class SupabaseGameStore implements GameStore {
       memoryFacts: factRows.map(mapMemoryFactRow),
       room,
     }
+  }
+
+  async getCampaignAccess(
+    campaignId: string,
+    guestId: string
+  ): Promise<CampaignAccessInfo | null> {
+    if (!UUID_REGEX.test(campaignId)) {
+      return null
+    }
+    const db = getDb()
+    const [campaign] = await db
+      .select({
+        id: campaigns.id,
+        ownerGuestId: campaigns.ownerGuestId,
+      })
+      .from(campaigns)
+      .where(eq(campaigns.id, campaignId))
+      .limit(1)
+    if (!campaign) {
+      return null
+    }
+
+    const isHost = campaign.ownerGuestId === guestId
+    if (!isHost) {
+      const [member] = await db
+        .select({ id: campaignMembers.id })
+        .from(campaignMembers)
+        .where(
+          and(
+            eq(campaignMembers.campaignId, campaignId),
+            eq(campaignMembers.guestId, guestId)
+          )
+        )
+        .limit(1)
+      if (!member) {
+        return null
+      }
+    }
+
+    const [sessionRows, seqRows] = await Promise.all([
+      db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(eq(sessions.campaignId, campaignId))
+        .orderBy(desc(sessions.sessionNumber))
+        .limit(1),
+      db
+        .select({
+          maxSeq: sql<number>`coalesce(max(${eventLog.seq}), 0)`,
+        })
+        .from(eventLog)
+        .where(eq(eventLog.campaignId, campaignId)),
+    ])
+    const activeSession = sessionRows[0]
+    if (!activeSession) {
+      return null
+    }
+
+    return {
+      campaignId: campaign.id,
+      sessionId: activeSession.id,
+      ownerGuestId: campaign.ownerGuestId,
+      isHost,
+      logHeadSeq: Number(seqRows[0]?.maxSeq ?? 0),
+    }
+  }
+
+  async listMemoryFacts(
+    campaignId: string,
+    guestId: string
+  ): Promise<StoredMemoryFact[] | null> {
+    const access = await this.getCampaignAccess(campaignId, guestId)
+    if (!access) {
+      return null
+    }
+    const db = getDb()
+    const factRows = await db
+      .select()
+      .from(memoryFacts)
+      .where(
+        and(
+          eq(memoryFacts.campaignId, campaignId),
+          isNull(memoryFacts.revertedBySeq)
+        )
+      )
+      .orderBy(desc(memoryFacts.importance), desc(memoryFacts.eventSeq))
+
+    return factRows.map(mapMemoryFactRow)
   }
 
   async startNewSession(
@@ -998,6 +1114,7 @@ export class SupabaseGameStore implements GameStore {
           await tx
             .update(gameStateSnapshots)
             .set({
+              state: nextState,
               lastSeq: nextSeq,
               sceneId: nextState.sceneId,
               updatedAt: now,
@@ -1132,6 +1249,7 @@ export class SupabaseGameStore implements GameStore {
         await tx
           .update(gameStateSnapshots)
           .set({
+            state: rb.state,
             lastSeq: rb.state.lastSeq,
             sceneId: rb.state.sceneId,
             updatedAt: now,
@@ -1205,6 +1323,16 @@ export class SupabaseGameStore implements GameStore {
       }
 
       const now = new Date()
+      await tx
+        .update(gameStateSnapshots)
+        .set({
+          state: nextState,
+          lastSeq: nextState.lastSeq,
+          sceneId: nextState.sceneId,
+          updatedAt: now,
+        })
+        .where(eq(gameStateSnapshots.campaignId, campaignId))
+
       await tx
         .update(campaigns)
         .set({
@@ -1285,22 +1413,41 @@ export class SupabaseGameStore implements GameStore {
     text: string,
     fallbackPreviousText?: string
   ): Promise<StoredMessage | null> {
-    const loaded = await this.loadCampaign(campaignId, guestId)
-    if (!loaded) return null
+    const access = await this.getCampaignAccess(campaignId, guestId)
+    if (!access) return null
+
+    const db = getDb()
+    const assistantRows = await db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.campaignId, campaignId),
+          eq(messages.role, "assistant"),
+          isNull(messages.revertedBySeq)
+        )
+      )
+      .orderBy(asc(messages.createdAt))
+
+    const mapped: StoredMessage[] = assistantRows.map((m) => ({
+      id: m.id,
+      role: m.role,
+      parts: m.parts,
+      createdAt: m.createdAt.toISOString(),
+      eventSeq: m.eventSeq,
+      revertedBySeq: m.revertedBySeq,
+    }))
 
     let target = UUID_REGEX.test(messageId)
-      ? loaded.messages.find(
-          (m) => m.id === messageId && m.role === "assistant"
-        )
+      ? mapped.find((m) => m.id === messageId)
       : undefined
 
     if (!target && fallbackPreviousText) {
       const needle = fallbackPreviousText.trim()
-      for (let i = loaded.messages.length - 1; i >= 0; i -= 1) {
-        const candidate = loaded.messages[i]
+      for (let i = mapped.length - 1; i >= 0; i -= 1) {
+        const candidate = mapped[i]
         if (
           candidate &&
-          candidate.role === "assistant" &&
           extractMessageConcatenatedText(candidate.parts) === needle
         ) {
           target = candidate
@@ -1312,7 +1459,6 @@ export class SupabaseGameStore implements GameStore {
     if (!target) return null
 
     const updatedParts = replaceMessagePartsText(target.parts, text)
-    const db = getDb()
     const now = new Date()
     await db.transaction(async (tx) => {
       await tx
@@ -1408,7 +1554,7 @@ export class SupabaseGameStore implements GameStore {
     }
   ): Promise<StoredMemoryFact | null> {
     const db = getDb()
-    const accessible = await this.loadCampaign(campaignId, guestId)
+    const accessible = await this.getCampaignAccess(campaignId, guestId)
     if (!accessible) return null
 
     const patch: Partial<typeof memoryFacts.$inferInsert> = {}
@@ -1457,7 +1603,7 @@ export class SupabaseGameStore implements GameStore {
     factId: string
   ): Promise<boolean> {
     const db = getDb()
-    const accessible = await this.loadCampaign(campaignId, guestId)
+    const accessible = await this.getCampaignAccess(campaignId, guestId)
     if (!accessible) return false
 
     const deleted = await db
