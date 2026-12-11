@@ -641,6 +641,174 @@ export function resolveCurrencyChange(
   };
 }
 
+// ---------- resolveCurrencyTransfer ----------
+
+export const ResolveCurrencyTransferInputSchema = z
+  .object({
+    sceneId: z.string().min(1).optional(),
+    fromActorId: z.string().min(1),
+    toActorId: z.string().min(1),
+    amount: z.number().int().min(1),
+    reason: z.string().min(1).max(300).optional(),
+    visibility: VisibilitySchema.optional(),
+  })
+  .strict();
+export type ResolveCurrencyTransferInput = z.infer<
+  typeof ResolveCurrencyTransferInputSchema
+>;
+
+export type ResolveCurrencyTransferResult =
+  | {
+      ok: true;
+      fromActorId: string;
+      fromActorName: string;
+      toActorId: string;
+      toActorName: string;
+      amount: number;
+      fromGoldBefore: number;
+      fromGoldAfter: number;
+      toGoldBefore: number;
+      toGoldAfter: number;
+      event: GameEvent;
+      nextState: GameState;
+    }
+  | {
+      ok: false;
+      code:
+        | 'INVALID_INPUT'
+        | 'INVALID_SCENE'
+        | 'UNKNOWN_ACTOR'
+        | 'INSUFFICIENT_GOLD';
+      messageEs: string;
+    };
+
+export function resolveCurrencyTransfer(
+  state: GameState,
+  rawInput: unknown,
+  ctx: ResolverContext,
+): ResolveCurrencyTransferResult {
+  const parsed = ResolveCurrencyTransferInputSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `Parámetros inválidos en transferencia de oro: ${parsed.error.issues[0]?.message ?? 'formato incorrecto'}.`,
+    };
+  }
+
+  const input = parsed.data;
+  if (input.fromActorId === input.toActorId) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: 'El origen y el destino de la transferencia deben ser distintos.',
+    };
+  }
+
+  const sceneId = input.sceneId ?? state.sceneId;
+  if (
+    input.sceneId !== undefined &&
+    (input.sceneId !== state.sceneId || !state.scenes[input.sceneId])
+  ) {
+    return {
+      ok: false,
+      code: 'INVALID_SCENE',
+      messageEs: `La escena "${input.sceneId}" no coincide con la escena activa ("${state.sceneId}").`,
+    };
+  }
+
+  const fromActor = state.characters[input.fromActorId];
+  const toActor = state.characters[input.toActorId];
+  if (!fromActor || !toActor) {
+    return {
+      ok: false,
+      code: 'UNKNOWN_ACTOR',
+      messageEs:
+        'Uno de los personajes indicados para la transferencia no existe en el estado actual.',
+    };
+  }
+
+  const fromGoldBefore = fromActor.gold ?? 0;
+  const fromGoldAfter = fromGoldBefore - input.amount;
+  if (fromGoldAfter < 0) {
+    return {
+      ok: false,
+      code: 'INSUFFICIENT_GOLD',
+      messageEs: `${fromActor.name} tiene ${fromGoldBefore} po y no alcanza para transferir ${input.amount} po.`,
+    };
+  }
+
+  const toGoldBefore = toActor.gold ?? 0;
+  const toGoldAfter = toGoldBefore + input.amount;
+  const nextSeq = state.lastSeq + 1;
+  const reason =
+    input.reason ??
+    `Transferencia de ${input.amount} po de ${fromActor.name} a ${toActor.name}`;
+
+  const stateDelta: GameStateDelta = {
+    goldChanges: [
+      {
+        actorId: fromActor.id,
+        before: fromGoldBefore,
+        after: fromGoldAfter,
+      },
+      {
+        actorId: toActor.id,
+        before: toGoldBefore,
+        after: toGoldAfter,
+      },
+    ],
+  };
+
+  const event: GameEvent = {
+    id: ctx.createId(),
+    campaignId: state.campaignId,
+    sessionId: state.sessionId,
+    seq: nextSeq,
+    type: 'CURRENCY_CHANGED',
+    source: 'engine',
+    visibility: input.visibility ?? 'public',
+    actor: fromActor.id,
+    checkId: null,
+    declaredTotal: null,
+    dieResults: null,
+    payload: {
+      sceneId,
+      actorId: fromActor.id,
+      actorName: fromActor.name,
+      targetActorId: toActor.id,
+      targetActorName: toActor.name,
+      amount: input.amount,
+      goldDelta: -input.amount,
+      goldBefore: fromGoldBefore,
+      goldAfter: fromGoldAfter,
+      targetGoldBefore: toGoldBefore,
+      targetGoldAfter: toGoldAfter,
+      reason,
+    },
+    stateDelta,
+    revertedByEventId: null,
+    createdAt: ctx.now(),
+  };
+
+  const nextState = applyDelta(state, stateDelta, nextSeq);
+
+  return {
+    ok: true,
+    fromActorId: fromActor.id,
+    fromActorName: fromActor.name,
+    toActorId: toActor.id,
+    toActorName: toActor.name,
+    amount: input.amount,
+    fromGoldBefore,
+    fromGoldAfter,
+    toGoldBefore,
+    toGoldAfter,
+    event,
+    nextState,
+  };
+}
+
 // ---------- resolveTrade ----------
 
 export const ResolveTradeInputSchema = z

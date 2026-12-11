@@ -4,6 +4,7 @@ import {
   advanceCombatTurn,
   declareCheck,
   resolveCastSpell,
+  resolveCheck,
   resolveCombatAttack,
   resolveDamageRoll,
   resolveDeathSave,
@@ -620,7 +621,7 @@ export async function POST(req: Request) {
           sceneId,
           actorId,
           ...(mode ? { mode } : {}),
-          declared: { dieResults },
+          ...(!isAutoRoll ? { declared: { dieResults } } : {}),
         },
         resolverCtx,
       );
@@ -698,7 +699,7 @@ export async function POST(req: Request) {
           actorId,
           restType: "short",
           ...(hitDiceToSpend !== undefined ? { hitDiceToSpend } : {}),
-          declared: { hitDiceRolls: dieResults },
+          ...(!isAutoRoll ? { declared: { hitDiceRolls: dieResults } } : {}),
         },
         resolverCtx,
       );
@@ -821,18 +822,22 @@ export async function POST(req: Request) {
                 },
               }
             : {}),
-          declared: {
-            ...(dieResults.length > 0 && !effectDieResults
-              ? { attackDieResults: dieResults }
-              : {}),
-            ...(dieResults.length > 0 && effectDieResults
-              ? { attackDieResults: dieResults, effectDieResults }
-              : {}),
-            ...(dieResults.length === 0 && effectDieResults
-              ? { effectDieResults }
-              : {}),
-            ...(deferEffect ? { deferEffect: true } : {}),
-          },
+          ...(!isAutoRoll
+            ? {
+                declared: {
+                  ...(dieResults.length > 0 && !effectDieResults
+                    ? { attackDieResults: dieResults }
+                    : {}),
+                  ...(dieResults.length > 0 && effectDieResults
+                    ? { attackDieResults: dieResults, effectDieResults }
+                    : {}),
+                  ...(dieResults.length === 0 && effectDieResults
+                    ? { effectDieResults }
+                    : {}),
+                  ...(deferEffect ? { deferEffect: true } : {}),
+                },
+              }
+            : {}),
         },
         resolverCtx,
       );
@@ -970,14 +975,18 @@ export async function POST(req: Request) {
           ...(attackId ? { attackId } : {}),
           ...(actionCost ? { actionCost } : {}),
           ...(mode ? { mode } : {}),
-          declared: {
-            attackDieResults: dieResults,
-            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-            ...(damageDieResults && damageDieResults.length > 0
-              ? { damageDieResults }
-              : {}),
-            ...(deferDamage ? { deferDamage: true } : {}),
-          },
+          ...(!isAutoRoll
+            ? {
+                declared: {
+                  attackDieResults: dieResults,
+                  ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+                  ...(damageDieResults && damageDieResults.length > 0
+                    ? { damageDieResults }
+                    : {}),
+                  ...(deferDamage ? { deferDamage: true } : {}),
+                },
+              }
+            : {}),
         },
         resolverCtx,
       );
@@ -1090,7 +1099,7 @@ export async function POST(req: Request) {
         skill: atkRes.attackNameEs,
         dc: atkRes.targetAc,
         declaredTotal: atkRes.attackTotal,
-        dieResults,
+        dieResults: atkRes.event.dieResults ?? dieResults,
         naturalRoll: atkRes.naturalRoll,
         expectedModifier: atkRes.attackBonus,
         ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
@@ -1276,11 +1285,15 @@ export async function POST(req: Request) {
           actorId,
           skill,
           ...(mode ? { mode } : {}),
-          declared: {
-            dieResults,
-            ...(declaredTotal !== undefined ? { declaredTotal } : {}),
-            ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-          },
+          ...(!isAutoRoll
+            ? {
+                declared: {
+                  dieResults,
+                  ...(declaredTotal !== undefined ? { declaredTotal } : {}),
+                  ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+                },
+              }
+            : {}),
           ...(checkId ? { checkId } : {}),
         },
         resolverCtx,
@@ -1361,7 +1374,7 @@ export async function POST(req: Request) {
         skill,
         dc: lowestPendingDc,
         declaredTotal: invRes.total,
-        dieResults,
+        dieResults: invRes.event.dieResults ?? dieResults,
         naturalRoll: invRes.naturalRoll,
         expectedModifier: invRes.modifier,
         ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
@@ -1422,7 +1435,21 @@ export async function POST(req: Request) {
       checkId,
     };
 
-    const result = declareCheck(loaded.state, checkInput, resolverCtx);
+    const result = isAutoRoll
+      ? resolveCheck(
+          loaded.state,
+          {
+            sceneId,
+            actorId,
+            skill,
+            dc: effectiveDc,
+            ...(effectiveDcRef ? { dcRef: effectiveDcRef } : {}),
+            ...(mode ? { mode } : {}),
+            ...(checkId ? { checkId } : {}),
+          },
+          resolverCtx,
+        )
+      : declareCheck(loaded.state, checkInput, resolverCtx);
 
     if (!result.ok) {
       return Response.json(
@@ -1430,7 +1457,9 @@ export async function POST(req: Request) {
           ok: false,
           code: result.code,
           messageEs: result.messageEs,
-          expectedRange: result.expectedRange,
+          ...("expectedRange" in result && result.expectedRange !== undefined
+            ? { expectedRange: result.expectedRange }
+            : {}),
         },
         { status: 422 },
       );
@@ -1481,6 +1510,9 @@ export async function POST(req: Request) {
       }
     }
 
+    const resolvedDice = "rolls" in result ? result.rolls : checkInput.dieResults;
+    const resolvedMod =
+      "modifier" in result ? result.modifier : result.expectedModifier;
     const checkResultPayload = {
       ok: true,
       code: "OK",
@@ -1489,9 +1521,9 @@ export async function POST(req: Request) {
       dc: result.dc,
       dcRef: checkInput.dcRef,
       declaredTotal: result.event.declaredTotal ?? result.total,
-      dieResults: checkInput.dieResults,
+      dieResults: resolvedDice,
       naturalRoll: result.naturalRoll,
-      expectedModifier: result.expectedModifier,
+      expectedModifier: resolvedMod,
       ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
       ...(result.breakdown ? { breakdown: result.breakdown } : {}),
       success: result.success,

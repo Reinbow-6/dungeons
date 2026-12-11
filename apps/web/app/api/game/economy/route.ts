@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   createRng,
   resolveCurrencyChange,
+  resolveCurrencyTransfer,
   resolveEquipItem,
   resolveTrade,
 } from "@dungeons/rules";
@@ -367,68 +368,46 @@ export async function POST(req: Request) {
         );
       }
 
-      const debitRes = resolveCurrencyChange(
+      const transferRes = resolveCurrencyTransfer(
         loaded.state,
         {
-          actorId: data.actorId,
-          goldDelta: -transferAmount,
-          reason:
-            data.reason ?? `Transferencia de ${transferAmount} po a ${targetChar.name}`,
+          fromActorId: data.actorId,
+          toActorId: data.targetActorId,
+          amount: transferAmount,
+          ...(data.reason ? { reason: data.reason } : {}),
         },
         ctx,
       );
-      if (!debitRes.ok) {
+      if (!transferRes.ok) {
         return Response.json(
-          { ok: false, code: debitRes.code, messageEs: debitRes.messageEs },
-          { status: 422, headers },
-        );
-      }
-
-      const creditRes = resolveCurrencyChange(
-        debitRes.nextState,
-        {
-          actorId: data.targetActorId,
-          goldDelta: transferAmount,
-          reason:
-            data.reason ?? `Transferencia de ${transferAmount} po desde ${sourceChar.name}`,
-        },
-        ctx,
-      );
-      if (!creditRes.ok) {
-        return Response.json(
-          { ok: false, code: creditRes.code, messageEs: creditRes.messageEs },
+          {
+            ok: false,
+            code: transferRes.code,
+            messageEs: transferRes.messageEs,
+          },
           { status: 422, headers },
         );
       }
 
       try {
-        const debitCommit = await commitAndRecordFacts({
+        const committed = await commitAndRecordFacts({
           store,
           campaignId: loaded.campaignId,
           sessionId: loaded.sessionId,
           guestId: guest.guestId,
-          event: debitRes.event,
-          nextState: debitRes.nextState,
+          event: transferRes.event,
+          nextState: transferRes.nextState,
           expectedSeq: loaded.logHeadSeq,
-        });
-        const creditCommit = await commitAndRecordFacts({
-          store,
-          campaignId: loaded.campaignId,
-          sessionId: loaded.sessionId,
-          guestId: guest.guestId,
-          event: creditRes.event,
-          nextState: creditRes.nextState,
-          expectedSeq: debitCommit.logHeadSeq,
         });
 
         return Response.json(
           {
             ok: true,
             action: "transfer",
-            state: creditCommit.authoritativeState,
-            event: creditRes.event,
-            events: [debitRes.event, creditRes.event],
-            logHeadSeq: creditCommit.logHeadSeq,
+            state: committed.authoritativeState,
+            event: transferRes.event,
+            events: [transferRes.event],
+            logHeadSeq: committed.logHeadSeq,
             amount: transferAmount,
             fromActorId: data.actorId,
             toActorId: data.targetActorId,

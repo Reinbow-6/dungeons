@@ -467,6 +467,9 @@ export class InMemoryGameStore implements GameStore {
     }
 
     const loaded = (await this.loadCampaign(campaignId, guestId))!
+    if (found.messages.some((m) => m.revertedBySeq == null)) {
+      return loaded
+    }
     const introParts = buildSeededIntroParts(loaded.state, loaded.adventurePack)
     found.messages.push({
       id: randomUUID(),

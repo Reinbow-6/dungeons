@@ -907,6 +907,27 @@ export class SupabaseGameStore implements GameStore {
     const db = getDb()
     const now = new Date()
     await db.transaction(async (tx) => {
+      // Serializar llamadas paralelas a /intro sobre la misma campaña (AUD-04).
+      await tx
+        .select({ id: campaigns.id })
+        .from(campaigns)
+        .where(eq(campaigns.id, loaded.campaignId))
+        .for("update")
+
+      const existing = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.campaignId, loaded.campaignId),
+            isNull(messages.revertedBySeq)
+          )
+        )
+        .limit(1)
+      if (existing.length > 0) {
+        return
+      }
+
       await tx.insert(messages).values({
         campaignId: loaded.campaignId,
         sessionId: loaded.sessionId,

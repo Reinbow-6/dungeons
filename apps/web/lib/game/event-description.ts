@@ -691,9 +691,23 @@ export function describeGameEvent(
     }
 
     case "CURRENCY_CHANGED": {
+      const targetActorName = readString(payload, "targetActorName");
+      const amount = readNumber(payload, "amount");
       const goldDelta = readNumber(payload, "goldDelta");
       const goldAfter = readNumber(payload, "goldAfter");
       const reason = readString(payload, "reason");
+      if (targetActorName && amount !== undefined) {
+        return {
+          seq: event.seq,
+          text: `${actor} transfirió ${amount} po a ${targetActorName}`,
+          title: `Transferencia de ${amount} po`,
+          detail: reason,
+          rollText: `${amount} po`,
+          tone: "info",
+          toastTone: "amber",
+          round,
+        };
+      }
       const title =
         goldDelta !== undefined
           ? goldDelta >= 0

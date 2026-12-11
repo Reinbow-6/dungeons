@@ -215,11 +215,11 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** tests de regresión confirman `403` para cada intento no autorizado y `429` en spam/tope de `/api/game/packs`.
 - **Tamaño:** M.
 
-### AUD-04 · Integridad de datos: transferencias atómicas, `autoRoll` e intro sin duplicados · `nuevo`
+### AUD-04 · Integridad de datos: transferencias atómicas, `autoRoll` e intro sin duplicados · `hecho`
 - **Hallazgos:** #7, #8, #12.
-- **Evidencia:** `economy/route.ts:394-411` hace débito y crédito en 2 transacciones separadas; `declare-check/route.ts:623,701,824,973,1279,1425` pasa `declared` vacío con `autoRoll: true`; `supabase-store.ts:893-926` chequea `messages.length > 0` fuera de transacción en `seedOpeningIntro`.
-- **Qué hacer:** emitir un único evento `CURRENCY_CHANGED` con ambos `goldChanges`; unificar el manejo de `!isAutoRoll` en `declare-check`; re-chequear intro dentro de la transacción (o índice único parcial).
-- **Aceptación:** transferencia P2P escribe 1 solo evento atómico; `autoRoll: true` funciona o rechaza explícitamente en los 9 propósitos; dos llamadas paralelas a `/intro` insertan un único mensaje.
+- **Evidencia:** `packages/rules/src/economy.ts` (`resolveCurrencyTransfer`), `apps/web/app/api/game/economy/route.ts` (1 único `CURRENCY_CHANGED` atómico con ambos `goldChanges`), `apps/web/lib/game/event-description.ts`, `apps/web/app/api/game/declare-check/route.ts` (`!isAutoRoll` unificado en los 9 propósitos), `apps/web/lib/game/store/{supabase-store,memory-store}.ts` (`seedOpeningIntro` idempotente en transacción y ante llamadas concurrentes) y `apps/web/tests/audit-integrity-aud04.test.ts`.
+- **Qué hacer:** emitir un único evento `CURRENCY_CHANGED` con ambos `goldChanges`; unificar el manejo de `!isAutoRoll` en `declare-check`; re-chequear intro dentro de la transacción (con lock de fila en Postgres).
+- **Aceptación:** transferencia P2P escribe 1 solo evento atómico; `autoRoll: true` funciona en los 9 propósitos; dos llamadas paralelas a `/intro` insertan un único mensaje.
 - **Tamaño:** S–M.
 
 ### AUD-05 · Tests de `SupabaseGameStore` y fin de replays redundantes · `nuevo`
