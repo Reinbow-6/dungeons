@@ -82,7 +82,12 @@ import {
   TacticalBoard,
   type BoardClientAction,
 } from "@/components/game/tactical-board"
-import type { WorkspaceSurface } from "@/lib/game/chat-helpers"
+import {
+  clampRightSidebarWidth,
+  RIGHT_SIDEBAR_MAX_WIDTH,
+  RIGHT_SIDEBAR_MIN_WIDTH,
+  type WorkspaceSurface,
+} from "@/lib/game/chat-helpers"
 import { VOICE_ARCHETYPES } from "@/lib/tts-models"
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
@@ -170,6 +175,8 @@ export function GameSidebar({
   onSurfaceChange,
   expanded = false,
   onToggleExpanded,
+  width = null,
+  onWidthChange,
   onBoardAction,
   boardBusy = false,
 }: {
@@ -179,6 +186,8 @@ export function GameSidebar({
   onSurfaceChange?: (surface: WorkspaceSurface) => void
   expanded?: boolean
   onToggleExpanded?: () => void
+  width?: number | null
+  onWidthChange?: (nextWidth: number | null) => void
   onBoardAction?: (action: BoardClientAction) => Promise<boolean> | boolean
   boardBusy?: boolean
   campaignId: string | null
@@ -423,6 +432,88 @@ export function GameSidebar({
   const activeEffAc = activeChar ? getEffectiveAc(activeChar) : null
   const activeEffSpeed = activeChar ? getEffectiveSpeed(activeChar) : null
 
+  const asideRef = React.useRef<HTMLElement | null>(null)
+  const [dragWidth, setDragWidth] = React.useState<number | null>(null)
+  const dragCleanupRef = React.useRef<(() => void) | null>(null)
+  const isDragging = dragWidth !== null
+  const activeWidth = dragWidth ?? width ?? null
+
+  React.useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.()
+    }
+  }, [])
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !onWidthChange || expanded || !open) return
+    e.preventDefault()
+    dragCleanupRef.current?.()
+
+    const viewportWidth =
+      typeof window !== "undefined" ? window.innerWidth : undefined
+    const initialMeasured = Math.round(
+      asideRef.current?.getBoundingClientRect().width ?? activeWidth ?? 460
+    )
+    let latestWidth = clampRightSidebarWidth(initialMeasured, viewportWidth)
+    setDragWidth(latestWidth)
+
+    const prevCursor = document.body.style.cursor
+    const prevUserSelect = document.body.style.userSelect
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove)
+      window.removeEventListener("pointerup", onPointerFinish)
+      window.removeEventListener("pointercancel", onPointerFinish)
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevUserSelect
+      dragCleanupRef.current = null
+    }
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const vw = window.innerWidth
+      latestWidth = clampRightSidebarWidth(vw - moveEvent.clientX, vw)
+      setDragWidth(latestWidth)
+    }
+
+    const onPointerFinish = () => {
+      cleanup()
+      setDragWidth(null)
+      onWidthChange(latestWidth)
+    }
+
+    dragCleanupRef.current = cleanup
+    window.addEventListener("pointermove", onPointerMove)
+    window.addEventListener("pointerup", onPointerFinish)
+    window.addEventListener("pointercancel", onPointerFinish)
+  }
+
+  const handleResizeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!onWidthChange || expanded || !open) return
+    const viewportWidth =
+      typeof window !== "undefined" ? window.innerWidth : undefined
+    const currentWidth = Math.round(
+      asideRef.current?.getBoundingClientRect().width ?? activeWidth ?? 460
+    )
+    const step = e.shiftKey ? 64 : 24
+    if (e.key === "ArrowLeft") {
+      e.preventDefault()
+      onWidthChange(clampRightSidebarWidth(currentWidth + step, viewportWidth))
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault()
+      onWidthChange(clampRightSidebarWidth(currentWidth - step, viewportWidth))
+    } else if (e.key === "Home") {
+      e.preventDefault()
+      onWidthChange(null)
+    }
+  }
+
+  const asideStyle =
+    open && !expanded && activeWidth !== null
+      ? ({ "--right-sidebar-w": `${activeWidth}px` } as React.CSSProperties)
+      : undefined
+
   return (
     <>
       {open && (
@@ -434,22 +525,55 @@ export function GameSidebar({
       )}
 
       <aside
+        ref={asideRef}
         id="campaign-hud-panel"
         aria-label="Panel lateral de mesa"
         aria-hidden={!open}
         inert={!open || undefined}
+        style={asideStyle}
         className={cn(
-          "fixed inset-y-0 right-0 z-40 flex flex-col rounded-none bg-card text-xs text-card-foreground shadow-2xl transition-[transform,width] duration-200 ease-out",
+          "fixed inset-y-0 right-0 z-40 flex flex-col rounded-none bg-card text-xs text-card-foreground shadow-2xl",
+          isDragging
+            ? "transition-none"
+            : "transition-[transform,width] duration-200 ease-out",
           expanded && open
             ? "inset-0 w-full max-w-none border-l-0"
-            : "w-full max-w-full lg:static lg:inset-auto lg:z-auto lg:h-full lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none",
+            : "w-full max-w-full lg:relative lg:inset-auto lg:z-auto lg:h-full lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none",
           open
             ? expanded
               ? "translate-x-0"
-              : "translate-x-0 border-l border-border lg:w-[clamp(420px,44vw,600px)]"
+              : activeWidth !== null
+                ? "translate-x-0 border-l border-border lg:w-[var(--right-sidebar-w)]"
+                : "translate-x-0 border-l border-border lg:w-[clamp(420px,44vw,600px)]"
             : "pointer-events-none translate-x-full border-l-0 lg:w-0 lg:overflow-hidden lg:border-l-0"
         )}
       >
+        {open && !expanded && onWidthChange && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar panel lateral"
+            aria-valuemin={RIGHT_SIDEBAR_MIN_WIDTH}
+            aria-valuemax={RIGHT_SIDEBAR_MAX_WIDTH}
+            aria-valuenow={activeWidth ?? undefined}
+            tabIndex={0}
+            title="Arrastrá para redimensionar · Doble clic para restablecer"
+            onPointerDown={handleResizePointerDown}
+            onDoubleClick={() => onWidthChange(null)}
+            onKeyDown={handleResizeKeyDown}
+            className="group absolute inset-y-0 -left-1 z-20 hidden w-2 cursor-col-resize select-none items-center justify-center rounded-none focus-visible:outline-none lg:flex"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "h-full w-px transition-colors",
+                isDragging
+                  ? "bg-primary"
+                  : "bg-transparent group-hover:bg-primary/60 group-focus-visible:bg-primary"
+              )}
+            />
+          </div>
+        )}
         <div
           className={cn(
             "flex h-full min-h-0 w-full flex-col",

@@ -147,8 +147,9 @@ function extractPlainText(parts: readonly DmChatMessagePart[]): string {
  * Rebuilds conversation history strictly from persisted server messages (`storedMessages`)
  * rather than trusting prior assistant narration or tool results sent by the client.
  * Supports: (a) flushed remote queues, (b) legitimate regenerates at an existing user turn,
- * (c) normal new user prompts, and (d) interactive `ask_user` / server-patched `declare_check`
- * continuations on the latest server assistant message.
+ * (c) normal new user prompts, (d) interactive `ask_user` / server-patched `declare_check`
+ * continuations on the latest server assistant message, and (e) narration-only
+ * continuations (`continueNarration`).
  */
 export function resolveCanonicalConversationMessages(params: {
   storedMessages: readonly StoredMessage[];
@@ -156,6 +157,7 @@ export function resolveCanonicalConversationMessages(params: {
   flushRoomQueue: boolean;
   consolidatedQueueText?: string | null;
   isRemoteRoom?: boolean;
+  continueNarration?: boolean;
 }): CanonicalConversationResult {
   const {
     storedMessages,
@@ -163,6 +165,7 @@ export function resolveCanonicalConversationMessages(params: {
     flushRoomQueue,
     consolidatedQueueText,
     isRemoteRoom = false,
+    continueNarration = false,
   } = params;
 
   const dbHistory: DmChatUIMessage[] = storedMessages.map((m) => ({
@@ -197,6 +200,44 @@ export function resolveCanonicalConversationMessages(params: {
         },
       ],
       shouldPersistLastUser: true,
+      askUserPatches: closed.askUserPatches,
+      staleDeclareCheckPatches: closed.declareCheckPatches,
+    };
+  }
+
+  if (continueNarration) {
+    const dbLast = dbHistory.at(-1);
+    if (!dbLast) {
+      return {
+        ok: false,
+        code: "INVALID_MESSAGES",
+        status: 400,
+        messageEs: "No hay una narración previa para continuar.",
+      };
+    }
+    if (dbLast.role === "assistant") {
+      const hasPendingInteractiveTool = dbLast.parts.some((part) => {
+        const rec = part as unknown as Record<string, unknown>;
+        return (
+          (rec.type === "tool-declare_check" || rec.type === "tool-ask_user") &&
+          rec.state !== "output-available"
+        );
+      });
+      if (hasPendingInteractiveTool) {
+        return {
+          ok: false,
+          code: "INVALID_MESSAGES",
+          status: 400,
+          messageEs:
+            "Validá la tirada física o respondé la pregunta antes de continuar.",
+        };
+      }
+    }
+    const closed = closeStalePendingInteractiveTools(dbHistory.slice(0, -1));
+    return {
+      ok: true,
+      messages: [...closed.messages, dbLast],
+      shouldPersistLastUser: false,
       askUserPatches: closed.askUserPatches,
       staleDeclareCheckPatches: closed.declareCheckPatches,
     };

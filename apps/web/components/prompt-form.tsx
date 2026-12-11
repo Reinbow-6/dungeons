@@ -76,6 +76,8 @@ export function PromptForm({
   onClearPaused,
   canTogglePause = true,
   canFlushPaused = true,
+  canContinueNarration = false,
+  onContinueNarration,
   disabledReasonEs = null,
   hostOverrideActive = false,
   onToggleHostOverride,
@@ -98,6 +100,8 @@ export function PromptForm({
   onClearPaused?: () => void;
   canTogglePause?: boolean;
   canFlushPaused?: boolean;
+  canContinueNarration?: boolean;
+  onContinueNarration?: () => void;
   disabledReasonEs?: string | null;
   hostOverrideActive?: boolean;
   onToggleHostOverride?: () => void;
@@ -592,45 +596,63 @@ export function PromptForm({
               onValueChange={onModelChange}
               lockedModelIds={lockedModelIds}
             />
+            {(onContinueNarration || canPauseParty) && (
+              <span
+                aria-hidden="true"
+                className="h-4 w-px shrink-0 bg-border/70"
+              />
+            )}
+            {onContinueNarration && (
+              <button
+                type="button"
+                disabled={
+                  isBusy ||
+                  !canContinueNarration ||
+                  Boolean(disabledReasonEs) ||
+                  (pausedMode && !combatActive)
+                }
+                onClick={() => {
+                  playSound("interaction.confirm");
+                  onContinueNarration();
+                }}
+                aria-label="Continuar narración"
+                title={
+                  pausedMode && !combatActive
+                    ? "Reanudá el DM para continuar la narración"
+                    : !canContinueNarration
+                      ? "Esperá a que termine el turno o resolvé la acción pendiente"
+                      : "Pedir al DM que continúe narrando la escena sin enviar una nueva acción"
+                }
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-none border border-transparent bg-transparent px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border/70 hover:bg-muted/60 hover:text-foreground disabled:opacity-45"
+              >
+                <PlayIcon className="size-3" />
+                <span className="hidden sm:inline">Continuar</span>
+              </button>
+            )}
             {canPauseParty && (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="h-4 w-px shrink-0 bg-border/70"
-                />
-                <button
-                  type="button"
-                  disabled={isBusy || (combatActive && !pausedMode)}
-                  onClick={() => {
-                    playSound("interaction.toggle");
-                    onTogglePausedMode?.();
-                  }}
-                  aria-pressed={pausedMode}
-                  title={
-                    combatActive && !pausedMode
-                      ? "Modo pausado disponible fuera de combate (o enviá lo pendiente)"
-                      : "DM en pausa: varios jugadores mandan acciones/diálogos libremente antes de enviar todo al DM"
-                  }
-                  className={cn(
-                    "inline-flex h-7 shrink-0 items-center gap-1 rounded-none border px-2 text-[11px] font-medium transition-colors disabled:opacity-45",
-                    pausedMode
-                      ? "border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200"
-                      : "border-transparent bg-transparent text-muted-foreground hover:border-border/70 hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  {pausedMode ? (
-                    <>
-                      <PlayIcon className="size-3" />
-                      <span>DM en pausa</span>
-                    </>
-                  ) : (
-                    <>
-                      <PauseIcon className="size-3" />
-                      <span>Pausar DM</span>
-                    </>
-                  )}
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={isBusy || (combatActive && !pausedMode)}
+                onClick={() => {
+                  playSound("interaction.toggle");
+                  onTogglePausedMode?.();
+                }}
+                aria-pressed={pausedMode}
+                title={
+                  combatActive && !pausedMode
+                    ? "Modo pausado disponible fuera de combate (o enviá lo pendiente)"
+                    : "DM en pausa: varios jugadores mandan acciones/diálogos libremente antes de enviar todo al DM"
+                }
+                className={cn(
+                  "inline-flex h-7 shrink-0 items-center gap-1 rounded-none border px-2 text-[11px] font-medium transition-colors disabled:opacity-45",
+                  pausedMode
+                    ? "border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                    : "border-transparent bg-transparent text-muted-foreground hover:border-border/70 hover:bg-muted/60 hover:text-foreground",
+                )}
+              >
+                <PauseIcon className="size-3" />
+                <span>{pausedMode ? "DM en pausa" : "Pausar DM"}</span>
+              </button>
             )}
           </div>
 

@@ -62,6 +62,7 @@ import {
 import {
   assertHostPermission,
   canActInCombat,
+  isCampaignHost,
   isRemoteRoomActive,
 } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
@@ -513,67 +514,76 @@ export async function POST(req: Request) {
 
   const tools = createDmTools(toolRuntime);
 
+  const continueNarration = bodyRecord.continueNarration === true;
+
   let incomingMessages: DmChatUIMessage[];
   const rawIncomingList = (body as { messages?: unknown })?.messages;
-  try {
-    incomingMessages = await validateUIMessages<DmChatUIMessage>({
-      messages: rawIncomingList,
-      tools: tools as Parameters<typeof validateUIMessages>[0]["tools"],
-    });
-  } catch {
-    // Fallback 1: historical aborted/cancelled tool parts can fail strict tool schema validation
-    // even though `resolveCanonicalConversationMessages` discards client history and reads Postgres.
+  if (
+    continueNarration &&
+    (!Array.isArray(rawIncomingList) || rawIncomingList.length === 0)
+  ) {
+    incomingMessages = [];
+  } else {
     try {
       incomingMessages = await validateUIMessages<DmChatUIMessage>({
         messages: rawIncomingList,
+        tools: tools as Parameters<typeof validateUIMessages>[0]["tools"],
       });
     } catch {
-      // Fallback 2 (BUG-13): another member's pending interactive tool part in an earlier
-      // client message must never block a valid new user message or continuation.
-      if (Array.isArray(rawIncomingList) && rawIncomingList.length > 0) {
-        const rawLast = rawIncomingList[rawIncomingList.length - 1];
-        try {
-          const validatedLast = await validateUIMessages<DmChatUIMessage>({
-            messages: [rawLast],
-          });
-          const lastValid = validatedLast[0];
-          if (!lastValid) {
-            throw new Error("empty");
-          }
-          const prefix: DmChatUIMessage[] = rawIncomingList
-            .slice(0, -1)
-            .map((item, idx) => {
-              const rec =
-                item && typeof item === "object"
-                  ? (item as Record<string, unknown>)
-                  : {};
-              const role =
-                rec.role === "user" || rec.role === "system"
-                  ? rec.role
-                  : "assistant";
-              return {
-                id:
-                  typeof rec.id === "string" && rec.id.length > 0
-                    ? rec.id
-                    : `placeholder-${idx}`,
-                role,
-                parts: [],
-              };
+      // Fallback 1: historical aborted/cancelled tool parts can fail strict tool schema validation
+      // even though `resolveCanonicalConversationMessages` discards client history and reads Postgres.
+      try {
+        incomingMessages = await validateUIMessages<DmChatUIMessage>({
+          messages: rawIncomingList,
+        });
+      } catch {
+        // Fallback 2 (BUG-13): another member's pending interactive tool part in an earlier
+        // client message must never block a valid new user message or continuation.
+        if (Array.isArray(rawIncomingList) && rawIncomingList.length > 0) {
+          const rawLast = rawIncomingList[rawIncomingList.length - 1];
+          try {
+            const validatedLast = await validateUIMessages<DmChatUIMessage>({
+              messages: [rawLast],
             });
-          incomingMessages = [...prefix, lastValid];
-        } catch {
+            const lastValid = validatedLast[0];
+            if (!lastValid) {
+              throw new Error("empty");
+            }
+            const prefix: DmChatUIMessage[] = rawIncomingList
+              .slice(0, -1)
+              .map((item, idx) => {
+                const rec =
+                  item && typeof item === "object"
+                    ? (item as Record<string, unknown>)
+                    : {};
+                const role =
+                  rec.role === "user" || rec.role === "system"
+                    ? rec.role
+                    : "assistant";
+                return {
+                  id:
+                    typeof rec.id === "string" && rec.id.length > 0
+                      ? rec.id
+                      : `placeholder-${idx}`,
+                  role,
+                  parts: [],
+                };
+              });
+            incomingMessages = [...prefix, lastValid];
+          } catch {
+            return jsonWithGuestCookie(
+              { error: "Formato de mensajes inválido.", code: "INVALID_MESSAGES" },
+              400,
+              guest.setCookieHeader,
+            );
+          }
+        } else {
           return jsonWithGuestCookie(
             { error: "Formato de mensajes inválido.", code: "INVALID_MESSAGES" },
             400,
             guest.setCookieHeader,
           );
         }
-      } else {
-        return jsonWithGuestCookie(
-          { error: "Formato de mensajes inválido.", code: "INVALID_MESSAGES" },
-          400,
-          guest.setCookieHeader,
-        );
       }
     }
   }
@@ -615,6 +625,66 @@ export async function POST(req: Request) {
           hostCheck.status,
           guest.setCookieHeader,
         );
+      }
+    } else if (continueNarration) {
+      if (loaded.room.paused && !currentState.combat?.active) {
+        return jsonWithGuestCookie(
+          {
+            error:
+              "La sala está en pausa grupal. Reanudá el DM para continuar la narración.",
+            code: "ROOM_PAUSED",
+          },
+          409,
+          guest.setCookieHeader,
+        );
+      }
+
+      if (
+        clientStateVersion !== undefined &&
+        clientStateVersion < loaded.room.stateVersion
+      ) {
+        return jsonWithGuestCookie(
+          {
+            error:
+              "La sala recibió cambios recientes. Sincronizando antes de continuar…",
+            code: "STALE_ROOM_STATE",
+            stateVersion: loaded.room.stateVersion,
+          },
+          409,
+          guest.setCookieHeader,
+        );
+      }
+
+      if (!isCampaignHost(loaded.room) && !loaded.room.myActorId) {
+        return jsonWithGuestCookie(
+          {
+            error:
+              "Reclamá un personaje libre en el menú «Sala» para poder continuar la narración.",
+            code: "ACTOR_NOT_OWNED",
+          },
+          403,
+          guest.setCookieHeader,
+        );
+      }
+
+      if (currentState.combat?.active) {
+        const actorForPerm =
+          requestedActiveActorId ?? loaded.room.myActorId ?? undefined;
+        const perm = canActInCombat(currentState, loaded.room, actorForPerm, {
+          allowHostOverride: hostOverride,
+        });
+        if (!perm.allowed) {
+          return jsonWithGuestCookie(
+            {
+              error:
+                perm.messageEs ??
+                "No tenés permiso para actuar con este personaje en este turno.",
+              code: perm.code ?? "ACTOR_NOT_OWNED",
+            },
+            403,
+            guest.setCookieHeader,
+          );
+        }
       }
     } else if (lastIncoming?.role === "user") {
       if (loaded.room.paused && !currentState.combat?.active) {
@@ -708,6 +778,7 @@ export async function POST(req: Request) {
       flushRoomQueue: isRemoteRoom && flushRoomQueue,
       consolidatedQueueText,
       isRemoteRoom,
+      continueNarration,
     });
     if (!canonical.ok) {
       await releaseLockOnce();
@@ -874,17 +945,38 @@ export async function POST(req: Request) {
     const wrappedModelMessages = wrapUserMessagesForModel(
       await convertToModelMessages(prunedRecentMessages),
     );
-    const hasUserMessage = wrappedModelMessages.some((m) => m.role === "user");
+    const CONTINUE_NARRATION_USER_PROMPT =
+      "[Continuar narración]: Continuá narrando la escena inmediatamente desde donde quedó el último relato, manteniendo el tono y la coherencia. Si faltaba narrar el resultado de una tirada o acción recién resuelta, narralo ahora. No repitas lo ya narrado ni inventes acciones, diálogos o decisiones por los PJs.";
+    const needsEphemeralContinueUser =
+      continueNarration && wrappedModelMessages.at(-1)?.role !== "user";
+    const effectiveWrappedMessages = needsEphemeralContinueUser
+      ? [
+          ...wrappedModelMessages,
+          { role: "user" as const, content: CONTINUE_NARRATION_USER_PROMPT },
+        ]
+      : wrappedModelMessages;
+    const hasUserMessage = effectiveWrappedMessages.some(
+      (m) => m.role === "user",
+    );
+    const v1DynamicContext =
+      continueNarration && !needsEphemeralContinueUser
+        ? `${promptLayers.dynamicTurnContext}\n\n[Continuar narración]: Respondé narrando únicamente la continuación de la escena sin invocar herramientas mecánicas ni inventar tiradas.`
+        : promptLayers.dynamicTurnContext;
     const modelMessages = hasUserMessage
       ? injectDynamicContextIntoMessages(
-          wrappedModelMessages,
-          promptLayers.dynamicTurnContext,
+          effectiveWrappedMessages,
+          v1DynamicContext,
         )
-      : wrappedModelMessages;
+      : effectiveWrappedMessages;
     const effectiveSystemPrompt = hasUserMessage
       ? promptLayers.staticSystemPrompt
-      : `${promptLayers.staticSystemPrompt}\n\n---\n\n${promptLayers.dynamicTurnContext}`;
+      : `${promptLayers.staticSystemPrompt}\n\n---\n\n${v1DynamicContext}`;
     const activeTools = selectActiveDmTools(tools, currentState);
+    const v1Tools: typeof activeTools = continueNarration
+      ? activeTools.suggest_actions
+        ? ({ suggest_actions: activeTools.suggest_actions } as typeof activeTools)
+        : ({} as typeof activeTools)
+      : activeTools;
 
     const headers = new Headers();
     if (guest.setCookieHeader) {
@@ -904,23 +996,40 @@ export async function POST(req: Request) {
       const diceStream = createUIMessageStream<DmChatUIMessage>({
         originalMessages: messages,
         execute: async ({ writer }) => {
-          // Pass 1: Mechanics Arbiter (deepseek-v4.1-flash-1017, reasoning off, sticky dice-p1 cache)
-          const pass1Result = await generateText({
-            model: diceModels.pass1.model,
-            system: dicePass1EffectiveSystem,
-            messages: modelMessages,
-            tools: dicePass1Tools,
-            stopWhen: isStepCount(Math.min(chatSpendCap.config.maxAgentSteps, 6)),
-            maxOutputTokens: 1024,
-            abortSignal: req.signal,
-          });
-
-          // Pass 1.5: Deterministic validation & spoiler-free turn resolution digest
-          const pass15 = buildPass15Validation(pass1Result.steps);
-          const pass1Usage = extractTurnUsageTelemetry(
-            pass1Result.totalUsage,
-            pass1Result.steps.map((s) => s.usage),
-          );
+          // Pass 1: Mechanics Arbiter (skipped in narration-only continuations)
+          let pass1Usage = {
+            promptTokens: 0,
+            completionTokens: 0,
+            cachedTokens: 0,
+          };
+          let pass15: ReturnType<typeof buildPass15Validation>;
+          if (continueNarration) {
+            pass15 = {
+              executedTools: [],
+              hasPendingDeclareCheck: false,
+              hasPendingAskUser: false,
+              hasBlockingInteraction: false,
+              turnResolutionBlock:
+                "<turn_resolution>\n- [CONTINUACIÓN] El jugador pidió continuar la narración de la escena sin nueva acción mecánica.\n</turn_resolution>",
+            };
+          } else {
+            const pass1Result = await generateText({
+              model: diceModels.pass1.model,
+              system: dicePass1EffectiveSystem,
+              messages: modelMessages,
+              tools: dicePass1Tools,
+              stopWhen: isStepCount(
+                Math.min(chatSpendCap.config.maxAgentSteps, 6),
+              ),
+              maxOutputTokens: 1024,
+              abortSignal: req.signal,
+            });
+            pass15 = buildPass15Validation(pass1Result.steps);
+            pass1Usage = extractTurnUsageTelemetry(
+              pass1Result.totalUsage,
+              pass1Result.steps.map((s) => s.usage),
+            );
+          }
 
           writer.write({ type: "start" });
           if (pass15.executedTools.length > 0) {
@@ -964,10 +1073,10 @@ export async function POST(req: Request) {
           const pass2DynamicBlock = `${postPass1Context.dynamicTurnContext}\n\n${pass15.turnResolutionBlock}`;
           const pass2ModelMessages = hasUserMessage
             ? injectDynamicContextIntoMessages(
-                wrappedModelMessages,
+                effectiveWrappedMessages,
                 pass2DynamicBlock,
               )
-            : wrappedModelMessages;
+            : effectiveWrappedMessages;
           const pass2EffectiveSystem = hasUserMessage
             ? pass2StaticSystem
             : `${pass2StaticSystem}\n\n---\n\n${pass2DynamicBlock}`;
@@ -1300,7 +1409,7 @@ export async function POST(req: Request) {
       model: resolved.model,
       system: effectiveSystemPrompt,
       messages: modelMessages,
-      tools: activeTools,
+      tools: v1Tools,
       prepareStep: ({ steps }) => {
         if (steps.length >= chatSpendCap.config.maxAgentSteps) {
           // Paso final reservado exclusivamente para redactar la narración sin nuevas tools (BUG-02).

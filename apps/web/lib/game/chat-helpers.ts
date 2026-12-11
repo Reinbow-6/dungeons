@@ -106,16 +106,40 @@ const SIDEBAR_PREFS_CHANGED_EVENT = "dungeons:sidebar-prefs-changed";
 
 export type WorkspaceSurface = "ficha" | "diario" | "tablero";
 
+export const RIGHT_SIDEBAR_MIN_WIDTH = 320;
+export const RIGHT_SIDEBAR_MAX_WIDTH = 720;
+
+export function clampRightSidebarWidth(
+  width: number,
+  viewportWidth?: number,
+): number {
+  const dynamicMax =
+    typeof viewportWidth === "number" && Number.isFinite(viewportWidth)
+      ? Math.max(
+          RIGHT_SIDEBAR_MIN_WIDTH,
+          Math.min(RIGHT_SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth - 360)),
+        )
+      : RIGHT_SIDEBAR_MAX_WIDTH;
+  if (!Number.isFinite(width)) {
+    return RIGHT_SIDEBAR_MIN_WIDTH;
+  }
+  return Math.round(
+    Math.min(dynamicMax, Math.max(RIGHT_SIDEBAR_MIN_WIDTH, width)),
+  );
+}
+
 export interface SidebarPrefs {
   hudOpen: boolean;
   leftNavCollapsed: boolean;
   rightSurface: WorkspaceSurface | null;
+  rightWidth: number | null;
 }
 
 const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = Object.freeze({
   hudOpen: false,
   leftNavCollapsed: false,
   rightSurface: "ficha",
+  rightWidth: null,
 });
 
 let cachedSidebarRaw: string | null | undefined = undefined;
@@ -142,10 +166,15 @@ function normalizeSidebarPrefs(raw: unknown): SidebarPrefs {
       : obj.rightSurface === null
         ? null
         : "ficha";
+  const rightWidth =
+    typeof obj.rightWidth === "number" && Number.isFinite(obj.rightWidth)
+      ? clampRightSidebarWidth(obj.rightWidth)
+      : null;
   return {
     hudOpen,
     leftNavCollapsed,
     rightSurface,
+    rightWidth,
   };
 }
 

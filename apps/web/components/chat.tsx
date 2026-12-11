@@ -212,6 +212,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const sidebarOpen = sidebarPrefs.hudOpen
   const leftNavCollapsed = sidebarPrefs.leftNavCollapsed
   const activeSurface: WorkspaceSurface = sidebarPrefs.rightSurface ?? "ficha"
+  const rightWidth = sidebarPrefs.rightWidth
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
   const [rightExpanded, setRightExpanded] = React.useState(false)
   const [boardBusy, setBoardBusy] = React.useState(false)
@@ -1783,6 +1784,41 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     return null
   })()
 
+  const canContinueNarration =
+    Boolean(campaignId) &&
+    !isBusy &&
+    !remoteDmBusy &&
+    messages.length > 0 &&
+    !pendingDeclareCheck &&
+    !activeQuestionPart &&
+    !(effectivePausedMode && !gameState?.combat?.active) &&
+    !promptDisabledReason
+
+  const handleContinueNarration = React.useCallback(() => {
+    if (!canContinueNarration || !campaignId) return
+    setStreamingIntroId(null)
+    void sendMessage(undefined, {
+      body: {
+        model: effectiveModel,
+        campaignId,
+        reasoningEffort: effectiveReasoningEffort,
+        activeActorId: actionActorId,
+        continueNarration: true,
+        ...(roomState ? { clientStateVersion: roomState.stateVersion } : {}),
+        ...(hostOverrideActive ? { hostOverride: true } : {}),
+      },
+    })
+  }, [
+    actionActorId,
+    campaignId,
+    canContinueNarration,
+    effectiveModel,
+    effectiveReasoningEffort,
+    hostOverrideActive,
+    roomState,
+    sendMessage,
+  ])
+
   const onlineCount = React.useMemo(() => {
     if (!roomState) return 1
     let count = 0
@@ -2366,7 +2402,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                     className="shrink-0 rounded-none"
                     onClick={() => {
                       playSound("interaction.confirm")
-                      void sendMessage()
+                      handleContinueNarration()
                     }}
                   >
                     Continuar narración
@@ -2462,6 +2498,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                   }}
                   canTogglePause={isHost}
                   canFlushPaused={isHost}
+                  canContinueNarration={canContinueNarration}
+                  onContinueNarration={handleContinueNarration}
                   disabledReasonEs={promptDisabledReason}
                   hostOverrideActive={hostOverrideActive}
                   onToggleHostOverride={
@@ -2501,6 +2539,13 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           }}
           expanded={rightExpanded}
           onToggleExpanded={() => setRightExpanded((prev) => !prev)}
+          width={rightWidth}
+          onWidthChange={(nextWidth) => {
+            writeSidebarPrefs((prev) => ({
+              ...prev,
+              rightWidth: nextWidth,
+            }))
+          }}
           onBoardAction={handleBoardAction}
           boardBusy={boardBusy}
           campaignId={campaignId}

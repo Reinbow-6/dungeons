@@ -6,13 +6,13 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-10** — cierra `HUD-03` (tablero fase 1) + fixes de playtest UXFF, agrega **Tanda 4 (Auditoría)** + `HUD-05` + `UX-01`, y **Tanda 5 (compilador de packs)** con `PACK-01..03` + `LOOK-01`.
+Última actualización: **2026-12-10** — Tandas 0–3 completas (`hecho` tras `HUD-05` + `UX-01`); para el cierre v1.0 restan **Tanda 4 (`AUD-02..06`)** y **Tanda 5 (`PACK-01..03` + `LOOK-01`)**.
 
 ---
 
 ## Tanda 0 — Bugs baratos (una tarde, sin diseño de por medio)
 
-### BUG-01 · El modo pausado se desactiva al enviar la ronda
+### BUG-01 · El modo pausado se desactiva al enviar la ronda · `hecho`
 - **Evidencia:** `apps/web/components/chat.tsx:1277-1284` — `handleFlushPaused` vacía la cola **y**
   apaga `pausedMode` (local) o `room.paused` (remoto).
 - **Qué hacer:** vaciar la cola, mantener el modo. (Se pausa una vez por sesión, no por ronda.)
@@ -20,7 +20,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   en remoto, `room.paused` sigue `true` para todos.
 - **Tamaño:** S.
 
-### BUG-02 · `/hechizo` no resuelve nombres en inglés (caso real: `faerie-fire`)
+### BUG-02 · `/hechizo` no resuelve nombres en inglés (caso real: `faerie-fire`) · `hecho`
 - **Evidencia:** `direct-commands.ts:237-239` arma el id con `args.join("-")`; `cast-spell.ts:34` y
   `spells.ts:526` normalizan a slug y buscan **clave exacta** en `CORE_SPELLS_521` (que usa
   `nameEs`, p. ej. *Fuego feérico*) y después en el índice SRD (inglés).
@@ -34,7 +34,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   nombre más parecido. Test con 10 variantes reales.
 - **Tamaño:** M.
 
-### BUG-06 · Un fallo de resolución deja el turno trabado (deadlock)
+### BUG-06 · Un fallo de resolución deja el turno trabado (deadlock) · `hecho`
 - **Evidencia:** el caso de `faerie-fire`: al no resolver el hechizo, el agente pidió una tirada, el
   jugador cargó el número y el motor contestó "no tenés ese hechizo", quedando **esperando un check
   que ya no existe**. No hay cancelación ni timeout.
@@ -46,7 +46,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   vencido se cierra solo y el siguiente mensaje se procesa normal.
 - **Tamaño:** M.
 
-### BUG-03 · Idioma de conjuros inconsistente
+### BUG-03 · Idioma de conjuros inconsistente · `hecho`
 - **Evidencia:** `packages/rules/src/spells.ts` tiene `nameEs` en el catálogo core;
   `packages/srd/src/translations-es.ts` cubre solo una parte del SRD (de ahí `faerie-fire` sin
   traducir). No existe `spellDisplayName(id)`: cada capa elige el nombre que encuentra.
@@ -55,7 +55,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 - **Aceptación:** 0 hechizos sin nombre en español en el catálogo; test que falla si aparece uno nuevo.
 - **Tamaño:** S–M.
 
-### BUG-04 · Pasar turno de PNJ no es determinista
+### BUG-04 · Pasar turno de PNJ no es determinista · `hecho`
 - **Evidencia:** `packages/rules/src/combat.ts` expone `turnIndex` y `COMBAT_TURN_ADVANCED`, pero
   avanzar el turno depende del agente cuando el NPC actúa.
 - **Qué hacer:** botón **"Pasar turno"** en el ribbon (acción de mesa, sin LLM) que emite
@@ -63,14 +63,14 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 - **Aceptación:** con un PNJ activo, el botón avanza el turno siempre, sin llamada al modelo.
 - **Tamaño:** M. **Depende de:** HUD-02 (el ribbon donde vive el botón).
 
-### UI-01 · "Partida nueva" abre formulario en vez del welcome
+### UI-01 · "Partida nueva" abre formulario en vez del welcome · `hecho`
 - **Evidencia:** `apps/web/components/game/welcome-screen.tsx` (multi-paso) y el handler de
   `new-chat-button.tsx` abren el flujo de creación directamente.
 - **Qué hacer:** "Partida nueva" navega a la welcome (paso 1); el formulario es el paso 2.
 - **Aceptación:** desde una campaña activa, "Partida nueva" muestra la portada con el stepper en 1.
 - **Tamaño:** S.
 
-### UI-02 · La app arranca en welcome, con "Cargar partida"
+### UI-02 · La app arranca en welcome, con "Cargar partida" · `hecho`
 - **Evidencia:** hoy `page.tsx` resuelve la última campaña y entra directo.
 - **Qué hacer:** portada siempre primero; si hay campañas, botón secundario **"Cargar partida"**
   (lista de campañas) + acceso al selector del header.
@@ -81,7 +81,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
 ## Tanda 1 — Motor y reglas
 
-### FEA-01 · Tiradas manuales: salvación, iniciativa y daño
+### FEA-01 · Tiradas manuales: salvación, iniciativa y daño · `hecho`
 - **Definición del dueño:** no es automatizar; es **dar entrada manual** a esas tres tiradas (modo
   híbrido: dados físicos, el jugador carga **solo el valor de los dados** —d20 en salvación/iniciativa
   y los dados de daño correspondientes en daño, p. ej. `1d8`, `2d6`— y el motor suma los modificadores
@@ -96,7 +96,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   mismas tarjetas tiran solas con el mismo formato de resultado.
 - **Tamaño:** M.
 
-### SYS-01 · Motor v2 "Dice" (Beta) para usuarios whitelist
+### SYS-01 · Motor v2 "Dice" (Beta) para usuarios whitelist · `hecho`
 - **Definición del dueño:** el flag es **por usuario**. Un whitelisted ya accede a modelos de pago
   (DeepSeek), TTS y STT; ahora suma **motor v2 ("Dice")**. Con v2 activo **no se pueden cambiar Pass 1 /
   Pass 2** desde la plataforma, y el selector de modelos debe mostrar **el nombre del motor** (*"Dice v2 · Beta"*) en
@@ -110,7 +110,7 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   `engine: "v2"`.
 - **Tamaño:** M.
 
-### FEA-02 · Sala remota: switches de modelo, razonamiento y modo
+### FEA-02 · Sala remota: switches de modelo, razonamiento y modo · `hecho`
 - **Evidencia:** `apps/web/components/game/room-dialog.tsx` no expone ninguno; el modo
   digital/híbrido se cambia fuera de la sala.
 - **Qué hacer:** tres controles de anfitrión al crear/editar la sala, con los valores guardados en
@@ -176,30 +176,16 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   contexto un resumen textual ("Alba a 3 casillas del lobo"). **Tamaño:** L.
 - **Fase 2 (no ahora):** validar movimiento contra `movementRemaining` y alcance de ataques.
 
-### HUD-04 · Chat de mesa (solo jugadores)
-- **Evidencia:** rooms y `party-messages.ts` existen para el chat con el DM; no hay canal aparte.
-- **Qué hacer:** pestaña Mesa con input propio, persistida en la campaña, visible solo con 2+
-  humanos. **Regla dura:** nunca comparte el composer del DM ni entra al prompt del LLM.
-- **Aceptación:** un mensaje de mesa no aparece en el contexto del DM; al reentrar, el historial
-  está completo. **Tamaño:** L (tabla + realtime + no leídos).
-
-### UI-06 · Prueba de flujo con usuario nuevo
-- **Definición:** el paraguas de UI-01/02/03 y FEA-01, ejecutado como prueba, no como ticket.
-- **Criterio:** alguien que nunca jugó D&D crea campaña, elige PJ y tira su primer dado en **≤ 5
-  pasos y sin abrir ajustes**.
-- **Aceptación:** sesión observada y cronometrada; se anotan los puntos de duda y salen ítems nuevos.
-  **Tamaño:** S.
-
-### HUD-05 · Panel lateral redimensionable · `nuevo`
-- **Evidencia:** `apps/web/components/game/game-sidebar.tsx` y `apps/web/components/chat.tsx` usan un ancho fijo en `lg+` para el HUD derecho (Ficha / Diario / Tablero).
-- **Qué hacer:** manija vertical de arrastre (`cursor-col-resize`) en el borde izquierdo del panel lateral en desktop (`lg+`), con ancho acotado (p. ej. `320px–680px`), teclado accesible y persistencia en `localStorage` (vía `useSyncExternalStore` para cumplir `react-hooks/set-state-in-effect`).
+### HUD-05 · Panel lateral redimensionable · `hecho`
+- **Evidencia:** `apps/web/lib/game/chat-helpers.ts` (`SidebarPrefs.rightWidth`, `clampRightSidebarWidth` entre `320px` y `720px`), `apps/web/components/game/game-sidebar.tsx` (manija vertical `role="separator"`, arrastre con puntero, atajos `ArrowLeft`/`ArrowRight`/`Home` y doble clic para restablecer), `apps/web/components/chat.tsx` y `apps/web/tests/hud-resize-and-continue.test.ts`.
+- **Qué hacer:** manija vertical de arrastre (`cursor-col-resize`) en el borde izquierdo del panel lateral en desktop (`lg+`), con ancho acotado (`320px–720px`, dejando mínimo `360px` al chat), teclado accesible y persistencia en `localStorage` (vía `useSyncExternalStore`).
 - **Aceptación:** arrastrar el borde redimensiona suave sin seleccionar texto, mantiene la geometría recta (`1px`), respeta el mínimo/máximo y conserva el ancho tras recargar.
 - **Tamaño:** S.
 
-### UX-01 · Botón "Continuar narración" cuando el modelo se traba · `nuevo`
-- **Evidencia:** `apps/web/lib/game/conversation.ts:359-366` ya permite continuar turnos del asistente que ejecutaron tools pero quedaron sin texto narrativo; falta dispararlo desde la UI (y cubrir también cortes a mitad de párrafo o stream abortado).
-- **Qué hacer:** mostrar un botón discreto **"Continuar narración"** al pie del último mensaje del DM (o en el estado de error/corte del turno) cuando el turno terminó incompleto, vacío de texto o se interrumpió, enviando una continuación sin duplicar tiradas ni contaminar el historial del jugador.
-- **Aceptación:** si el stream se corta, el modelo se frena tras ejecutar tools o el jugador pide continuar un turno trunco, un clic reanuda la narración en el mismo mensaje del asistente (en `v1` y `v2`, local y remoto).
+### UX-01 · Botón "Continuar narración" estilo AI Dungeon · `hecho`
+- **Evidencia:** `apps/web/lib/game/conversation.ts` (`continueNarration`), `apps/web/app/api/chat/route.ts` (solo narración en `v1` y Dice `v2` salteando Pass 1, con prompt efímero sin guardar mensaje de jugador en historial), `apps/web/components/prompt-form.tsx` (botón `Continuar` con ícono Play entre `ModelSelect` y `Pausar DM`), `apps/web/components/chat.tsx` (`handleContinueNarration`) y `apps/web/tests/hud-resize-and-continue.test.ts`.
+- **Qué hacer:** botón simple estilo AI Dungeon (**Continuar**) entre el selector de modelos y **Pausar DM** (par Play / Pausa) para pedirle al DM que continúe narrando únicamente cuando se traba o el jugador quiere más relato, sin duplicar tiradas ni ensuciar el historial.
+- **Aceptación:** con historial existente y sin tirada/pregunta bloqueante pendiente, un clic reanuda la narración en el mismo turno del asistente (en `v1` y `v2`, local y remoto).
 - **Tamaño:** S–M.
 
 ---
@@ -285,7 +271,7 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 | 0 | BUG-01, 02, 06, 03, 04 · UI-01, UI-02 | Todos S/M y se ven al instante; **BUG-06 es el que puede arruinar una partida** |
 | 1 | FEA-01, SYS-01, FEA-02 | Reglas, acceso y configuración de sala |
 | 2 | HUD-01, HUD-02, UI-03, UI-04 | Lo que más se nota en la mesa |
-| 3 | HUD-03, HUD-04, HUD-05, UX-01, UI-06 | Superficies nuevas y mejoras de flujo en mesa |
+| 3 | HUD-03, HUD-05, UX-01 | Superficies nuevas y mejoras de flujo en mesa |
 | 4 | AUD-01 → AUD-06 | Desbloquear build/migraciones, corregir Dice v2 y cerrar seguridad antes de limpiar deuda |
 | 5 | PACK-01, PACK-02, LOOK-01, PACK-03 | Cerrar la cobertura de `readAloudEs`, blindar el extractor con tests y arreglar el lookup de reglas |
 
