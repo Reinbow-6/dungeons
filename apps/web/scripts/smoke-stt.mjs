@@ -3,9 +3,9 @@ import { config } from "dotenv";
 config({ path: ".env.local" });
 config();
 
-const GROQ_TRANSCRIPTIONS_URL =
-  "https://api.groq.com/openai/v1/audio/transcriptions";
-const STT_MODEL_ID = "whisper-large-v3-turbo";
+const OPENROUTER_TRANSCRIPTIONS_URL =
+  "https://openrouter.ai/api/v1/audio/transcriptions";
+const STT_MODEL_ID = "fish-audio/transcribe-2-pro:free";
 
 function buildSineWavBuffer({
   sampleRate = 16000,
@@ -45,9 +45,9 @@ function buildSineWavBuffer({
   return buffer;
 }
 
-const apiKey = process.env.GROQ_API_KEY?.trim();
+const apiKey = process.env.OPENROUTER_API_KEY?.trim();
 if (!apiKey) {
-  console.log(`[SKIP] groq:${STT_MODEL_ID} — falta GROQ_API_KEY.`);
+  console.log(`[SKIP] openrouter:${STT_MODEL_ID} — falta OPENROUTER_API_KEY.`);
   process.exit(0);
 }
 
@@ -56,28 +56,27 @@ let httpStatus = null;
 
 try {
   const wavBuffer = buildSineWavBuffer();
-  const formData = new FormData();
-  const audioFile = new File([wavBuffer], "smoke-test.wav", {
-    type: "audio/wav",
-  });
-  formData.append("file", audioFile);
-  formData.append("model", STT_MODEL_ID);
-  formData.append("language", "es");
-  formData.append("response_format", "json");
-
-  const response = await fetch(GROQ_TRANSCRIPTIONS_URL, {
+  const response = await fetch(OPENROUTER_TRANSCRIPTIONS_URL, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
     },
-    body: formData,
+    body: JSON.stringify({
+      model: STT_MODEL_ID,
+      input_audio: {
+        data: wavBuffer.toString("base64"),
+        format: "wav",
+      },
+      language: "es",
+    }),
   });
 
   httpStatus = response.status;
   const latencyMs = Date.now() - startedAt;
 
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status} al consultar Groq STT`);
+    throw new Error(`HTTP ${response.status} al consultar OpenRouter STT`);
   }
 
   const payload = await response.json();

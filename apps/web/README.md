@@ -16,7 +16,7 @@ Ejecutar desde la raíz con `pnpm --filter @dungeons/web <script>` (o `pnpm.cmd`
 | `lint` | Ejecuta `eslint` (el flujo de verificación exige `pnpm --filter @dungeons/web exec eslint --max-warnings 0 .`). |
 | `format` | Formatea archivos `.ts`/`.tsx` con Prettier. |
 | `db:generate` / `db:migrate` / `db:push` / `db:studio` | Utilidades de Drizzle Kit para Supabase Postgres. |
-| `smoke:providers` / `smoke:stt` | Scripts locales para probar conectividad LLM y STT Whisper. |
+| `smoke:providers` / `smoke:stt` | Scripts locales para probar conectividad LLM y STT OpenRouter. |
 
 ## Rutas API principales
 
@@ -30,7 +30,7 @@ Ejecutar desde la raíz con `pnpm --filter @dungeons/web <script>` (o `pnpm.cmd`
 | `/api/game/party` | `POST`, `DELETE` | Suma o retira integrantes (`1–4` PJs) en la campaña activa. |
 | `/api/game/rollback` | `POST` | Revierte la campaña y el chat a una secuencia `targetSeq`. |
 | `/api/game/sessions` | `POST` | Cierra la sesión activa con resumen y abre la siguiente. |
-| `/api/stt` | `POST` | Dictado de voz a texto con Groq Whisper. |
+| `/api/stt` | `POST` | Dictado de voz a texto con OpenRouter (`fish-audio/transcribe-2-pro:free`). |
 | `/api/tts` | `POST` | Narración de audio (OpenRouter HeyGen/Fish o Fish Audio directo). |
 | `/api/auth/status` | `GET` | Estado de sesión Supabase, tier y whitelist. |
 | `/api/usage` | `GET` | Métricas de consumo diario del invitado. |

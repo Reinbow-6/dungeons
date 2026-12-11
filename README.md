@@ -15,7 +15,7 @@ Incluye la campaña integrada **Aguas Quietas**, soporte para **importar módulo
 - **Soporte `5e-full` y `5e-lite`:** Combate por iniciativa, condiciones SRD 5.2.1, salvaciones de muerte en `0 PG`, lanzamiento y concentración de conjuros, consumo de Dados de Golpe en descansos cortos/largos y curación por poción o Medicina.
 - **Mesa local (`1–4` PJs) y *DM en pausa*:** Sumá hasta 4 personajes con alias de jugador, cambiá el foco con un clic o `Alt+1..4` y acumulá diálogos/acciones entre jugadores sin gastar turnos del DM hasta enviar el bloque grupal.
 - **Investigación y finales múltiples:** Descubrimiento progresivo de pistas por escena (`investigate` / `/investigar`), termómetro de tensión narrativa, lorebook contextual y epílogo según rutas desbloqueadas.
-- **Voz y accesibilidad:** Dictado por micrófono con **Groq Whisper** (`/api/stt`), narración TTS opcional (`/api/tts` con HeyGen o Fish Audio) para usuarios autorizados, atajos de teclado para navegación y acciones, y soporte de temas claro/oscuro.
+- **Voz y accesibilidad:** Dictado por micrófono con **OpenRouter (`fish-audio/transcribe-2-pro:free`)** (`/api/stt`), narración TTS opcional (`/api/tts` con HeyGen o Fish Audio) para usuarios autorizados, atajos de teclado para navegación y acciones, y soporte de temas claro/oscuro.
 
 ---
 
@@ -37,7 +37,7 @@ Incluye la campaña integrada **Aguas Quietas**, soporte para **importar módulo
 
 - **Node.js** 22+ y **pnpm** `11.x` (`packageManager: pnpm@11.24.0`).
 - **Base de datos Postgres** (opcional en tests unitarios, recomendada para persistencia real con Supabase Postgres + Drizzle).
-- Credencial de OpenRouter (`OPENROUTER_API_KEY`) para el DM y TTS, y opcionalmente `GROQ_API_KEY` para dictado por voz (`STT`).
+- Credencial de OpenRouter (`OPENROUTER_API_KEY`) para el DM, dictado por voz (`STT`) y `TTS`.
 
 ### 1. Instalar dependencias
 
@@ -58,8 +58,7 @@ Variables principales en `apps/web/.env.local`:
 | Variable | Uso | Requerida para |
 | --- | --- | --- |
 | `DATABASE_URL` / `DIRECT_URL` | Conexión Postgres (`DATABASE_URL` en runtime; `DIRECT_URL` opcional para CLI `drizzle-kit`) | Persistencia en DB |
-| `OPENROUTER_API_KEY` | Modelos LLM de texto (`openrouter/free` y DeepSeek) y punto de entrada de `/api/tts` | DM y TTS |
-| `GROQ_API_KEY` | Transcripción de voz STT con Whisper (`/api/stt`) y script `smoke:providers` | Micrófono |
+| `OPENROUTER_API_KEY` | Modelos LLM de texto (`openrouter/free` y DeepSeek), dictado por voz `/api/stt` (`fish-audio/transcribe-2-pro:free`) y `/api/tts` | DM, micrófono y TTS |
 | `FISH_API_KEY` | TTS directo con Fish Audio (requiere también `OPENROUTER_API_KEY` configurada) | Opcional (TTS Fish directo) |
 | `SESSION_SECRET` | Firma HMAC de cookie anónima (`>= 16` chars en producción) | Producción |
 | `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Autenticación con Supabase | Login y whitelist |

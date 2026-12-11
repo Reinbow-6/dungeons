@@ -1,13 +1,11 @@
-export const STT_PROVIDER = "groq" as const;
-export const STT_MODEL_ID = "whisper-large-v3-turbo" as const;
+export const STT_PROVIDER = "openrouter" as const;
+export const STT_MODEL_ID = "fish-audio/transcribe-2-pro:free" as const;
 export const STT_MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 export const STT_MIN_AUDIO_BYTES = 100;
 export const STT_DEFAULT_LANGUAGE = "es" as const;
-export const STT_DEFAULT_PROMPT =
-  "Partida de rol D&D 5e en español. Términos: Aguas Quietas, Kael, Brenna, Lira, Comandante Mireia, Explorador de la Espesura, Necrófago de río, Percepción, Investigación, Sigilo, Persuasión, Atletismo, CD, d20, PG, CA, ventaja, desventaja, iniciativa.";
 
-const GROQ_TRANSCRIPTIONS_URL =
-  "https://api.groq.com/openai/v1/audio/transcriptions";
+const OPENROUTER_TRANSCRIPTIONS_URL =
+  "https://openrouter.ai/api/v1/audio/transcriptions";
 
 export type SttErrorCode =
   | "MISSING_API_KEY"
@@ -42,20 +40,22 @@ const MIME_TO_EXT: Record<string, string> = {
   "audio/x-wav": "wav",
   "audio/wave": "wav",
   "audio/flac": "flac",
+  "audio/aac": "aac",
 };
 
 const EXT_TO_MIME: Record<string, { mimeType: string; extension: string }> = {
   webm: { mimeType: "audio/webm", extension: "webm" },
   ogg: { mimeType: "audio/ogg", extension: "ogg" },
   m4a: { mimeType: "audio/mp4", extension: "m4a" },
-  mp4: { mimeType: "audio/mp4", extension: "mp4" },
+  mp4: { mimeType: "audio/mp4", extension: "m4a" },
   mp3: { mimeType: "audio/mpeg", extension: "mp3" },
   wav: { mimeType: "audio/wav", extension: "wav" },
   flac: { mimeType: "audio/flac", extension: "flac" },
+  aac: { mimeType: "audio/aac", extension: "aac" },
 };
 
 /**
- * Strips codec parameters and validates audio MIME/extension against Groq Whisper's allowlist.
+ * Strips codec parameters and validates audio MIME/extension against OpenRouter STT's allowlist.
  */
 export function normalizeAudioMediaType(
   rawMime?: string,
@@ -107,17 +107,17 @@ function normalizeLanguage(raw?: string): string {
 }
 
 /**
- * Transcribes spoken player audio via Groq `whisper-large-v3-turbo`.
+ * Transcribes spoken player audio via OpenRouter (`fish-audio/transcribe-2-pro:free`).
  */
-export async function transcribeAudioWithGroq(
+export async function transcribeAudioWithOpenRouter(
   params: TranscribeAudioParams,
 ): Promise<TranscribeAudioResult> {
   const startedAt = Date.now();
-  const apiKey = (params.apiKey ?? process.env.GROQ_API_KEY)?.trim();
+  const apiKey = (params.apiKey ?? process.env.OPENROUTER_API_KEY)?.trim();
   if (!apiKey) {
     throw new SttError(
       "MISSING_API_KEY",
-      "Falta GROQ_API_KEY en el entorno para transcribir voz con Groq Whisper.",
+      "Falta OPENROUTER_API_KEY en el entorno para transcribir voz con OpenRouter.",
     );
   }
 
@@ -146,46 +146,43 @@ export async function transcribeAudioWithGroq(
   if (!normalized) {
     throw new SttError(
       "UNSUPPORTED_MEDIA_TYPE",
-      "Formato de audio no soportado. Usá webm, ogg, mp4/m4a, mp3, wav o flac.",
+      "Formato de audio no soportado. Usá webm, ogg, mp4/m4a, mp3, wav, flac o aac.",
     );
   }
 
   const language = normalizeLanguage(params.language);
-  const formData = new FormData();
-  const audioFile = new File(
-    [new Uint8Array(params.audioBytes)],
-    `audio.${normalized.extension}`,
-    { type: normalized.mimeType },
-  );
-  formData.append("file", audioFile);
-  formData.append("model", STT_MODEL_ID);
-  formData.append("language", language);
-  formData.append("response_format", "json");
-  formData.append("temperature", "0");
-  formData.append("prompt", params.prompt ?? STT_DEFAULT_PROMPT);
+  const body = JSON.stringify({
+    model: STT_MODEL_ID,
+    input_audio: {
+      data: Buffer.from(params.audioBytes).toString("base64"),
+      format: normalized.extension,
+    },
+    language,
+  });
 
   const fetchFn = params.fetchImpl ?? fetch;
   let response: Response;
   try {
-    response = await fetchFn(GROQ_TRANSCRIPTIONS_URL, {
+    response = await fetchFn(OPENROUTER_TRANSCRIPTIONS_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
       },
-      body: formData,
+      body,
       signal: params.signal,
     });
   } catch {
     throw new SttError(
       "PROVIDER_UNAVAILABLE",
-      "No se pudo conectar con Groq Whisper para transcribir el audio. Intentá de nuevo.",
+      "No se pudo conectar con OpenRouter STT para transcribir el audio. Intentá de nuevo.",
     );
   }
 
   if (!response.ok) {
     throw new SttError(
       "PROVIDER_UNAVAILABLE",
-      "No se pudo transcribir el audio con Groq Whisper. Intentá de nuevo.",
+      "No se pudo transcribir el audio con OpenRouter STT. Intentá de nuevo.",
     );
   }
 
@@ -195,7 +192,7 @@ export async function transcribeAudioWithGroq(
   } catch {
     throw new SttError(
       "PROVIDER_UNAVAILABLE",
-      "Groq Whisper devolvió una respuesta inválida. Intentá de nuevo.",
+      "OpenRouter STT devolvió una respuesta inválida. Intentá de nuevo.",
     );
   }
 

@@ -12,7 +12,7 @@ import {
   STT_MODEL_ID,
   SttError,
   normalizeAudioMediaType,
-  transcribeAudioWithGroq,
+  transcribeAudioWithOpenRouter,
 } from "../lib/ai/stt";
 
 describe("normalizeAudioMediaType", () => {
@@ -62,13 +62,13 @@ describe("normalizeAudioMediaType", () => {
   });
 });
 
-describe("transcribeAudioWithGroq", () => {
+describe("transcribeAudioWithOpenRouter", () => {
   it("throws MISSING_API_KEY when no key is provided or set in env", async () => {
-    const previousKey = process.env.GROQ_API_KEY;
-    delete process.env.GROQ_API_KEY;
+    const previousKey = process.env.OPENROUTER_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
     try {
       await expect(
-        transcribeAudioWithGroq({
+        transcribeAudioWithOpenRouter({
           audioBytes: new Uint8Array(256),
           mimeType: "audio/webm",
           apiKey: "",
@@ -79,17 +79,17 @@ describe("transcribeAudioWithGroq", () => {
       });
     } finally {
       if (previousKey !== undefined) {
-        process.env.GROQ_API_KEY = previousKey;
+        process.env.OPENROUTER_API_KEY = previousKey;
       }
     }
   });
 
   it("throws AUDIO_TOO_SHORT when audio buffer is below minimum bytes", async () => {
     await expect(
-      transcribeAudioWithGroq({
+      transcribeAudioWithOpenRouter({
         audioBytes: new Uint8Array(STT_MIN_AUDIO_BYTES - 1),
         mimeType: "audio/webm",
-        apiKey: "gsk_test_key",
+        apiKey: "or_test_key",
       }),
     ).rejects.toMatchObject({
       name: "SttError",
@@ -99,10 +99,10 @@ describe("transcribeAudioWithGroq", () => {
 
   it("throws AUDIO_TOO_LARGE when audio buffer exceeds maximum bytes", async () => {
     await expect(
-      transcribeAudioWithGroq({
+      transcribeAudioWithOpenRouter({
         audioBytes: new Uint8Array(STT_MAX_AUDIO_BYTES + 1),
         mimeType: "audio/webm",
-        apiKey: "gsk_test_key",
+        apiKey: "or_test_key",
       }),
     ).rejects.toMatchObject({
       name: "SttError",
@@ -112,11 +112,11 @@ describe("transcribeAudioWithGroq", () => {
 
   it("throws UNSUPPORTED_MEDIA_TYPE for unsupported MIME or extension", async () => {
     await expect(
-      transcribeAudioWithGroq({
+      transcribeAudioWithOpenRouter({
         audioBytes: new Uint8Array(256),
         mimeType: "application/pdf",
         fileName: "script.pdf",
-        apiKey: "gsk_test_key",
+        apiKey: "or_test_key",
       }),
     ).rejects.toMatchObject({
       name: "SttError",
@@ -125,7 +125,7 @@ describe("transcribeAudioWithGroq", () => {
   });
 
   it("throws PROVIDER_UNAVAILABLE on upstream HTTP 500 without leaking secrets or raw body", async () => {
-    const secret = "gsk_super_secret_should_never_leak";
+    const secret = "or_super_secret_should_never_leak";
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(`upstream error ${secret}`, {
         status: 500,
@@ -135,7 +135,7 @@ describe("transcribeAudioWithGroq", () => {
 
     let caught: unknown;
     try {
-      await transcribeAudioWithGroq({
+      await transcribeAudioWithOpenRouter({
         audioBytes: new Uint8Array(256),
         mimeType: "audio/webm;codecs=opus",
         apiKey: secret,
@@ -157,10 +157,10 @@ describe("transcribeAudioWithGroq", () => {
       .mockRejectedValue(new Error("ECONNREFUSED"));
 
     await expect(
-      transcribeAudioWithGroq({
+      transcribeAudioWithOpenRouter({
         audioBytes: new Uint8Array(256),
         mimeType: "audio/ogg;codecs=opus",
-        apiKey: "gsk_test_key",
+        apiKey: "or_test_key",
         fetchImpl: fetchMock,
       }),
     ).rejects.toMatchObject({
@@ -169,16 +169,16 @@ describe("transcribeAudioWithGroq", () => {
     });
   });
 
-  it("throws EMPTY_TRANSCRIPT when Groq returns blank text", async () => {
+  it("throws EMPTY_TRANSCRIPT when OpenRouter returns blank text", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ text: "   \n  " }, { status: 200 }));
 
     await expect(
-      transcribeAudioWithGroq({
+      transcribeAudioWithOpenRouter({
         audioBytes: new Uint8Array(256),
         mimeType: "audio/wav",
-        apiKey: "gsk_test_key",
+        apiKey: "or_test_key",
         fetchImpl: fetchMock,
       }),
     ).rejects.toMatchObject({
@@ -187,7 +187,7 @@ describe("transcribeAudioWithGroq", () => {
     });
   });
 
-  it("posts FormData to Groq Whisper Turbo and returns normalized transcript", async () => {
+  it("posts JSON input_audio to OpenRouter Fish Audio and returns normalized transcript", async () => {
     let capturedUrl = "";
     let capturedInit: RequestInit | undefined;
 
@@ -200,33 +200,38 @@ describe("transcribeAudioWithGroq", () => {
       );
     });
 
-    const result = await transcribeAudioWithGroq({
-      audioBytes: new Uint8Array(512),
+    const audioBytes = new Uint8Array(512);
+    audioBytes.fill(42);
+    const result = await transcribeAudioWithOpenRouter({
+      audioBytes,
       mimeType: "audio/webm;codecs=opus",
-      apiKey: "gsk_test_123",
+      apiKey: "or_test_123",
       fetchImpl: fetchMock,
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(capturedUrl).toBe(
-      "https://api.groq.com/openai/v1/audio/transcriptions",
+      "https://openrouter.ai/api/v1/audio/transcriptions",
     );
     expect(capturedInit?.method).toBe("POST");
     expect(capturedInit?.headers).toEqual({
-      Authorization: "Bearer gsk_test_123",
+      Authorization: "Bearer or_test_123",
+      "Content-Type": "application/json",
     });
 
-    const formData = capturedInit?.body;
-    expect(formData).toBeInstanceOf(FormData);
-    const fd = formData as FormData;
-    expect(fd.get("model")).toBe(STT_MODEL_ID);
-    expect(fd.get("language")).toBe(STT_DEFAULT_LANGUAGE);
-    expect(fd.get("response_format")).toBe("json");
-
-    const file = fd.get("file");
-    expect(file).toBeInstanceOf(File);
-    expect((file as File).name).toBe("audio.webm");
-    expect((file as File).type).toBe("audio/webm");
+    const parsedBody = JSON.parse(String(capturedInit?.body)) as {
+      model: string;
+      input_audio: { data: string; format: string };
+      language: string;
+    };
+    expect(parsedBody).toEqual({
+      model: STT_MODEL_ID,
+      input_audio: {
+        data: Buffer.from(audioBytes).toString("base64"),
+        format: "webm",
+      },
+      language: STT_DEFAULT_LANGUAGE,
+    });
 
     expect(result).toEqual({
       text: "Investigo la estatua de piedra con sigilo.",
@@ -245,8 +250,8 @@ describe("POST /api/stt spend-cap accounting", () => {
   });
 
   it("counts EMPTY_TRANSCRIPT calls against guest daily spend cap", async () => {
-    const prevKey = process.env.GROQ_API_KEY;
-    process.env.GROQ_API_KEY = "gsk_test_empty_cap";
+    const prevKey = process.env.OPENROUTER_API_KEY;
+    process.env.OPENROUTER_API_KEY = "or_test_empty_cap";
     vi.spyOn(console, "info").mockImplementation(() => {});
     vi.stubGlobal(
       "fetch",
@@ -278,9 +283,9 @@ describe("POST /api/stt spend-cap accounting", () => {
       expect(chatSpendCap.checkLimit(guestId).usage.requests).toBe(1);
     } finally {
       if (prevKey === undefined) {
-        delete process.env.GROQ_API_KEY;
+        delete process.env.OPENROUTER_API_KEY;
       } else {
-        process.env.GROQ_API_KEY = prevKey;
+        process.env.OPENROUTER_API_KEY = prevKey;
       }
     }
   });

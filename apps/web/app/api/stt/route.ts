@@ -4,7 +4,7 @@ import {
   STT_MODEL_ID,
   STT_PROVIDER,
   SttError,
-  transcribeAudioWithGroq,
+  transcribeAudioWithOpenRouter,
 } from "@/lib/ai/stt";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
@@ -219,7 +219,7 @@ export async function POST(req: Request) {
     const buffer = await rawAudio.arrayBuffer();
     const audioBytes = new Uint8Array(buffer);
 
-    const result = await transcribeAudioWithGroq({
+    const result = await transcribeAudioWithOpenRouter({
       audioBytes,
       mimeType: rawAudio.type,
       fileName,

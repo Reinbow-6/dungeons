@@ -235,20 +235,53 @@
   }
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+:root {
+  --scrollbar-thumb: oklch(0.47 0.012 70 / 48%);
+  --scrollbar-track: transparent;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+.dark {
+  --scrollbar-thumb: oklch(0.75 0.015 75 / 42%);
+  --scrollbar-track: transparent;
 }
 
-::-webkit-scrollbar-thumb {
-  background: oklch(0.5 0 0 / 20%);
-  border-radius: 0;
+@media (prefers-contrast: more) {
+  :root,
+  .dark {
+    --scrollbar-thumb: var(--foreground);
+    --scrollbar-track: var(--background);
+  }
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.5 0 0 / 35%);
+[data-slot="message-scroller-viewport"],
+.overflow-y-auto,
+.overflow-auto {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+@supports not (scrollbar-color: auto) {
+  [data-slot="message-scroller-viewport"],
+  .overflow-y-auto,
+  .overflow-auto {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 0;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklch, var(--scrollbar-thumb) 80%, var(--primary));
+  }
 }
