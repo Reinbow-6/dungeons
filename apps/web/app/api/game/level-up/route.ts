@@ -5,7 +5,7 @@ import { z } from "zod";
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { commitEventWithRetry } from "@/lib/game/operations";
-import { canControlActor } from "@/lib/game/permissions";
+import { canControlActor, isCampaignHost } from "@/lib/game/permissions";
 import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -123,6 +123,18 @@ export async function POST(req: Request) {
           code: "ACTOR_NOT_OWNED",
           messageEs:
             "Solo el jugador dueño de este personaje (o el anfitrión) puede subirlo de nivel.",
+        },
+        { status: 403 },
+      );
+    }
+
+    if (parsed.data.milestone === true && !isCampaignHost(loaded.room)) {
+      return Response.json(
+        {
+          ok: false,
+          code: "FORBIDDEN",
+          messageEs:
+            "Solo el anfitrión puede otorgar subidas de nivel por hito (milestone).",
         },
         { status: 403 },
       );

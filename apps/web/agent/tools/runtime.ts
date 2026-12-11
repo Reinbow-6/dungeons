@@ -1,11 +1,7 @@
-import type {
-  AdventurePack,
-  GameEvent,
-  GameState,
-  Rng,
-  RollbackResult,
-} from "@dungeons/rules";
+import type { AdventurePack, GameEvent, GameState, Rng } from "@dungeons/rules";
 import { z } from "zod";
+
+import type { StoreRollbackResult } from "@/lib/game/store";
 
 export const AbilityZod = z.enum(["str", "dex", "con", "int", "wis", "cha"]);
 
@@ -70,7 +66,10 @@ export interface DmToolRuntime {
     nextState: GameState,
     expectedSeq?: number,
   ) => Promise<void>;
-  commitRollback: (targetSeq: number, reason?: string) => Promise<RollbackResult>;
+  commitRollback: (
+    targetSeq: number,
+    reason?: string,
+  ) => Promise<StoreRollbackResult>;
   saveMemoryFact?: (fact: {
     category: "npc" | "promise" | "milestone" | "scene" | "item";
     content: string;

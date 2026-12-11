@@ -117,10 +117,6 @@ export function RoomManageDialog({
   }
 
   const spectatorMembers = members.filter((m) => !m.actorId)
-  const selfMember = members.find((m) => m.isSelf)
-  const normalizedSelfName = (selfMember?.displayName ?? "")
-    .trim()
-    .toLowerCase()
 
   const duplicateNameCounts = new Map<string, number>()
   for (const m of members) {
@@ -519,19 +515,6 @@ export function RoomManageDialog({
                   const holderDisambiguator = holder
                     ? formatMemberDisambiguator(holder, isOnline)
                     : null
-                  const holderNormalizedName = (holder?.displayName ?? "")
-                    .trim()
-                    .toLowerCase()
-                  const canSelfReclaimSeat = Boolean(
-                    holder &&
-                      !isMine &&
-                      !isHost &&
-                      holder.role !== "owner" &&
-                      (!isOnline ||
-                        (!realtimeConnected &&
-                          normalizedSelfName.length > 0 &&
-                          normalizedSelfName === holderNormalizedName))
-                  )
 
                   return (
                     <div
@@ -594,24 +577,6 @@ export function RoomManageDialog({
                           >
                             <UserCheckIcon className="size-3" />
                             <span>Reclamar</span>
-                          </Button>
-                        )}
-                        {canSelfReclaimSeat && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            disabled={Boolean(busyAction)}
-                            title="Recuperar este personaje si perdiste tu sesión anterior"
-                            className="rounded-none border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
-                            onClick={() =>
-                              void runBusy(`reclaim:${char.id}`, () =>
-                                onClaimActor(char.id, { reclaim: true })
-                              )
-                            }
-                          >
-                            <UserCheckIcon className="size-3" />
-                            <span>Retomar PJ</span>
                           </Button>
                         )}
                         {isMine && (

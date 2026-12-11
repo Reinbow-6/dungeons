@@ -480,6 +480,13 @@ export async function POST(req: Request) {
       }
     },
     commitRollback: async (targetSeq, reason) => {
+      if (!isCampaignHost(loaded.room)) {
+        return {
+          ok: false,
+          code: "FORBIDDEN",
+          messageEs: "Solo el anfitrión de la sala puede revertir la campaña.",
+        };
+      }
       const rb = await performRollback({
         campaignId,
         guestId: guest.guestId,
@@ -971,7 +978,9 @@ export async function POST(req: Request) {
     const effectiveSystemPrompt = hasUserMessage
       ? promptLayers.staticSystemPrompt
       : `${promptLayers.staticSystemPrompt}\n\n---\n\n${v1DynamicContext}`;
-    const activeTools = selectActiveDmTools(tools, currentState);
+    const activeTools = selectActiveDmTools(tools, currentState, {
+      isHost: isCampaignHost(loaded.room),
+    });
     const v1Tools: typeof activeTools = continueNarration
       ? activeTools.suggest_actions
         ? ({ suggest_actions: activeTools.suggest_actions } as typeof activeTools)

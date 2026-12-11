@@ -824,7 +824,19 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     );
     expect(blocked.status).toBe(409);
 
-    // Cannot reclaim host's seat even with reclaim: true
+    // Wait: unauthenticated non-host reclaim: true is rejected with 403 FORBIDDEN (AUD-03)
+    const selfReclaimDenied = await claimPostRoute(
+      makeAuthedRequest("http://localhost/api/game/rooms/claim", recoveredGuestId, {
+        body: {
+          campaignId: loaded.campaignId,
+          actorId: "pc_orfeo",
+          reclaim: true,
+        },
+      }),
+    );
+    expect(selfReclaimDenied.status).toBe(403);
+
+    // Host cannot be hijacked either (403 on non-host reclaim)
     const hijackHost = await claimPostRoute(
       makeAuthedRequest("http://localhost/api/game/rooms/claim", recoveredGuestId, {
         body: {
@@ -834,27 +846,34 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
         },
       }),
     );
-    expect(hijackHost.status).toBe(409);
+    expect(hijackHost.status).toBe(403);
 
-    // With reclaim: true on non-owner seat -> succeeds and removes duplicate same-name ghost
-    const reclaimed = await claimPostRoute(
-      makeAuthedRequest("http://localhost/api/game/rooms/claim", recoveredGuestId, {
+    // Host reassigns pc_orfeo to the reconnected member and drops duplicate same-name ghost
+    const afterJoin = await store.loadCampaign(loaded.campaignId, recoveredGuestId);
+    const reconnectedMemberId = afterJoin?.room.myMemberId;
+    expect(reconnectedMemberId).toBeTruthy();
+
+    const reclaimedByHost = await claimPostRoute(
+      makeAuthedRequest("http://localhost/api/game/rooms/claim", hostId, {
         body: {
           campaignId: loaded.campaignId,
           actorId: "pc_orfeo",
+          memberId: reconnectedMemberId,
           reclaim: true,
         },
       }),
     );
-    expect(reclaimed.status).toBe(200);
-    const reclaimedJson = (await reclaimed.json()) as {
+    expect(reclaimedByHost.status).toBe(200);
+    const reclaimedJson = (await reclaimedByHost.json()) as {
       ok: boolean;
-      room: { myActorId: string | null; members: Array<{ displayName: string | null }> };
+      room: { members: Array<{ memberId: string; actorId: string | null; displayName: string | null }> };
     };
-    expect(reclaimedJson.room.myActorId).toBe("pc_orfeo");
-    expect(
-      reclaimedJson.room.members.filter((m) => m.displayName === "Hermes"),
-    ).toHaveLength(1);
+    const activeHermes = reclaimedJson.room.members.filter(
+      (m) => m.displayName === "Hermes",
+    );
+    expect(activeHermes).toHaveLength(1);
+    expect(activeHermes[0]?.memberId).toBe(reconnectedMemberId);
+    expect(activeHermes[0]?.actorId).toBe("pc_orfeo");
   });
 
   it("BUG-19 & BUG-20: removes duplicate typing live region from GameSidebar and renders clear spell header in HybridCheckCard", () => {

@@ -7,7 +7,6 @@ import {
   type Character,
   type GameEvent,
   type GameState,
-  type RollbackResult,
   type RulesetProfile,
 } from "@dungeons/rules"
 
@@ -20,7 +19,10 @@ import {
 } from "@/lib/game/adventure-packs"
 import { buildSeededIntroParts } from "@/lib/game/intro"
 import { buildInitialPartyCampaignState } from "@/lib/game/presets"
-import { DEFAULT_ROOM_SETTINGS } from "@/lib/game/permissions"
+import {
+  DEFAULT_ROOM_SETTINGS,
+  isCampaignHost,
+} from "@/lib/game/permissions"
 import {
   normalizeCampaignEngine,
   type CampaignEngine,
@@ -61,6 +63,7 @@ import {
   type RoomSyncSnapshot,
   type SaveMemoryFactInput,
   type SessionSummaryItem,
+  type StoreRollbackResult,
   type StoredMemoryFact,
   type StoredMessage,
 } from "./types"
@@ -507,13 +510,20 @@ export class InMemoryGameStore implements GameStore {
     campaignId: string,
     guestId: string,
     targetSeq: number
-  ): Promise<RollbackResult> {
+  ): Promise<StoreRollbackResult> {
     const found = await this.loadCampaign(campaignId, guestId)
     if (!found) {
       return {
         ok: false,
         code: "INVALID_TARGET_SEQ",
         messageEs: "Campaña no encontrada.",
+      }
+    }
+    if (!isCampaignHost(found.room)) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs: "Solo el anfitrión de la sala puede revertir la campaña.",
       }
     }
 
@@ -989,26 +999,29 @@ export class InMemoryGameStore implements GameStore {
       }
     }
 
+    if (options?.reclaim && !isHost) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs:
+          "Solo el anfitrión puede reasignar un personaje ya ocupado.",
+      }
+    }
+
     const currentHolder =
       actorId !== null
         ? found.members.find(
             (m) => m.actorId === actorId && m.id !== targetMember.id
           )
         : undefined
-    const allowSelfReclaim = Boolean(
-      options?.reclaim &&
-        currentHolder &&
-        currentHolder.guestId !== found.ownerGuestId &&
-        currentHolder.role !== "owner"
-    )
-    if (currentHolder && !isHost && !allowSelfReclaim) {
+    if (currentHolder && !isHost) {
       return {
         ok: false,
         code: "ACTOR_ALREADY_CLAIMED",
         messageEs: "Ese personaje ya fue reclamado por otro jugador.",
       }
     }
-    if (currentHolder && (isHost || allowSelfReclaim)) {
+    if (currentHolder && isHost) {
       const targetName = (
         (options?.displayName !== undefined
           ? options.displayName.trim().slice(0, 40)
@@ -1018,7 +1031,9 @@ export class InMemoryGameStore implements GameStore {
         .toLowerCase()
       const holderName = (currentHolder.displayName ?? "").trim().toLowerCase()
       if (
-        allowSelfReclaim &&
+        options?.reclaim &&
+        currentHolder.guestId !== found.ownerGuestId &&
+        currentHolder.role !== "owner" &&
         targetName.length > 0 &&
         targetName === holderName
       ) {

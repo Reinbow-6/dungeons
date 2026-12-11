@@ -208,11 +208,11 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** modo Híbrido y `ask_user` funcionan en Dice v2 con test real sin `toolResults` falsos; los tokens de v2 cuentan para el cupo diario; recargar o sincronizar sala mantiene `engine: "v2"`.
 - **Tamaño:** M.
 
-### AUD-03 · Cerrar huecos de permisos y abuso en salas, economía y packs · `nuevo`
+### AUD-03 · Cerrar huecos de permisos y abuso en salas, economía y packs · `hecho`
 - **Hallazgos:** #4, #5, #6, #11, #18.
-- **Evidencia:** `rollback_to_event` accesible a no-anfitriones vía `/api/chat` (`agent.ts:706-774`, `supabase-store.ts:1009-1021`); `claimActor` acepta `reclaim: true` sin prueba y borra al miembro activo (`rooms/claim/route.ts:15`, `supabase-store.ts:1853-1898`); `/api/game/economy:443-463` y `/api/game/level-up:115-142` permiten oro infinito, precios arbitrarios y `milestone: true` a no-anfitriones; `POST /api/game/packs` sin rate limit ni tope de cantidad; retry de `board/route.ts:268-303` saltea `checkBoardPermission`.
-- **Qué hacer:** bloquear `rollback_to_event` y `rollbackCampaign` a solo anfitrión; sacar self-`reclaim` no autenticado (dejar reasignación al anfitrión o usar token firmado); exigir anfitrión en `milestone: true`, `goldDelta` libre y precios fuera de catálogo; aplicar `checkRateLimitPersistent` + límite por invitado en `/api/game/packs`; re-validar permisos tras recargar en `board/route.ts`.
-- **Aceptación:** tests de regresión confirman `403` para cada intento no autorizado y `429` en spam de `/api/game/packs`.
+- **Evidencia:** `apps/web/lib/game/store/{types,memory-store,supabase-store}.ts` (`StoreRollbackResult`, `rollbackCampaign` solo anfitrión, bloqueo de self-`reclaim` no anfitrión), `apps/web/agent/agent.ts` (`selectActiveDmTools` excluye `rollback_to_event`), `apps/web/app/api/chat/route.ts`, `apps/web/app/api/game/{rollback,economy,level-up,packs,board}/route.ts`, `apps/web/components/game/room-dialog.tsx` y `apps/web/tests/audit-security-aud03.test.ts`.
+- **Qué hacer:** bloquear `rollback_to_event` y `rollbackCampaign` a solo anfitrión; sacar self-`reclaim` no autenticado (dejar reasignación al anfitrión); exigir anfitrión en `milestone: true`, `goldDelta` libre y precios fuera de catálogo; aplicar `checkRateLimitPersistent` + límite por invitado en `/api/game/packs`; re-validar permisos tras recargar en `board/route.ts`.
+- **Aceptación:** tests de regresión confirman `403` para cada intento no autorizado y `429` en spam/tope de `/api/game/packs`.
 - **Tamaño:** M.
 
 ### AUD-04 · Integridad de datos: transferencias atómicas, `autoRoll` e intro sin duplicados · `nuevo`

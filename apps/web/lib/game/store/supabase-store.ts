@@ -7,7 +7,6 @@ import {
   type Character,
   type GameEvent,
   type GameState,
-  type RollbackResult,
   type RulesetProfile,
 } from "@dungeons/rules"
 import {
@@ -45,6 +44,7 @@ import {
   summarizeAdventurePack,
 } from "@/lib/game/adventure-packs"
 import { buildSeededIntroParts } from "@/lib/game/intro"
+import { isCampaignHost } from "@/lib/game/permissions"
 import { buildInitialPartyCampaignState } from "@/lib/game/presets"
 import {
   normalizeCampaignEngine,
@@ -82,6 +82,7 @@ import {
   type RoomState,
   type RoomSyncSnapshot,
   type SaveMemoryFactInput,
+  type StoreRollbackResult,
   type StoredMemoryFact,
   type StoredMessage,
 } from "./types"
@@ -1010,13 +1011,20 @@ export class SupabaseGameStore implements GameStore {
     campaignId: string,
     guestId: string,
     targetSeq: number
-  ): Promise<RollbackResult> {
+  ): Promise<StoreRollbackResult> {
     const loaded = await this.loadCampaign(campaignId, guestId)
     if (!loaded) {
       return {
         ok: false,
         code: "INVALID_TARGET_SEQ",
         messageEs: "Campaña no encontrada para este jugador.",
+      }
+    }
+    if (!isCampaignHost(loaded.room)) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs: "Solo el anfitrión de la sala puede revertir la campaña.",
       }
     }
 
@@ -1844,16 +1852,22 @@ export class SupabaseGameStore implements GameStore {
       }
     }
 
+    if (options?.reclaim && !isHost) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs:
+          "Solo el anfitrión puede reasignar un personaje ya ocupado.",
+      }
+    }
+
     const currentHolder =
       actorId !== null
         ? loaded.room.members.find(
             (m) => m.actorId === actorId && m.memberId !== targetMemberId
           )
         : undefined
-    const allowSelfReclaim = Boolean(
-      options?.reclaim && currentHolder && currentHolder.role !== "owner"
-    )
-    if (currentHolder && !isHost && !allowSelfReclaim) {
+    if (currentHolder && !isHost) {
       return {
         ok: false,
         code: "ACTOR_ALREADY_CLAIMED",
@@ -1875,8 +1889,10 @@ export class SupabaseGameStore implements GameStore {
       .toLowerCase()
     const holderName = (currentHolder?.displayName ?? "").trim().toLowerCase()
     const shouldDropDuplicateGhost = Boolean(
-      allowSelfReclaim &&
+      isHost &&
+        options?.reclaim &&
         currentHolder &&
+        currentHolder.role !== "owner" &&
         UUID_REGEX.test(currentHolder.memberId) &&
         effectiveTargetName.length > 0 &&
         effectiveTargetName === holderName
@@ -1885,7 +1901,7 @@ export class SupabaseGameStore implements GameStore {
     const db = getDb()
     try {
       await db.transaction(async (tx) => {
-        if (currentHolder && (isHost || allowSelfReclaim)) {
+        if (currentHolder && isHost) {
           if (shouldDropDuplicateGhost) {
             await tx
               .delete(campaignMembers)

@@ -1,4 +1,4 @@
-import type { GameEvent, GameState, RollbackResult } from "@dungeons/rules";
+import type { GameEvent, GameState } from "@dungeons/rules";
 
 import { getFallbackAdventurePack } from "@/lib/game/adventure-packs";
 import { CHARACTER_PRESETS } from "@/lib/game/presets";
@@ -6,6 +6,7 @@ import {
   getDefaultGameStore,
   type GameStore,
   type LoadedCampaign,
+  type StoreRollbackResult,
   type StoredMemoryFact,
   type StoredMessage,
 } from "@/lib/game/store";
@@ -45,12 +46,12 @@ export async function commitEventWithRetry(params: {
 }
 
 export type PerformRollbackOutcome =
-  | (Extract<RollbackResult, { ok: true }> & {
+  | (Extract<StoreRollbackResult, { ok: true }> & {
       messages: StoredMessage[];
       memoryFacts: StoredMemoryFact[];
       logHeadSeq: number;
     })
-  | Extract<RollbackResult, { ok: false }>;
+  | Extract<StoreRollbackResult, { ok: false }>;
 
 /**
  * Handler único del servidor para rollback: la ruta HTTP `/api/game/rollback`

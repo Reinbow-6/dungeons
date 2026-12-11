@@ -11,7 +11,7 @@ import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/age
 import { lookupShopCatalogFallback } from "@/agent/tools/economy-transaction";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { commitEventWithRetry } from "@/lib/game/operations";
-import { canControlActor } from "@/lib/game/permissions";
+import { canControlActor, isCampaignHost } from "@/lib/game/permissions";
 import { getDefaultGameStore, isStaleSeqError } from "@/lib/game/store";
 import { serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
@@ -176,6 +176,17 @@ export async function POST(req: Request) {
       }
 
       const catalog = lookupShopCatalogFallback(data.itemId);
+      if (!catalog && !isCampaignHost(loaded.room)) {
+        return Response.json(
+          {
+            ok: false,
+            code: "FORBIDDEN",
+            messageEs:
+              "Solo el anfitrión puede fijar precios para objetos fuera del catálogo.",
+          },
+          { status: 403, headers },
+        );
+      }
       const authoritativeUnitPrice = catalog
         ? data.action === "buy"
           ? catalog.buyGold
@@ -449,6 +460,17 @@ export async function POST(req: Request) {
             "Indicá `targetActorId` + `amount` o un `goldDelta` distinto de 0 para ajustar oro.",
         },
         { status: 400, headers },
+      );
+    }
+
+    if (!isCampaignHost(loaded.room)) {
+      return Response.json(
+        {
+          ok: false,
+          code: "FORBIDDEN",
+          messageEs: "Solo el anfitrión puede ajustar oro directamente.",
+        },
+        { status: 403, headers },
       );
     }
 

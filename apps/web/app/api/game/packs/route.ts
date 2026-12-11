@@ -7,12 +7,17 @@ import { z } from "zod";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { isBuiltinAdventurePack } from "@/lib/game/adventure-packs";
 import { getDefaultGameStore } from "@/lib/game/store";
+import {
+  checkRateLimitPersistent,
+  extractClientIp,
+} from "@/lib/guardrails/rate-limit";
 import { jsonWithGuestCookie, serverErrorResponse } from "@/lib/http/errors";
 import { hashGuestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 
 const MAX_PACK_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_CUSTOM_PACKS_PER_GUEST = 20;
 
 const DeletePackQuerySchema = z.object({
   slug: z.string().min(1).max(64),
@@ -61,6 +66,42 @@ export async function POST(req: Request) {
       publicMessageEs: "Error interno al verificar la sesión.",
       status: 500,
       errorCode: "SESSION_ERROR",
+    });
+  }
+
+  const guestIdHash = hashGuestId(guest.guestId);
+  const clientIp = extractClientIp(req);
+  try {
+    const rate = await checkRateLimitPersistent(
+      `pack-upload:${guest.guestId}`,
+      clientIp,
+      {
+        windowMs: 60_000,
+        maxRequestsPerGuest: 10,
+        maxRequestsPerIp: 20,
+      },
+    );
+    if (!rate.allowed) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: "RATE_LIMITED",
+          messageEs: `Demasiados intentos de carga de módulos. Esperá ${rate.retryAfterSec} segundos.`,
+        },
+        429,
+        guest.setCookieHeader,
+        { "Retry-After": String(rate.retryAfterSec) },
+      );
+    }
+  } catch (err) {
+    return serverErrorResponse({
+      route: "/api/game/packs",
+      err,
+      publicMessageEs: "Error interno al verificar límite de frecuencia.",
+      status: 500,
+      errorCode: "RATE_LIMIT_ERROR",
+      setCookieHeader: guest.setCookieHeader,
+      guestIdHash,
     });
   }
 
@@ -152,9 +193,22 @@ export async function POST(req: Request) {
     );
   }
 
-  const guestIdHash = hashGuestId(guest.guestId);
   try {
     const store = getDefaultGameStore();
+    const existingPacks = await store.listAdventurePacks(guest.guestId);
+    const customPacks = existingPacks.filter((p) => !p.builtin);
+    const isUpdatingExisting = customPacks.some((p) => p.id === parsed.data.id);
+    if (!isUpdatingExisting && customPacks.length >= MAX_CUSTOM_PACKS_PER_GUEST) {
+      return jsonWithGuestCookie(
+        {
+          ok: false,
+          code: "PACK_LIMIT_REACHED",
+          messageEs: `Alcanzaste el límite de ${MAX_CUSTOM_PACKS_PER_GUEST} módulos personalizados por sesión.`,
+        },
+        429,
+        guest.setCookieHeader,
+      );
+    }
     const summary = await store.upsertAdventurePack(guest.guestId, parsed.data);
     return jsonWithGuestCookie(
       {

@@ -722,6 +722,7 @@ export type DmToolName = keyof DmToolSet;
 export function selectActiveDmTools(
   allTools: DmToolSet,
   state: GameState,
+  options?: { isHost?: boolean },
 ): Record<string, DmToolSet[DmToolName]> {
   const inCombat = Boolean(state.combat?.active);
   const chars = Object.values(state.characters);
@@ -776,6 +777,9 @@ export function selectActiveDmTools(
   }
   if (!hasTransitions) {
     excluded.add("transition_scene");
+  }
+  if (options?.isHost === false) {
+    excluded.add("rollback_to_event");
   }
 
   const active: Record<string, DmToolSet[DmToolName]> = {};

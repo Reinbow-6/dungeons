@@ -189,6 +189,14 @@ export interface CreateCampaignInput {
   title?: string
 }
 
+export type StoreRollbackResult =
+  | RollbackResult
+  | {
+      ok: false;
+      code: "FORBIDDEN";
+      messageEs: string;
+    };
+
 export interface GameStore {
   createCampaign(input: CreateCampaignInput): Promise<LoadedCampaign>
   setCampaignEngine(
@@ -236,7 +244,7 @@ export interface GameStore {
     campaignId: string,
     guestId: string,
     targetSeq: number
-  ): Promise<RollbackResult>
+  ): Promise<StoreRollbackResult>
   updateTableMode(
     campaignId: string,
     guestId: string,

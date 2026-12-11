@@ -281,6 +281,17 @@ export async function POST(req: Request) {
           { status: 404, headers },
         );
       }
+      const retryPerm = checkBoardPermission(
+        loaded.state,
+        loaded.room ?? null,
+        body,
+      );
+      if (!retryPerm.ok) {
+        return Response.json(
+          { ok: false, code: retryPerm.code, messageEs: retryPerm.messageEs },
+          { status: retryPerm.status, headers },
+        );
+      }
       res = executeBoardMutation(loaded.state, loaded.room ?? null, body);
       if (!res.ok) {
         const status = res.code === "CELL_OCCUPIED" ? 409 : 422;

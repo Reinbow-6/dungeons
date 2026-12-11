@@ -92,7 +92,7 @@ export async function POST(req: Request) {
     if (!rb.ok) {
       return Response.json(
         { ok: false, code: rb.code, messageEs: rb.messageEs },
-        { status: 400, headers },
+        { status: rb.code === "FORBIDDEN" ? 403 : 400, headers },
       );
     }
 

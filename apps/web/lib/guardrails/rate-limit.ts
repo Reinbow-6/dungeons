@@ -133,6 +133,24 @@ export function createRateLimiter(
 
 export const chatRateLimiter = createRateLimiter();
 
+const scopedInMemoryLimiters = new Map<
+  string,
+  ReturnType<typeof createRateLimiter>
+>();
+
+function getInMemoryLimiterForConfig(config: RateLimitConfig) {
+  if (config === chatRateLimiter.config) {
+    return chatRateLimiter;
+  }
+  const key = `${config.windowMs}:${config.maxRequestsPerGuest}:${config.maxRequestsPerIp}`;
+  let existing = scopedInMemoryLimiters.get(key);
+  if (!existing) {
+    existing = createRateLimiter(config);
+    scopedInMemoryLimiters.set(key, existing);
+  }
+  return existing;
+}
+
 async function incrementBucket(
   bucketKey: string,
   windowStart: number,
@@ -168,7 +186,7 @@ export async function checkRateLimitPersistent(
   now: number = Date.now(),
 ): Promise<RateLimitCheckResult> {
   if (!isDbConfigured()) {
-    return chatRateLimiter.check(guestId, ip, now);
+    return getInMemoryLimiterForConfig(config).check(guestId, ip, now);
   }
 
   const windowStart = Math.floor(now / config.windowMs);
