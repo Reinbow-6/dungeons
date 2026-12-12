@@ -25,6 +25,11 @@ yarn-debug.log*
 The_Witcher_TRPG_Easy_Mode.pdf
 data/packs/
 
+# Masters crudos del arte generado: pesan MB, se regeneran desde scripts/character-assets.json
+# (solo los WebP derivados en apps/web/public/assets/ se versionan)
+assets/masters/
+__pycache__/
+
 # Local reference repository (external MIT project, not part of this monorepo)
 taleweaver/
 repos/
