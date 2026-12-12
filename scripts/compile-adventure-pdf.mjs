@@ -22,7 +22,10 @@ import {
   chapterInput,
   detectChapters,
   attachReadAloud,
+  assignReadAloudBoxes,
+  buildReadAloudClassifyInput,
   mergeChapters,
+  READ_ALOUD_CLASSIFY_SYSTEM_PROMPT,
   verifyReadAloud,
 } from "./chapter-synthesis.mjs";
 
@@ -72,6 +75,12 @@ Opciones:
   --mode <chapter|monolithic>
                             chapter = una llamada por capítulo + sobre (default);
                             monolithic = una sola síntesis con destilado
+  --readaloud <per-box|similarity|off>
+                            per-box = una llamada chica por caja para asignarla a
+                            una escena y copiar el texto literal (default);
+                            similarity = el modelo intenta copiarlo y se valida;
+                            off = no asignar textos de lectura
+  --max-boxes <n>           Límite de cajas por capítulo (para pruebas de costo)
   --extract-only            Extrae y muestra el bestiario, sin llamar al modelo
   --resume                  Reutiliza checkpoints en <out>.work/ si existen
   --help                    Muestra esta ayuda`);
@@ -90,6 +99,8 @@ function parseArgs(argv) {
     ocr: "auto",
     extractor: "hybrid",
     mode: "chapter",
+    readAloud: "per-box",
+    maxBoxes: null,
     maxScenes: 10,
     resume: false,
     extractOnly: false,
@@ -110,6 +121,15 @@ function parseArgs(argv) {
         throw new Error(`--mode inválido: "${value}" (usá chapter o monolithic)`);
       }
       opts.mode = value;
+    } else if (arg === "--readaloud") {
+      const value = argv[++i] ?? "";
+      if (!["per-box", "similarity", "off"].includes(value)) {
+        throw new Error(`--readaloud inválido: "${value}" (usá per-box, similarity u off)`);
+      }
+      opts.readAloud = value;
+    } else if (arg === "--max-boxes") {
+      const n = Number(argv[++i]);
+      opts.maxBoxes = Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
     } else if (arg === "--extract-only") {
       opts.extractOnly = true;
     } else if (arg === "--id") {
@@ -499,13 +519,16 @@ async function synthesizeByChapter({ apiKey, model, extracted, bestiary, opts })
   const chapterResults = [];
   for (const chapter of chapters) {
     const input = chapterInput(chapter, pagesByNumber);
+    // En una prueba de costo, las cajas se recortan antes de armar el prompt:
+    // ni el texto del capítulo ni las llamadas por caja ven más de la cuenta.
+    const promptBoxes = opts.maxBoxes ? input.readAloud.slice(0, opts.maxBoxes) : input.readAloud;
     const user = [
       `CAPÍTULO: ${chapter.titleEs}`,
       `PÁGINAS: ${chapter.pages.join(", ")}`,
       input.stats ? `CRIATURAS DEL CAPÍTULO (referencia, no las inventes): ${input.stats}` : "",
-      input.readAloud.length
+      promptBoxes.length
         ? `TEXTOS DE LECTURA DETECTADOS EN ESTAS PÁGINAS:
-${input.readAloud
+${promptBoxes
             .map((entry) => `- [p.${entry.page}] ${entry.text}`)
             .join(NL)}`
         : "",
@@ -527,10 +550,39 @@ ${input.material}`,
       (scene) => typeof scene.readAloudEs === "string" && scene.readAloudEs.trim(),
     ).length;
     const scenes = (parsed.scenes ?? []).map((scene) => {
+      if (opts.readAloud === "per-box") {
+        // El texto de lectura sale siempre de la fuente: lo que propuso el
+        // modelo se descarta y se asigna por caja más abajo.
+        return { ...scene, readAloudEs: null, readAloudPage: null };
+      }
       const verified = verifyReadAloud(scene, input.readAloud);
       return { ...scene, readAloudEs: verified?.text ?? null };
     });
-    if (beforeVerify > 0) {
+
+    if (opts.readAloud === "per-box") {
+      const boxes = promptBoxes;
+      if (boxes.length > 0 && scenes.length > 0) {
+        const { assigned, unassigned } = await assignReadAloudBoxes({
+          scenes,
+          boxes,
+          classify: (box, sceneList) =>
+            callOpenRouterJson({
+              apiKey,
+              model,
+              system: READ_ALOUD_CLASSIFY_SYSTEM_PROMPT,
+              user: buildReadAloudClassifyInput(sceneList, box),
+              maxTokens: 200,
+              quiet: true,
+            }),
+        });
+        console.log(
+          `    cajas: ${boxes.length} · asignadas ${assigned.length} · sin asignar ${unassigned.length}`,
+        );
+        for (const item of unassigned) {
+          console.log(`      · p.${item.box.page}: ${item.reason}`);
+        }
+      }
+    } else if (beforeVerify > 0) {
       const afterVerify = scenes.filter((scene) => scene.readAloudEs).length;
       console.log(
         `    readAloud: modelo propuso ${beforeVerify}, verificación aceptó ${afterVerify}`,
@@ -569,12 +621,16 @@ ${input.material}`,
     meta: { id: opts.id, title: opts.title || opts.id },
   });
 
-  // Red de seguridad: si el modelo no copió la caja, se asigna por similitud
-  // con el resumen de cada escena. Es determinista y el texto es literal.
-  const allReadAloud = chapters.flatMap((chapter) =>
-    chapterInput(chapter, pagesByNumber).readAloud,
-  );
-  const attached = attachReadAloud(pack, allReadAloud);
+  // Red de seguridad (modo similarity): si el modelo no copió la caja, se asigna
+  // por similitud con el resumen de cada escena. En `per-box` el texto ya salió
+  // del extractor y no hay nada que reconstruir.
+  const attached =
+    opts.readAloud === "similarity"
+      ? attachReadAloud(
+          pack,
+          chapters.flatMap((chapter) => chapterInput(chapter, pagesByNumber).readAloud),
+        )
+      : [];
   if (attached.length > 0) {
     console.log(`Textos de lectura asignados por similitud: ${attached.length}`);
   }
@@ -582,7 +638,7 @@ ${input.material}`,
   return pack;
 }
 
-async function callOpenRouterJson({ apiKey, model, system, user, maxTokens = 16000 }) {
+async function callOpenRouterJson({ apiKey, model, system, user, maxTokens = 16000, quiet = false }) {
   const headers = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${apiKey}`,
@@ -642,10 +698,12 @@ async function callOpenRouterJson({ apiKey, model, system, user, maxTokens = 160
       completion: usage.completion_tokens ?? 0,
       cost: typeof usage.cost === "number" ? usage.cost : null,
     });
-    console.log(
-      `  ${model}: ${usage.prompt_tokens ?? "?"} in / ${usage.completion_tokens ?? "?"} out` +
-        (typeof usage.cost === "number" ? ` · $${usage.cost.toFixed(4)}` : ""),
-    );
+    if (!quiet) {
+      console.log(
+        `  ${model}: ${usage.prompt_tokens ?? "?"} in / ${usage.completion_tokens ?? "?"} out` +
+          (typeof usage.cost === "number" ? ` · $${usage.cost.toFixed(4)}` : ""),
+      );
+    }
   }
 
   const content = payload?.choices?.[0]?.message?.content;

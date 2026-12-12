@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-12** — **Tanda 5:** `PACK-02` (fixtures + fix de `findAbilityTableInPage`) y `PACK-03` (bestiario único desde el pack) hechos; queda `PACK-01`, pendiente del PDF del usuario. Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; **`LOOK-01` hecho** (`lookup_rules` con sinónimos ES, fuzzy `hintEs`, `index` determinista y `mode: full`); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
+Última actualización: **2026-12-12** — **Tanda 5 completa:** `PACK-01` (cajas de lectura por llamada dedicada, probado con Strahd por $0.0093), `PACK-02` (fixtures + fix de `findAbilityTableInPage`) y `PACK-03` (bestiario único desde el pack) en `hecho`. Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; **`LOOK-01` hecho** (`lookup_rules` con sinónimos ES, fuzzy `hintEs`, `index` determinista y `mode: full`); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
 
 ---
 
@@ -282,10 +282,10 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 
 ## Tanda 5 — Compilador de packs (pdf2pack / M2)
 
-### PACK-01 · Asignación de textos de lectura por llamada dedicada · `nuevo`
-- **Evidencia:** `scripts/chapter-synthesis.mjs` — `verifyReadAloud` acepta 4/14 con haiku y 2/15 con sonnet porque **el modelo parafrasea** en vez de copiar; `attachReadAloud` (umbral 0.3) no alcanza en la muestra.
-- **Qué hacer:** una llamada por caja detectada: "¿a qué escena de esta lista pertenece este párrafo?", salida `{sceneTitle}`. El texto se copia de la fuente, nunca del modelo.
-- **Aceptación:** cada caja detectada en el rango queda en exactamente una escena y el texto es idéntico al extraído.
+### PACK-01 · Asignación de textos de lectura por llamada dedicada · `hecho`
+- **Evidencia:** `scripts/chapter-synthesis.mjs` — `assignReadAloudBoxes`, `resolveReadAloudChoice` y `buildReadAloudClassifyInput` (prompt `READ_ALOUD_CLASSIFY_SYSTEM_PROMPT`); `scripts/compile-adventure-pdf.mjs` — `--readaloud per-box|similarity|off` (default `per-box`) y `--max-boxes <n>`.
+- **Qué hacer:** una llamada por caja detectada: "¿a qué escena de esta lista pertenece este párrafo?". El texto se copia de la fuente, nunca del modelo.
+- **Cierre (2026-12-12):** el modelo solo elige el número de escena; `readAloudEs` se llena con el texto literal del extractor y `readAloudPage` con su página. Si dos cajas caen en la misma escena (descripción + diálogo), se concatenan: ninguna se pierde. Una respuesta inválida o null deja la caja sin asignar (no se inventa) y un error de red en una caja no aborta el resto. Prueba real con *La Maldición de Strahd* (p. 19–28, haiku): 2 cajas → 1 escena, pack validado (10 escenas), **costo $0.0093**. Tests: `apps/web/tests/pack-readaloud-assignment.test.ts` (8). El PDF de *World of Warcraft* no sirve para esta prueba: es un compendio de clases en inglés, con 0 cajas y sin encabezados de capítulo (258 páginas, 743k chars, verificado con `pdf2pack`).
 - **Tamaño:** S. **Depende de:** nada.
 
 ### PACK-02 · Tests de `pdf2pack` con fixtures · `hecho`

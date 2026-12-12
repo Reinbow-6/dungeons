@@ -74,6 +74,7 @@ Caché en `<out>.work/`: `extracted.<extractor>.json` + `.meta.json` (extractor,
 | **Sin destilado en M2** | se va la doble compresión (texto → resumen → pack) |
 | **Verificación de `readAloudEs`** | el modelo **reescribe** el boxed text aunque se le pida copiar; se valida por solapamiento de tokens contra la fuente y se descarta si no coincide |
 | **`readAloudEs` solo desde el módulo** | decisión de producto: si la escena no tiene caja, el campo se omite. No se deriva del resumen |
+| **Cajas por llamada dedicada (PACK-01)** | el modelo clasifica una caja por vez ("¿a qué escena pertenece?") y el texto se copia del extractor; nunca lo escribe el modelo. Si dos cajas caen en la misma escena (descripción + diálogo) se concatenan |
 | **haiku default / sonnet final** | 9 compuertas por 1,8¢ vs 50% más estructura por 28× el costo |
 | **`reasoning: {enabled:false}` con auto-retry** | la generación actual (gemini-4, claude-sonnet-5.5) **exige** razonamiento y responde 400; el retry lo detecta y se adapta |
 
@@ -95,9 +96,9 @@ Caché en `<out>.work/`: `extracted.<extractor>.json` + `.meta.json` (extractor,
 
 ## 6. Límites conocidos
 
-- **`readAloudEs` parcial** (4/14 con haiku, 2/15 con sonnet): el modelo parafrasea y la
-  verificación descarta. La cobertura completa requiere una llamada por caja ("¿a qué escena
-  pertenece este párrafo?"), que aún no está.
+- **`readAloudEs` depende de que el extractor detecte la caja.** `extractReadAloud` busca disparadores ("Leé/Lean el siguiente texto", "Read the following")
+  y corta antes de la mecánica. Módulos en inglés con otro formato (p. ej. compendios de clases) quedan con 0 cajas y el pack sale sin textos de lectura;
+  no se inventan.
 - **Sin `readAloudEs` derivado**: escenas sin caja quedan sin texto de lectura. Es intencional.
 - **Libro completo**: M2 asume que el rango elegido se puede partir en capítulos; rangos sueltos
   caen a bloques de 8 páginas y pierden coherencia narrativa.
@@ -106,12 +107,8 @@ Caché en `<out>.work/`: `extracted.<extractor>.json` + `.meta.json` (extractor,
 
 ## 7. Próximos pasos
 
-1. **Asignación de cajas por llamada dedicada** → cobertura completa de `readAloudEs`.
-2. **Tests de `pdf2pack`** con fixtures (una página a dos columnas, una con tabla, una escaneada).
-3. **Bestiario de una sola fuente**: `packages/srd` todavía hardcodea Aguas Quietas y duplica el
-   del `AdventurePack`.
-4. **`lookup_rules`** (runtime, independiente de esto): tokenizar + sinónimos ES, log de misses,
-   `mode: summary|full`, lookup por `index`, ataque/traits de monstruos SRD.
+Ninguno abierto en el pipeline: PACK-01 (cajas por llamada dedicada), PACK-02 (tests con
+fixtures) y PACK-03 (bestiario de una sola fuente) están cerrados.
 
 ## 8. Verificación antes de dar por cerrado un cambio
 

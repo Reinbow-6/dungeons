@@ -115,6 +115,128 @@ const slug = (text, fallback) =>
     .replace(/^_+|_+$/g, "")
     .slice(0, 48) || fallback;
 
+/* ------------------------------------------------------------------------- *
+ * PACK-01 · Asignación de cajas por llamada dedicada.
+ *
+ * El modelo no copia el texto: recibe las escenas del capítulo y UNA caja, y
+ * solo elige a cuál pertenece. El texto que se guarda sale del extractor, así
+ * que es idéntico al del módulo por construcción (no hay nada que verificar).
+ * ------------------------------------------------------------------------- */
+
+export const READ_ALOUD_CLASSIFY_SYSTEM_PROMPT = `Sos un asistente de maquetación de módulos de D&D. Recibís las escenas de un capítulo (título y resumen) y UN párrafo de "lectura en voz alta" extraído del módulo.
+Decidí a qué escena pertenece ese párrafo por lo que describe.
+
+Respondé SOLO JSON con esta forma:
+{"sceneNumber": <número 1-based de la lista> | null, "confidence": <0 a 1>}
+
+Reglas:
+1. El número corresponde a la lista de escenas tal como viene numerada.
+2. Si el párrafo describe otro lugar, otro momento, o no encaja en ninguna escena, devolvé null.
+3. No inventes escenas, títulos ni reescribas el párrafo.
+4. Ante la duda entre dos escenas, elegí la de mayor confidence; si ninguna supera 0.4, devolvé null.`;
+
+/** Arma el mensaje de usuario para clasificar una caja contra las escenas. */
+export function buildReadAloudClassifyInput(scenes, box) {
+  const list = scenes
+    .map((scene, index) => `${index + 1}. ${scene.titleEs}: ${scene.summaryEs}`)
+    .join("\n");
+  return [
+    "ESCENAS DEL CAPÍTULO:",
+    list,
+    "",
+    `PÁRRAFO (página ${box.page}):`,
+    box.text,
+    "",
+    '¿A qué escena pertenece? Respondé {"sceneNumber": <número> | null, "confidence": <0 a 1>}.',
+  ].join("\n");
+}
+
+const normalizeTitle = (text) =>
+  String(text ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/**
+ * Traduce la elección del modelo a un índice 0-based. Acepta `sceneNumber` o
+ * `sceneTitle` y valida contra la lista: una respuesta fuera de rango no asigna.
+ */
+export function resolveReadAloudChoice(choice, scenes) {
+  if (!choice || typeof choice !== "object") {
+    return { index: null, confidence: 0, reason: "respuesta vacía" };
+  }
+  const confidence = Number(choice.confidence);
+  const safeConfidence = Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : 0;
+
+  const number = Number(choice.sceneNumber);
+  if (Number.isInteger(number) && number >= 1 && number <= scenes.length) {
+    return { index: number - 1, confidence: safeConfidence, reason: null };
+  }
+
+  if (typeof choice.sceneTitle === "string" && choice.sceneTitle.trim()) {
+    const wanted = normalizeTitle(choice.sceneTitle);
+    const exact = scenes.findIndex((scene) => normalizeTitle(scene.titleEs) === wanted);
+    if (exact >= 0) return { index: exact, confidence: safeConfidence, reason: null };
+    // Prefijo único: "La orilla" -> "La orilla del río Brumoso".
+    const prefixed = scenes
+      .map((scene, index) => ({ index, title: normalizeTitle(scene.titleEs) }))
+      .filter((entry) => entry.title.startsWith(wanted) || wanted.startsWith(entry.title));
+    if (prefixed.length === 1) {
+      return { index: prefixed[0].index, confidence: safeConfidence, reason: null };
+    }
+  }
+
+  return { index: null, confidence: safeConfidence, reason: "sin coincidencia" };
+}
+
+/**
+ * Asigna cada caja a una escena con `classify(box, scenes)` (una llamada por
+ * caja). El texto se copia literal del extractor y cada escena recibe como
+ * máximo una caja; las que no se pueden asignar se devuelven con su motivo.
+ */
+export async function assignReadAloudBoxes({ scenes, boxes, classify }) {
+  const assigned = [];
+  const unassigned = [];
+  const used = new Set();
+
+  for (const box of boxes) {
+    let choice;
+    try {
+      choice = await classify(box, scenes);
+    } catch (error) {
+      unassigned.push({ box, reason: `error: ${error instanceof Error ? error.message : String(error)}` });
+      continue;
+    }
+
+    const { index, confidence, reason } = resolveReadAloudChoice(choice, scenes);
+    if (index === null) {
+      unassigned.push({ box, reason: reason ?? "sin coincidencia" });
+      continue;
+    }
+
+    const scene = scenes[index];
+    const clipped = box.text.length > 1200 ? `${box.text.slice(0, 1197).trimEnd()}…` : box.text;
+
+    // Un módulo puede traer más de una caja para la misma escena (descripción +
+    // diálogo). Se concatenan literalmente: ninguna caja se pierde y el texto
+    // sigue siendo el del extractor.
+    if (used.has(index)) {
+      scene.readAloudEs = `${scene.readAloudEs ?? ""}\n\n${clipped}`.trim();
+      assigned.push({ sceneTitle: scene.titleEs, page: box.page, confidence: Number(confidence.toFixed(2)), merged: true });
+      continue;
+    }
+
+    used.add(index);
+    scene.readAloudEs = clipped;
+    scene.readAloudPage = box.page;
+    assigned.push({ sceneTitle: scene.titleEs, page: box.page, confidence: Number(confidence.toFixed(2)) });
+  }
+
+  return { assigned, unassigned };
+}
+
 function chapterMaterial(chapter, pagesByNumber) {
   const parts = [];
   for (const pageNumber of chapter.pages) {
