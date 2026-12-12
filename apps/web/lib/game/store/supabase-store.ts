@@ -1387,13 +1387,33 @@ export class SupabaseGameStore implements GameStore {
           updatedExisting = updated.length > 0
         }
         if (!updatedExisting) {
-          await tx.insert(messages).values({
-            campaignId,
-            sessionId,
-            role: m.role,
-            parts: m.parts,
-            eventSeq: currentSeq ?? null,
-          })
+          const providedId = m.id && UUID_REGEX.test(m.id) ? m.id : null
+          const inserted = await tx
+            .insert(messages)
+            .values({
+              // Igual que InMemoryGameStore: si el llamador provee un id de
+              // mensaje hay que persistirlo, porque `updateMessageText` (y el
+              // modo "Continuar narración") lo usan para recuperar la misma fila.
+              ...(providedId ? { id: providedId } : {}),
+              campaignId,
+              sessionId,
+              role: m.role,
+              parts: m.parts,
+              eventSeq: currentSeq ?? null,
+            })
+            .onConflictDoNothing()
+            .returning({ id: messages.id })
+          if (providedId && inserted.length === 0) {
+            // El id ya existe (p. ej. un mensaje revertido o de otra campaña):
+            // no pisamos esa fila y guardamos el mensaje con un id propio.
+            await tx.insert(messages).values({
+              campaignId,
+              sessionId,
+              role: m.role,
+              parts: m.parts,
+              eventSeq: currentSeq ?? null,
+            })
+          }
         }
       }
       await tx

@@ -138,6 +138,14 @@ describe("AUD-05: eliminación de replays redundantes en memory, messages, mode 
       );
       expect(patchMsgRes.status).toBe(200);
 
+      // Contrato: `saveMessages` debe persistir el `id` que provee el llamador
+      // (InMemoryGameStore lo hace; SupabaseGameStore lo ignoraba y el PATCH
+      // de narración terminaba en 404 con la fila generada por la base).
+      const patchMsgJson = (await patchMsgRes.json()) as {
+        message?: { id: string };
+      };
+      expect(patchMsgJson.message?.id).toBe(msgId);
+
       expect(loadSpy).toHaveBeenCalledTimes(0);
 
       // 3. mode PATCH -> 0 llamadas extra desde la ruta (1 interna en InMemoryGameStore.updateTableMode)
