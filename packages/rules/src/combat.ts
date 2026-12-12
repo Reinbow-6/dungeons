@@ -112,6 +112,12 @@ const STANDARD_5E_WEAPONS = {
     damageType: 'slashing',
     abilityMode: 'str',
   },
+  greataxe: {
+    nameEs: 'Hacha grande',
+    damageBase: '1d12',
+    damageType: 'slashing',
+    abilityMode: 'str',
+  },
   battleaxe: {
     nameEs: 'Hacha de batalla',
     damageBase: '1d8',
@@ -173,6 +179,7 @@ export const StandardWeaponIdSchema = z.enum([
   'longbow',
   'rapier',
   'greatsword',
+  'greataxe',
   'battleaxe',
   'handaxe',
   'mace',
@@ -202,6 +209,16 @@ export function doubleDiceExpression(expr: string): string {
   return formatDamageExpression(`${doubledCount}d${parsed.sides}`, parsed.modifier);
 }
 
+const MONK_MELEE_WEAPONS = new Set<StandardWeaponId>([
+  'unarmed',
+  'dagger',
+  'shortsword',
+  'quarterstaff',
+  'spear',
+  'handaxe',
+  'mace',
+]);
+
 /**
  * Computes a deterministic 5e-lite attack profile for a PC using a validated SRD weapon.
  */
@@ -214,23 +231,58 @@ export function buildWeaponAttack(
   const strMod = getAbilityModifier(character.abilities.str);
   const dexMod = getAbilityModifier(character.abilities.dex);
   const pb = getProficiencyBonus(character.level);
+  const features = character.features ?? [];
+  const isMonk =
+    character.classId === 'monk' ||
+    features.some((f) => f.id === 'martial_arts');
 
   let abilityMod: number;
   if (spec.abilityMode === 'dex') {
     abilityMod = dexMod;
-  } else if (spec.abilityMode === 'finesse') {
+  } else if (spec.abilityMode === 'finesse' || (isMonk && MONK_MELEE_WEAPONS.has(weaponId))) {
     abilityMod = Math.max(strMod, dexMod);
   } else {
     abilityMod = strMod;
   }
 
-  const damageMod = spec.addAbilityToDamage === false ? 0 : abilityMod;
+  let damageBase: string = spec.damageBase;
+  if (isMonk && weaponId === 'unarmed') {
+    damageBase =
+      character.level >= 17
+        ? '1d12'
+        : character.level >= 11
+          ? '1d10'
+          : character.level >= 5
+            ? '1d8'
+            : '1d6';
+  }
+
+  const isRangedWeapon =
+    weaponId === 'shortbow' ||
+    weaponId === 'longbow' ||
+    weaponId === 'light-crossbow';
+  const archeryBonus =
+    isRangedWeapon && features.some((f) => f.id === 'fighting_style:archery')
+      ? 2
+      : 0;
+  const duelingBonus =
+    !isRangedWeapon &&
+    weaponId !== 'greatsword' &&
+    weaponId !== 'greataxe' &&
+    weaponId !== 'unarmed' &&
+    weaponId !== 'torch' &&
+    features.some((f) => f.id === 'fighting_style:dueling')
+      ? 2
+      : 0;
+
+  const damageMod =
+    spec.addAbilityToDamage === false ? 0 : abilityMod + duelingBonus;
 
   return {
     id: weaponId,
     nameEs: customNameEs ?? spec.nameEs,
-    attackBonus: abilityMod + pb,
-    damageDice: formatDamageExpression(spec.damageBase, damageMod),
+    attackBonus: abilityMod + pb + archeryBonus,
+    damageDice: formatDamageExpression(damageBase, damageMod),
     damageType: spec.damageType,
   };
 }
@@ -345,6 +397,7 @@ export function resetCombatantTurnEconomy(
   combatant.actionUsed = false;
   combatant.bonusActionUsed = false;
   combatant.reactionUsed = false;
+  combatant.sneakAttackUsedThisTurn = false;
   combatant.movementRemaining = getCombatantEffectiveSpeed(
     combatant,
     state,
@@ -721,6 +774,7 @@ export const ResolveCombatAttackInputSchema = z
     weaponId: StandardWeaponIdSchema.optional(),
     actionCost: CombatActionCostSchema.optional(),
     mode: RollModeSchema.optional(),
+    sneakAttackEligible: z.boolean().optional(),
     declared: z
       .object({
         attackDieResults: z.array(z.number()),
@@ -765,6 +819,7 @@ export type ResolveCombatAttackResult =
       rawDamage: number;
       damageRelation: DamageRelation;
       damageApplied: number;
+      sneakAttackApplied?: { dice: string; rolls: number[]; total: number };
       targetHpBefore: number;
       targetHpAfter: number;
       targetDefeated: boolean;
@@ -1096,7 +1151,28 @@ export function resolveCombatAttack(
   let rawDamage = 0;
   let damageRelation: DamageRelation = 'normal';
   let damageApplied = 0;
+  let sneakAttackApplied: { dice: string; rolls: number[]; total: number } | undefined;
   const damagePending = Boolean(hit && input.declared?.deferDamage);
+  const attackerHasRage =
+    !ranged && attackerActiveEffects.some((ef) => ef.slug === 'feature:rage');
+  const rageDamageBonus =
+    attackerHasRage && attackerChar
+      ? attackerChar.level >= 16
+        ? 4
+        : attackerChar.level >= 9
+          ? 3
+          : 2
+      : 0;
+  const targetRageResistances: string[] = targetActiveEffects.some(
+    (ef) => ef.slug === 'feature:rage',
+  )
+    ? ['bludgeoning', 'piercing', 'slashing']
+    : [];
+  const combinedTargetResistances = [
+    ...(target.resistances ?? []),
+    ...(targetChar?.resistances ?? []),
+    ...targetRageResistances,
+  ];
 
   if (hit) {
     try {
@@ -1128,11 +1204,25 @@ export function resolveCombatAttack(
         }
         damageRolls = [...input.declared.damageDieResults];
         const sum = damageRolls.reduce((acc, v) => acc + v, 0);
-        rawDamage = Math.max(0, sum + parsedDmg.modifier);
+        rawDamage = Math.max(0, sum + parsedDmg.modifier + rageDamageBonus);
       } else {
         const dmgResult = rollDice(damageExpressionUsed, ctx.rng);
-        damageRolls = dmgResult.rolls;
-        rawDamage = Math.max(0, dmgResult.total);
+        const hasGreatWeaponStyle = Boolean(
+          attackerChar &&
+            (attackerChar.features ?? []).some(
+              (f) => f.id === 'fighting_style:great_weapon',
+            ) &&
+            (attack.id === 'greatsword' || attack.id === 'greataxe'),
+        );
+        if (hasGreatWeaponStyle) {
+          const parsedDmg = parseDiceExpression(damageExpressionUsed);
+          damageRolls = dmgResult.rolls.map((r) => (r <= 2 ? 3 : r));
+          const sum = damageRolls.reduce((acc, v) => acc + v, 0);
+          rawDamage = Math.max(0, sum + parsedDmg.modifier + rageDamageBonus);
+        } else {
+          damageRolls = dmgResult.rolls;
+          rawDamage = Math.max(0, dmgResult.total + rageDamageBonus);
+        }
       }
     } catch (err) {
       if (err instanceof RulesError) {
@@ -1149,18 +1239,113 @@ export function resolveCombatAttack(
       const dmgRel = resolveDamageRelation(rawDamage, attack.damageType, {
         immunities: target.immunities,
         vulnerabilities: target.vulnerabilities,
-        resistances: [
-          ...(target.resistances ?? []),
-          ...(targetChar?.resistances ?? []),
-        ],
+        resistances: combinedTargetResistances,
       });
       damageRelation = dmgRel.relation;
       damageApplied = dmgRel.damageApplied;
+
+      const bonusSpellDamage: Array<{ slug: string; damageType: string }> = [
+        { slug: 'spell:hunters-mark', damageType: 'force' },
+        { slug: 'spell:hex', damageType: 'necrotic' },
+      ];
+      for (const spec of bonusSpellDamage) {
+        const hasEffect = targetActiveEffects.some(
+          (ef) =>
+            ef.slug === spec.slug &&
+            (ef.sourceActorId === attacker.actorId ||
+              ef.sourceActorId === attacker.id),
+        );
+        if (hasEffect) {
+          const markExpr = isCritical ? '2d6' : '1d6';
+          const markRoll = rollDice(markExpr, ctx.rng);
+          damageRolls.push(...markRoll.rolls);
+          rawDamage += markRoll.total;
+          const markRel = resolveDamageRelation(markRoll.total, spec.damageType, {
+            immunities: target.immunities,
+            vulnerabilities: target.vulnerabilities,
+            resistances: combinedTargetResistances,
+          });
+          damageApplied += markRel.damageApplied;
+        }
+      }
+
+      // Rogue Sneak Attack (1/turn, finesse or ranged weapon, not disadvantage, advantage or adjacent ally)
+      const isRogue = Boolean(
+        attackerChar &&
+          (attackerChar.classId === 'rogue' ||
+            (attackerChar.features ?? []).some((f) => f.id === 'sneak_attack')),
+      );
+      const weaponSpec = isStandardWeaponId(attack.id)
+        ? STANDARD_5E_WEAPONS[attack.id]
+        : undefined;
+      const sneakWeaponOk =
+        Boolean(
+          weaponSpec &&
+            (weaponSpec.abilityMode === 'finesse' ||
+              weaponSpec.abilityMode === 'dex'),
+        ) || ranged;
+      if (
+        isRogue &&
+        attackerChar &&
+        sneakWeaponOk &&
+        effectiveMode !== 'disadvantage' &&
+        !attacker.sneakAttackUsedThisTurn
+      ) {
+        const isFriendly = (c: Combatant) =>
+          attacker.kind === 'pc' || attacker.kind === 'ally'
+            ? c.kind === 'pc' || c.kind === 'ally'
+            : c.kind === attacker.kind;
+        const hasAdjacentAlly = state.combat.combatants.some((c) => {
+          if (c.id === attacker.id || c.defeated || !isFriendly(c)) return false;
+          const cConds =
+            (c.actorId ? state.characters[c.actorId]?.conditions : undefined) ??
+            c.conditions ??
+            [];
+          if (getConditionsEffects(cConds, 0).isIncapacitated) return false;
+          if (target.position && c.position) {
+            const dist = Math.max(
+              Math.abs(c.position.x - target.position.x),
+              Math.abs(c.position.y - target.position.y),
+            );
+            return dist <= 1;
+          }
+          return true;
+        });
+        const eligible =
+          input.sneakAttackEligible ??
+          (effectiveMode === 'advantage' || hasAdjacentAlly);
+        if (eligible) {
+          const diceCount =
+            Math.ceil(attackerChar.level / 2) * (isCritical ? 2 : 1);
+          const sneakExpr = `${diceCount}d6`;
+          const sneakRoll = rollDice(sneakExpr, ctx.rng);
+          damageRolls.push(...sneakRoll.rolls);
+          rawDamage += sneakRoll.total;
+          const sneakRel = resolveDamageRelation(
+            sneakRoll.total,
+            attack.damageType,
+            {
+              immunities: target.immunities,
+              vulnerabilities: target.vulnerabilities,
+              resistances: combinedTargetResistances,
+            },
+          );
+          damageApplied += sneakRel.damageApplied;
+          sneakAttackApplied = {
+            dice: sneakExpr,
+            rolls: sneakRoll.rolls,
+            total: sneakRoll.total,
+          };
+        }
+      }
     }
   }
 
   const nextCombat = cloneCombatStateLocal(state.combat);
   consumeCombatActionEconomy(nextCombat.combatants[attackerIdx]!, actionCost);
+  if (sneakAttackApplied) {
+    nextCombat.combatants[attackerIdx]!.sneakAttackUsedThisTurn = true;
+  }
   const updatedTargetCombatant = nextCombat.combatants[targetIdx]!;
 
   let absorbedByTemp = 0;
@@ -1378,6 +1563,7 @@ export function resolveCombatAttack(
       rawDamage,
       damageRelation,
       damageApplied,
+      ...(sneakAttackApplied ? { sneakAttackApplied } : {}),
       absorbedByTemp,
       targetHpBefore,
       targetHpAfter,
@@ -1420,6 +1606,7 @@ export function resolveCombatAttack(
     rawDamage,
     damageRelation,
     damageApplied,
+    ...(sneakAttackApplied ? { sneakAttackApplied } : {}),
     targetHpBefore,
     targetHpAfter,
     targetDefeated,

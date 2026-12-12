@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceCombatTurn,
+  buildCustomCharacter,
   createAguasQuietasInitialState,
   createDefaultAuthority,
   getSpellcastingStats,
   reduceEvents,
+  resolveCombatAttack,
   resolveCastSpell,
+  resolveTakeRest,
   rollbackToSeq,
   startCombat,
   type Character,
@@ -368,5 +371,91 @@ describe('5e-full spellcasting (resolveCastSpell)', () => {
       failures: 0,
       stable: false,
     });
+  });
+
+  it('casts hunters-mark via favored_enemy free use, adds +1d6 weapon damage, and restores on long rest', () => {
+    const rangerRes = buildCustomCharacter(
+      {
+        name: 'Lyra',
+        speciesId: 'wood_elf',
+        classId: 'ranger',
+        abilityMethod: 'standard-array',
+        baseAbilities: { str: 10, dex: 15, con: 13, int: 8, wis: 14, cha: 12 },
+        backgroundBonuses: { dex: 2, wis: 1 },
+        chosenSkills: ['perception', 'stealth', 'survival'],
+      },
+      'digital',
+    );
+    expect(rangerRes.ok).toBe(true);
+    if (!rangerRes.ok) return;
+
+    const initial = createAguasQuietasInitialState();
+    const state: GameState = {
+      ...initial,
+      characters: {
+        [rangerRes.character.id]: rangerRes.character,
+      },
+    };
+    const startRes = startCombat(
+      state,
+      { sceneId: state.sceneId, enemies: [{ ...SCOUT_ENEMY, hp: 30 }] },
+      makeFixedCtx([20, 5]),
+    );
+    expect(startRes.ok).toBe(true);
+    if (!startRes.ok) return;
+
+    const enemyId = startRes.combat.combatants.find((c) => c.kind === 'enemy')!.id;
+    const castRes = resolveCastSpell(
+      startRes.nextState,
+      {
+        sceneId: state.sceneId,
+        casterId: rangerRes.character.id,
+        spellId: 'hunters-mark',
+        targetId: enemyId,
+      },
+      makeFixedCtx([]),
+    );
+    expect(castRes.ok).toBe(true);
+    if (!castRes.ok) return;
+
+    const rangerAfterCast = castRes.nextState.characters[rangerRes.character.id]!;
+    expect(rangerAfterCast.featureUses?.favored_enemy?.current).toBe(1);
+    expect(rangerAfterCast.spellSlots['1']?.current).toBe(2);
+    expect(rangerAfterCast.concentratingOn).toBe('Marca del cazador');
+
+    const atkRes = resolveCombatAttack(
+      castRes.nextState,
+      {
+        sceneId: state.sceneId,
+        attackerId: rangerRes.character.id,
+        targetId: enemyId,
+        weaponId: 'shortbow',
+      },
+      makeFixedCtx([15, 4, 5]),
+    );
+    expect(atkRes.ok).toBe(true);
+    if (!atkRes.ok) return;
+    // Base weapon (4+3 = 7) + Hunter's Mark (5) = 12
+    expect(atkRes.damageApplied).toBe(12);
+
+    const outOfCombatState: GameState = {
+      ...atkRes.nextState,
+      combat: { ...atkRes.nextState.combat!, active: false },
+    };
+    const restRes = resolveTakeRest(
+      outOfCombatState,
+      {
+        sceneId: state.sceneId,
+        actorId: rangerRes.character.id,
+        restType: 'long',
+      },
+      makeFixedCtx([]),
+    );
+    expect(restRes.ok).toBe(true);
+    if (!restRes.ok) return;
+    expect(
+      restRes.nextState.characters[rangerRes.character.id]?.featureUses?.favored_enemy
+        ?.current,
+    ).toBe(2);
   });
 });

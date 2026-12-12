@@ -7,7 +7,7 @@ import {
   type GameEvent,
   type GameStateDelta,
 } from './events.js';
-import { getAbilityModifier } from './modifiers.js';
+import { getAbilityModifier, getProficiencyBonus } from './modifiers.js';
 import type { ResolverContext } from './resolvers.js';
 import { rollDice } from './rng.js';
 import {
@@ -113,10 +113,13 @@ export interface ClassFeatureTemplate {
   descriptionEs: string;
 }
 
+export type ClassComplexity = 'low' | 'medium' | 'high';
+
 export interface ClassProgressionSpec {
   id: CharacterClassId;
   nameEs: string;
   shortDescEs: string;
+  complexity: ClassComplexity;
   primaryAbilities: readonly Ability[];
   hitDie: HitDieType;
   averageHpPerLevel: number;
@@ -127,7 +130,7 @@ export interface ClassProgressionSpec {
   armorSummaryEs: string;
   weaponSummaryEs: string;
   spellcastingAbility: Ability | null;
-  casterProgression: 'full' | 'half' | 'none';
+  casterProgression: 'full' | 'half' | 'pact' | 'none';
   spellSlotsByLevel: Record<number, Record<string, number>>;
   spellLearnCountsByLevel: Record<number, { cantrips: number; spells: number }>;
   asiLevels: readonly number[];
@@ -180,6 +183,29 @@ const HALF_CASTER_SLOTS: Record<number, Record<string, number>> = {
   20: { '1': 4, '2': 3, '3': 3, '4': 3, '5': 2 },
 };
 
+const WARLOCK_PACT_SLOTS: Record<number, Record<string, number>> = {
+  1: { '1': 1 },
+  2: { '1': 2 },
+  3: { '2': 2 },
+  4: { '2': 2 },
+  5: { '3': 2 },
+  6: { '3': 2 },
+  7: { '4': 2 },
+  8: { '4': 2 },
+  9: { '5': 2 },
+  10: { '5': 2 },
+  11: { '5': 3 },
+  12: { '5': 3 },
+  13: { '5': 3 },
+  14: { '5': 3 },
+  15: { '5': 3 },
+  16: { '5': 3 },
+  17: { '5': 4 },
+  18: { '5': 4 },
+  19: { '5': 4 },
+  20: { '5': 4 },
+};
+
 function makeEmptySpellCounts(): Record<number, { cantrips: number; spells: number }> {
   const out: Record<number, { cantrips: number; spells: number }> = {};
   for (let lvl = 1; lvl <= 20; lvl += 1) {
@@ -202,7 +228,7 @@ const NO_SPELLS = makeEmptySpellCounts();
 const ALL_SKILLS: readonly Skill[] = SkillSchema.options;
 
 /**
- * Declarative SRD 5.2.1 progression specifications for the 6 core classes.
+ * Declarative SRD 5.2.1 progression specifications for all 12 core classes.
  */
 export const CLASS_PROGRESSION_SPECS: Record<
   CharacterClassId,
@@ -213,6 +239,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Guerrero',
     shortDescEs:
       'Maestro de armas y armaduras pesadas, resistente en primera línea.',
+    complexity: 'low',
     primaryAbilities: ['str', 'dex'],
     hitDie: 'd10',
     averageHpPerLevel: 6,
@@ -342,6 +369,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Explorador',
     shortDescEs:
       'Rastreador ágil de fronteras que combina combate marcial y magia natural.',
+    complexity: 'medium',
     primaryAbilities: ['dex', 'wis'],
     hitDie: 'd10',
     averageHpPerLevel: 6,
@@ -455,6 +483,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Pícaro',
     shortDescEs:
       'Especialista en sigilo, pericia y ataques furtivos de precisión letal.',
+    complexity: 'medium',
     primaryAbilities: ['dex'],
     hitDie: 'd8',
     averageHpPerLevel: 5,
@@ -555,6 +584,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Clérigo',
     shortDescEs:
       'Canalizador divino capaz de sanar aliados, expulsar no-muertos y sostener el frente.',
+    complexity: 'medium',
     primaryAbilities: ['wis'],
     hitDie: 'd8',
     averageHpPerLevel: 5,
@@ -651,6 +681,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Mago',
     shortDescEs:
       'Erudito de lo arcano con el repertorio mágico más versátil y devastador.',
+    complexity: 'high',
     primaryAbilities: ['int'],
     hitDie: 'd6',
     averageHpPerLevel: 4,
@@ -747,6 +778,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Bardo',
     shortDescEs:
       'Versátil narrador y lanzador arcano que inspira aliados y manipula el campo de batalla.',
+    complexity: 'high',
     primaryAbilities: ['cha'],
     hitDie: 'd8',
     averageHpPerLevel: 5,
@@ -833,6 +865,581 @@ export const CLASS_PROGRESSION_SPECS: Record<
           nameEs: 'Secretos mágicos',
           descriptionEs:
             'Aprendés conjuros de las listas de Bardo, Clérigo, Druida o Mago.',
+        },
+      ],
+    },
+  },
+
+  barbarian: {
+    id: 'barbarian',
+    nameEs: 'Bárbaro',
+    shortDescEs:
+      'Combatiente furioso de primera línea con resistencia física y Defensa sin armadura.',
+    complexity: 'low',
+    primaryAbilities: ['str', 'con'],
+    hitDie: 'd12',
+    averageHpPerLevel: 7,
+    savingThrows: ['str', 'con'],
+    skillChoicesCount: 2,
+    allowedSkills: [
+      'animal_handling',
+      'athletics',
+      'intimidation',
+      'nature',
+      'perception',
+      'survival',
+    ],
+    armorProficiencies: ['light', 'medium', 'shield'],
+    armorSummaryEs: 'Armaduras ligeras, medias y escudos',
+    weaponSummaryEs: 'Armas sencillas y marciales',
+    spellcastingAbility: null,
+    casterProgression: 'none',
+    spellSlotsByLevel: NO_SLOTS,
+    spellLearnCountsByLevel: NO_SPELLS,
+    asiLevels: ASI_LEVELS,
+    featuresByLevel: {
+      1: [
+        {
+          id: 'rage',
+          nameEs: 'Furia',
+          descriptionEs:
+            'Como acción adicional obtenés resistencia a daño contundente, perforante y cortante, +2 al daño cuerpo a cuerpo con FUE y ventaja en pruebas/salvaciones de Fuerza.',
+        },
+        {
+          id: 'unarmored_defense',
+          nameEs: 'Defensa sin armadura',
+          descriptionEs:
+            'Sin armadura, tu CA base es 10 + mod. Destreza + mod. Constitución (podés usar escudo).',
+        },
+        {
+          id: 'weapon_mastery',
+          nameEs: 'Maestría con armas',
+          descriptionEs:
+            'Dominás las propiedades de maestría de 2 armas cuerpo a cuerpo.',
+        },
+      ],
+      2: [
+        {
+          id: 'danger_sense',
+          nameEs: 'Sentido del peligro',
+          descriptionEs:
+            'Tenés ventaja en tiradas de salvación de Destreza salvo que estés incapacitado.',
+        },
+        {
+          id: 'reckless_attack',
+          nameEs: 'Ataque temerario',
+          descriptionEs:
+            'Podés ganar ventaja en tus ataques cuerpo a cuerpo con FUE este turno a cambio de otorgar ventaja contra vos.',
+        },
+      ],
+      3: [
+        {
+          id: 'barbarian_subclass',
+          nameEs: 'Senda primigenia (Senda del Berserker)',
+          descriptionEs:
+            'Canalizás tu furia en frenesí ofensivo para infligir daño adicional en tu turno.',
+        },
+        {
+          id: 'primal_knowledge',
+          nameEs: 'Conocimiento primigenio',
+          descriptionEs:
+            'Ganás competencia en una habilidad adicional y podés usar Fuerza en pruebas físicas mientras estás en furia.',
+        },
+      ],
+      5: [
+        {
+          id: 'extra_attack',
+          nameEs: 'Ataque adicional',
+          descriptionEs:
+            'Atacás dos veces en lugar de una cuando realizás la acción de Atacar.',
+        },
+        {
+          id: 'fast_movement',
+          nameEs: 'Movimiento rápido',
+          descriptionEs:
+            'Tu velocidad aumenta en +10 pies mientras no lleves armadura pesada.',
+        },
+      ],
+    },
+  },
+
+  druid: {
+    id: 'druid',
+    nameEs: 'Druida',
+    shortDescEs:
+      'Guardiana primordial que canaliza magia natural, transformación silvestre y curación.',
+    complexity: 'high',
+    primaryAbilities: ['wis'],
+    hitDie: 'd8',
+    averageHpPerLevel: 5,
+    savingThrows: ['int', 'wis'],
+    skillChoicesCount: 2,
+    allowedSkills: [
+      'arcana',
+      'animal_handling',
+      'insight',
+      'medicine',
+      'nature',
+      'perception',
+      'religion',
+      'survival',
+    ],
+    armorProficiencies: ['light', 'shield'],
+    armorSummaryEs: 'Armaduras ligeras y escudos',
+    weaponSummaryEs: 'Armas sencillas',
+    spellcastingAbility: 'wis',
+    casterProgression: 'full',
+    spellSlotsByLevel: FULL_CASTER_SLOTS,
+    spellLearnCountsByLevel: {
+      1: { cantrips: 2, spells: 4 },
+      2: { cantrips: 2, spells: 5 },
+      3: { cantrips: 2, spells: 6 },
+      4: { cantrips: 3, spells: 7 },
+      5: { cantrips: 3, spells: 9 },
+      6: { cantrips: 3, spells: 10 },
+      7: { cantrips: 3, spells: 11 },
+      8: { cantrips: 3, spells: 12 },
+      9: { cantrips: 3, spells: 14 },
+      10: { cantrips: 4, spells: 15 },
+      11: { cantrips: 4, spells: 16 },
+      12: { cantrips: 4, spells: 16 },
+      13: { cantrips: 4, spells: 17 },
+      14: { cantrips: 4, spells: 17 },
+      15: { cantrips: 4, spells: 18 },
+      16: { cantrips: 4, spells: 18 },
+      17: { cantrips: 4, spells: 19 },
+      18: { cantrips: 4, spells: 20 },
+      19: { cantrips: 4, spells: 21 },
+      20: { cantrips: 4, spells: 22 },
+    },
+    asiLevels: ASI_LEVELS,
+    featuresByLevel: {
+      1: [
+        {
+          id: 'druid_spellcasting',
+          nameEs: 'Lanzamiento de conjuros',
+          descriptionEs:
+            'Preparás y lanzás conjuros primordiales usando Sabiduría como aptitud mágica.',
+        },
+        {
+          id: 'druidic',
+          nameEs: 'Druídico',
+          descriptionEs:
+            'Conocés el idioma secreto de los druidas y tenés Hablar con los animales siempre preparado.',
+        },
+        {
+          id: 'primal_order',
+          nameEs: 'Orden primigenia',
+          descriptionEs:
+            'Adoptás vocación de Mago natural (+1 truco y +SAB a Arcanos/Naturaleza) o Guardián marcial.',
+        },
+      ],
+      2: [
+        {
+          id: 'wild_shape',
+          nameEs: 'Forma salvaje',
+          descriptionEs:
+            'Asumís la forma de bestias conocidas como acción adicional (2 usos por descanso largo, +1 en corto).',
+        },
+        {
+          id: 'wild_companion',
+          nameEs: 'Compañero salvaje',
+          descriptionEs:
+            'Podés gastar un uso de Forma salvaje para convocar un espíritu feérico como familiar.',
+        },
+      ],
+      3: [
+        {
+          id: 'druid_subclass',
+          nameEs: 'Círculo druídico (Círculo de la Tierra)',
+          descriptionEs:
+            'Recuperás espacios de conjuro y canalizás magia ligada a tu bioma.',
+        },
+      ],
+    },
+  },
+
+  monk: {
+    id: 'monk',
+    nameEs: 'Monje',
+    shortDescEs:
+      'Artista marcial disciplinado que pelea sin armadura con Destreza y Sabiduría.',
+    complexity: 'medium',
+    primaryAbilities: ['dex', 'wis'],
+    hitDie: 'd8',
+    averageHpPerLevel: 5,
+    savingThrows: ['str', 'dex'],
+    skillChoicesCount: 2,
+    allowedSkills: [
+      'acrobatics',
+      'athletics',
+      'history',
+      'insight',
+      'religion',
+      'stealth',
+    ],
+    armorProficiencies: [],
+    armorSummaryEs: 'Sin armaduras ni escudos',
+    weaponSummaryEs: 'Armas sencillas y armas marciales ligeras',
+    spellcastingAbility: null,
+    casterProgression: 'none',
+    spellSlotsByLevel: NO_SLOTS,
+    spellLearnCountsByLevel: NO_SPELLS,
+    asiLevels: ASI_LEVELS,
+    featuresByLevel: {
+      1: [
+        {
+          id: 'martial_arts',
+          nameEs: 'Artes marciales',
+          descriptionEs:
+            'Tus golpes desarmados infligen 1d6 (escala por nivel) y podés usar Destreza en lugar de Fuerza con golpes desarmados y armas de monje.',
+        },
+        {
+          id: 'unarmored_defense',
+          nameEs: 'Defensa sin armadura',
+          descriptionEs:
+            'Sin armadura ni escudo, tu CA base es 10 + mod. Destreza + mod. Sabiduría.',
+        },
+      ],
+      2: [
+        {
+          id: 'monks_focus',
+          nameEs: 'Concentración monástica',
+          descriptionEs:
+            'Canalizás puntos de disciplina (iguales a tu nivel) para Ráfaga de golpes, Defensa paciente o Paso del viento.',
+        },
+        {
+          id: 'unarmored_movement',
+          nameEs: 'Movimiento sin armadura',
+          descriptionEs:
+            'Tu velocidad aumenta en +10 pies sin armadura ni escudo (escala con el nivel).',
+        },
+        {
+          id: 'uncanny_metabolism',
+          nameEs: 'Metabolismo asombroso',
+          descriptionEs:
+            'Al tirar iniciativa una vez por descanso largo recuperás toda tu disciplina y 1 dado de artes marciales + nivel PG.',
+        },
+      ],
+      3: [
+        {
+          id: 'deflect_attacks',
+          nameEs: 'Desviar ataques',
+          descriptionEs:
+            'Usás tu reacción para reducir el daño de ataques con arma recibidos (1d10 + DES + nivel).',
+        },
+        {
+          id: 'monk_subclass',
+          nameEs: 'Tradición monástica (Mano Abierta)',
+          descriptionEs:
+            'Tus golpes de Ráfaga pueden derribar, empujar o anular reacciones del enemigo.',
+        },
+      ],
+      5: [
+        {
+          id: 'extra_attack',
+          nameEs: 'Ataque adicional',
+          descriptionEs:
+            'Atacás dos veces cuando realizás la acción de Atacar.',
+        },
+        {
+          id: 'stunning_strike',
+          nameEs: 'Golpe aturdidor',
+          descriptionEs:
+            'Una vez por turno podés gastar 1 punto de disciplina al impactar para obligar a salvar CON o quedar Aturdido.',
+        },
+      ],
+    },
+  },
+
+  paladin: {
+    id: 'paladin',
+    nameEs: 'Paladín',
+    shortDescEs:
+      'Caballero sagrado de juramento con armadura pesada, Imposición de manos y castigo divino.',
+    complexity: 'medium',
+    primaryAbilities: ['str', 'cha'],
+    hitDie: 'd10',
+    averageHpPerLevel: 6,
+    savingThrows: ['wis', 'cha'],
+    skillChoicesCount: 2,
+    allowedSkills: [
+      'athletics',
+      'insight',
+      'intimidation',
+      'medicine',
+      'persuasion',
+      'religion',
+    ],
+    armorProficiencies: ['light', 'medium', 'heavy', 'shield'],
+    armorSummaryEs: 'Armaduras ligeras, medias, pesadas y escudos',
+    weaponSummaryEs: 'Armas sencillas y marciales',
+    spellcastingAbility: 'cha',
+    casterProgression: 'half',
+    spellSlotsByLevel: HALF_CASTER_SLOTS,
+    spellLearnCountsByLevel: {
+      1: { cantrips: 0, spells: 2 },
+      2: { cantrips: 0, spells: 3 },
+      3: { cantrips: 0, spells: 4 },
+      4: { cantrips: 0, spells: 5 },
+      5: { cantrips: 0, spells: 6 },
+      6: { cantrips: 0, spells: 6 },
+      7: { cantrips: 0, spells: 7 },
+      8: { cantrips: 0, spells: 7 },
+      9: { cantrips: 0, spells: 9 },
+      10: { cantrips: 0, spells: 9 },
+      11: { cantrips: 0, spells: 10 },
+      12: { cantrips: 0, spells: 10 },
+      13: { cantrips: 0, spells: 11 },
+      14: { cantrips: 0, spells: 11 },
+      15: { cantrips: 0, spells: 12 },
+      16: { cantrips: 0, spells: 12 },
+      17: { cantrips: 0, spells: 14 },
+      18: { cantrips: 0, spells: 14 },
+      19: { cantrips: 0, spells: 15 },
+      20: { cantrips: 0, spells: 15 },
+    },
+    asiLevels: ASI_LEVELS,
+    featuresByLevel: {
+      1: [
+        {
+          id: 'lay_on_hands',
+          nameEs: 'Imposición de manos',
+          descriptionEs:
+            'Reserva curativa sagrada de 5 × nivel PG por descanso largo usable como acción adicional.',
+        },
+        {
+          id: 'paladin_spellcasting',
+          nameEs: 'Lanzamiento de conjuros',
+          descriptionEs:
+            'Preparás y lanzás conjuros divinos usando Carisma desde nivel 1 (SRD 5.2.1).',
+        },
+        {
+          id: 'weapon_mastery',
+          nameEs: 'Maestría con armas',
+          descriptionEs:
+            'Dominás las propiedades de maestría de 2 armas con las que seas competente.',
+        },
+      ],
+      2: [
+        {
+          id: 'paladin_fighting_style',
+          nameEs: 'Estilo de combate',
+          descriptionEs:
+            'Adoptás una especialidad marcial (Defensa, Duelista o Armas a dos manos).',
+        },
+        {
+          id: 'paladins_smite',
+          nameEs: 'Castigo del paladín',
+          descriptionEs:
+            'Tenés siempre preparado Castigo divino y podés lanzarlo una vez por descanso largo sin espacio.',
+        },
+      ],
+      3: [
+        {
+          id: 'channel_divinity',
+          nameEs: 'Canalizar divinidad',
+          descriptionEs:
+            'Invocás energía consagrada para potenciar armas o sanar aliados.',
+        },
+        {
+          id: 'paladin_subclass',
+          nameEs: 'Juramento sagrado (Juramento de Devoción)',
+          descriptionEs:
+            'Consagrás tus ataques con tu modificador de Carisma y luz sagrada.',
+        },
+      ],
+      5: [
+        {
+          id: 'extra_attack',
+          nameEs: 'Ataque adicional',
+          descriptionEs:
+            'Atacás dos veces cuando realizás la acción de Atacar.',
+        },
+        {
+          id: 'faithful_steed',
+          nameEs: 'Montura fiel',
+          descriptionEs:
+            'Tenés siempre preparado Convocar corcel y podés lanzarlo una vez gratis por descanso largo.',
+        },
+      ],
+      6: [
+        {
+          id: 'aura_of_protection',
+          nameEs: 'Aura de protección',
+          descriptionEs:
+            'Vos y aliados a 10 pies suman tu modificador de Carisma a las salvaciones.',
+        },
+      ],
+    },
+  },
+
+  sorcerer: {
+    id: 'sorcerer',
+    nameEs: 'Hechicero',
+    shortDescEs:
+      'Canalizador innato de magia metamágica con Hechicería innata y conjuros arcanos.',
+    complexity: 'high',
+    primaryAbilities: ['cha'],
+    hitDie: 'd6',
+    averageHpPerLevel: 4,
+    savingThrows: ['con', 'cha'],
+    skillChoicesCount: 2,
+    allowedSkills: [
+      'arcana',
+      'deception',
+      'insight',
+      'intimidation',
+      'persuasion',
+      'religion',
+    ],
+    armorProficiencies: [],
+    armorSummaryEs: 'Sin competencia en armaduras',
+    weaponSummaryEs: 'Armas sencillas',
+    spellcastingAbility: 'cha',
+    casterProgression: 'full',
+    spellSlotsByLevel: FULL_CASTER_SLOTS,
+    spellLearnCountsByLevel: {
+      1: { cantrips: 4, spells: 2 },
+      2: { cantrips: 4, spells: 4 },
+      3: { cantrips: 4, spells: 6 },
+      4: { cantrips: 5, spells: 7 },
+      5: { cantrips: 5, spells: 9 },
+      6: { cantrips: 5, spells: 10 },
+      7: { cantrips: 5, spells: 11 },
+      8: { cantrips: 5, spells: 12 },
+      9: { cantrips: 5, spells: 14 },
+      10: { cantrips: 6, spells: 15 },
+      11: { cantrips: 6, spells: 16 },
+      12: { cantrips: 6, spells: 16 },
+      13: { cantrips: 6, spells: 17 },
+      14: { cantrips: 6, spells: 17 },
+      15: { cantrips: 6, spells: 18 },
+      16: { cantrips: 6, spells: 18 },
+      17: { cantrips: 6, spells: 19 },
+      18: { cantrips: 6, spells: 20 },
+      19: { cantrips: 6, spells: 21 },
+      20: { cantrips: 6, spells: 22 },
+    },
+    asiLevels: ASI_LEVELS,
+    featuresByLevel: {
+      1: [
+        {
+          id: 'sorcerer_spellcasting',
+          nameEs: 'Lanzamiento de conjuros',
+          descriptionEs:
+            'Lanzás conjuros arcanos innatos usando Carisma como aptitud mágica.',
+        },
+        {
+          id: 'innate_sorcery',
+          nameEs: 'Hechicería innata',
+          descriptionEs:
+            'Como acción adicional desatás tu magia interna durante 1 minuto (+1 CD de salvación y ventaja en ataques con conjuro; 2 usos por descanso largo).',
+        },
+      ],
+      2: [
+        {
+          id: 'font_of_magic',
+          nameEs: 'Fuente de magia',
+          descriptionEs:
+            'Obtenés puntos de hechicería iguales a tu nivel para convertir espacios y potenciar conjuros.',
+        },
+        {
+          id: 'metamagic',
+          nameEs: 'Metamagia',
+          descriptionEs:
+            'Modificás tus conjuros con opciones como Conjuro acelerado o Conjuro duplicado.',
+        },
+      ],
+      3: [
+        {
+          id: 'sorcerer_subclass',
+          nameEs: 'Origen mágico (Linaje Dracónico)',
+          descriptionEs:
+            'Escamas dracónicas elevan tu resistencia y afinidad elemental.',
+        },
+      ],
+    },
+  },
+
+  warlock: {
+    id: 'warlock',
+    nameEs: 'Brujo',
+    shortDescEs:
+      'Conjurador de pacto sobrenatural con Magia de Pacto recuperable en descanso corto.',
+    complexity: 'high',
+    primaryAbilities: ['cha'],
+    hitDie: 'd8',
+    averageHpPerLevel: 5,
+    savingThrows: ['wis', 'cha'],
+    skillChoicesCount: 2,
+    allowedSkills: [
+      'arcana',
+      'deception',
+      'history',
+      'intimidation',
+      'investigation',
+      'nature',
+      'religion',
+    ],
+    armorProficiencies: ['light'],
+    armorSummaryEs: 'Armadura ligera',
+    weaponSummaryEs: 'Armas sencillas',
+    spellcastingAbility: 'cha',
+    casterProgression: 'pact',
+    spellSlotsByLevel: WARLOCK_PACT_SLOTS,
+    spellLearnCountsByLevel: {
+      1: { cantrips: 2, spells: 2 },
+      2: { cantrips: 2, spells: 3 },
+      3: { cantrips: 2, spells: 4 },
+      4: { cantrips: 3, spells: 5 },
+      5: { cantrips: 3, spells: 6 },
+      6: { cantrips: 3, spells: 7 },
+      7: { cantrips: 3, spells: 8 },
+      8: { cantrips: 3, spells: 9 },
+      9: { cantrips: 3, spells: 10 },
+      10: { cantrips: 4, spells: 10 },
+      11: { cantrips: 4, spells: 11 },
+      12: { cantrips: 4, spells: 11 },
+      13: { cantrips: 4, spells: 12 },
+      14: { cantrips: 4, spells: 12 },
+      15: { cantrips: 4, spells: 13 },
+      16: { cantrips: 4, spells: 13 },
+      17: { cantrips: 4, spells: 14 },
+      18: { cantrips: 4, spells: 14 },
+      19: { cantrips: 4, spells: 15 },
+      20: { cantrips: 4, spells: 15 },
+    },
+    asiLevels: ASI_LEVELS,
+    featuresByLevel: {
+      1: [
+        {
+          id: 'eldritch_invocations',
+          nameEs: 'Invocaciones sobrenaturales',
+          descriptionEs:
+            'Recibís un don arcano de tu patrón (p. ej. Pacto del Tomo o Explosión agonizante).',
+        },
+        {
+          id: 'pact_magic',
+          nameEs: 'Magia de pacto',
+          descriptionEs:
+            'Lanzás conjuros con Carisma usando espacios de pacto que se recuperan en descansos cortos y largos.',
+        },
+      ],
+      2: [
+        {
+          id: 'magical_cunning',
+          nameEs: 'Astucia mágica',
+          descriptionEs:
+            'Una vez por descanso largo realizás un rito de 1 minuto para recuperar hasta la mitad de tus espacios de pacto.',
+        },
+      ],
+      3: [
+        {
+          id: 'warlock_subclass',
+          nameEs: 'Patrón sobrenatural (El Infernal)',
+          descriptionEs:
+            'Bendición del Oscuro: ganás PG temporales al reducir a un enemigo a 0 PG.',
         },
       ],
     },
@@ -948,6 +1555,24 @@ export function inferCharacterClassId(
   }
   if (normalized.includes('bard')) {
     return 'bard';
+  }
+  if (normalized.includes('bárb') || normalized.includes('barb')) {
+    return 'barbarian';
+  }
+  if (normalized.includes('druid')) {
+    return 'druid';
+  }
+  if (normalized.includes('monj') || normalized.includes('monk')) {
+    return 'monk';
+  }
+  if (normalized.includes('palad')) {
+    return 'paladin';
+  }
+  if (normalized.includes('hech') || normalized.includes('sorc')) {
+    return 'sorcerer';
+  }
+  if (normalized.includes('bruj') || normalized.includes('warl')) {
+    return 'warlock';
   }
   return null;
 }
@@ -1242,7 +1867,23 @@ export type ResolveLevelUpResult =
 function buildUpdatedSpellSlots(
   currentSlots: Record<string, SpellSlotPool>,
   targetMaxByLevel: Record<string, number>,
+  casterProgression: ClassProgressionSpec['casterProgression'] = 'full',
 ): Record<string, SpellSlotPool> {
+  if (casterProgression === 'pact') {
+    const spent = Object.values(currentSlots).reduce(
+      (acc, pool) => acc + Math.max(0, pool.max - pool.current),
+      0,
+    );
+    const next: Record<string, SpellSlotPool> = {};
+    for (const [lvl, targetMax] of Object.entries(targetMaxByLevel)) {
+      next[lvl] = {
+        current: Math.max(0, Math.min(targetMax, targetMax - spent)),
+        max: targetMax,
+      };
+    }
+    return next;
+  }
+
   const next: Record<string, SpellSlotPool> = {};
   for (const [lvl, pool] of Object.entries(currentSlots)) {
     next[lvl] = { ...pool };
@@ -1480,7 +2121,11 @@ export function resolveLevelUp(
   let nextSpellSlots: Record<string, SpellSlotPool> | undefined;
   if (classSpec && classSpec.spellcastingAbility) {
     const targetSlots = classSpec.spellSlotsByLevel[levelAfter] ?? {};
-    nextSpellSlots = buildUpdatedSpellSlots(actor.spellSlots, targetSlots);
+    nextSpellSlots = buildUpdatedSpellSlots(
+      actor.spellSlots,
+      targetSlots,
+      classSpec.casterProgression,
+    );
   }
 
   const existingSpells = actor.knownSpells ?? [];
@@ -1537,13 +2182,81 @@ export function resolveLevelUp(
     actor.equippedArmorId !== undefined ||
     actor.shieldEquipped !== undefined ||
     actor.inventory.some((i) => i.equipped === true);
-  if (nextAbilities.dex !== actor.abilities.dex && hasExplicitEquipmentState) {
+  if (
+    (nextAbilities.dex !== actor.abilities.dex ||
+      nextAbilities.con !== actor.abilities.con ||
+      nextAbilities.wis !== actor.abilities.wis) &&
+    hasExplicitEquipmentState
+  ) {
     nextAc = computeCharacterAc({
       abilities: nextAbilities,
       inventory: actor.inventory,
       equippedArmorId: actor.equippedArmorId,
       shieldEquipped: actor.shieldEquipped,
+      classId: actor.classId ?? classId ?? undefined,
+      features: existingFeatures,
     });
+  }
+
+  const featureUseChanges: NonNullable<GameStateDelta['featureUseChanges']> = [];
+  const pushScaledFeature = (
+    featureId: string,
+    nextMax: number,
+    recharge: 'short' | 'long',
+    deltaCurrent = 0,
+  ) => {
+    const existingPool = actor.featureUses?.[featureId];
+    if (!existingPool) return;
+    const nextCurrent = Math.min(
+      nextMax,
+      existingPool.current + Math.max(0, nextMax - existingPool.max) + deltaCurrent,
+    );
+    if (
+      nextMax !== existingPool.max ||
+      nextCurrent !== existingPool.current ||
+      recharge !== existingPool.recharge
+    ) {
+      featureUseChanges.push({
+        actorId: actor.id,
+        featureId,
+        before: existingPool.current,
+        after: nextCurrent,
+        max: nextMax,
+        recharge,
+      });
+    }
+  };
+
+  if (classId === 'fighter') {
+    pushScaledFeature(
+      'second_wind',
+      levelAfter >= 10 ? 4 : levelAfter >= 4 ? 3 : 2,
+      'short',
+    );
+  } else if (classId === 'ranger') {
+    pushScaledFeature(
+      'favored_enemy',
+      levelAfter >= 17 ? 6 : levelAfter >= 13 ? 5 : levelAfter >= 9 ? 4 : levelAfter >= 5 ? 3 : 2,
+      'long',
+    );
+  } else if (classId === 'barbarian') {
+    pushScaledFeature(
+      'rage',
+      levelAfter >= 17 ? 6 : levelAfter >= 12 ? 5 : levelAfter >= 6 ? 4 : levelAfter >= 3 ? 3 : 2,
+      'long',
+    );
+  } else if (classId === 'paladin') {
+    pushScaledFeature('lay_on_hands', 5 * levelAfter, 'long');
+  } else if (classId === 'bard') {
+    pushScaledFeature(
+      'bardic_inspiration',
+      Math.max(1, getAbilityModifier(nextAbilities.cha)),
+      levelAfter >= 5 ? 'short' : 'long',
+    );
+  }
+
+  if (actor.speciesId === 'dragonborn') {
+    pushScaledFeature('breath_weapon', getProficiencyBonus(levelAfter), 'long');
   }
 
   const charUpdate: CharacterUpdateDelta = {
@@ -1568,6 +2281,7 @@ export function resolveLevelUp(
         after: hpCurrentAfter,
       },
     ],
+    ...(featureUseChanges.length > 0 ? { featureUseChanges } : {}),
   };
 
   const event: GameEvent = {

@@ -235,6 +235,12 @@ export const CharacterClassIdSchema = z.enum([
   'cleric',
   'wizard',
   'bard',
+  'barbarian',
+  'druid',
+  'monk',
+  'paladin',
+  'sorcerer',
+  'warlock',
 ]);
 export type CharacterClassId = z.infer<typeof CharacterClassIdSchema>;
 
@@ -283,6 +289,13 @@ export const HitDicePoolSchema = z.object({
 });
 export type HitDicePool = z.infer<typeof HitDicePoolSchema>;
 
+export const FeatureUsePoolSchema = z.object({
+  current: z.number().int().min(0),
+  max: z.number().int().min(1),
+  recharge: z.enum(['short', 'long']),
+});
+export type FeatureUsePool = z.infer<typeof FeatureUsePoolSchema>;
+
 export const DeathSavesSchema = z.object({
   successes: z.number().int().min(0).max(3),
   failures: z.number().int().min(0).max(3),
@@ -325,6 +338,8 @@ export const CharacterSchema = z.object({
   concentratingOn: z.string().nullable(),
   resistances: z.array(z.string().min(1)).optional(),
   features: z.array(CharacterFeatureSchema).optional(),
+  featureUses: z.record(z.string(), FeatureUsePoolSchema).optional(),
+  weaponMasteries: z.array(z.string().min(1)).optional(),
   activeEffects: z.array(ActiveEffectSchema).optional(),
   authority: CharacterAuthoritySchema,
   rollAuthority: RollAuthoritySchema,
@@ -400,6 +415,7 @@ export const CombatantSchema = z.object({
   conditions: z.array(Condition5eSchema).optional(),
   activeEffects: z.array(ActiveEffectSchema).optional(),
   position: GridPositionSchema.optional(),
+  sneakAttackUsedThisTurn: z.boolean().optional(),
   defeated: z.boolean(),
 });
 export type Combatant = z.infer<typeof CombatantSchema>;

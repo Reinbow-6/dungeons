@@ -235,6 +235,13 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
     goldPrice: 50,
     descriptionEs: 'Arma marcial pesada a dos manos (2d6 cortante).',
   },
+  greataxe: {
+    id: 'greataxe',
+    nameEs: 'Hacha grande',
+    category: 'weapon',
+    goldPrice: 30,
+    descriptionEs: 'Arma marcial pesada a dos manos (1d12 cortante).',
+  },
   shortbow: {
     id: 'shortbow',
     nameEs: 'Arco corto',
@@ -412,6 +419,20 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
     goldPrice: 25,
     descriptionEs: 'Estuche impermeable con componentes materiales arcanos.',
   },
+  'druidic-focus': {
+    id: 'druidic-focus',
+    nameEs: 'Foco druídico',
+    category: 'gear',
+    goldPrice: 1,
+    descriptionEs: 'Varita, muérdago o bastón ceremonial para canalizar magia primigenia.',
+  },
+  'arcane-focus': {
+    id: 'arcane-focus',
+    nameEs: 'Foco arcano',
+    category: 'gear',
+    goldPrice: 10,
+    descriptionEs: 'Orbe, vara o cristal preparado para canalizar conjuros arcanos.',
+  },
 };
 
 export function getShopItemSpec(itemId: string): ShopItemSpec | undefined {
@@ -478,13 +499,21 @@ export function computeCharacterAc(
   character: Pick<
     Character,
     'abilities' | 'inventory' | 'equippedArmorId' | 'shieldEquipped'
-  >,
+  > &
+    Partial<Pick<Character, 'classId' | 'features'>>,
 ): number {
   const dexMod = getAbilityModifier(character.abilities.dex);
   const armorId = resolveEquippedArmorId(character);
+  const hasShield = resolveShieldEquipped(character);
   let baseAc = 10 + dexMod;
 
-  if (armorId) {
+  if (!armorId) {
+    if (character.classId === 'barbarian') {
+      baseAc = 10 + dexMod + getAbilityModifier(character.abilities.con);
+    } else if (character.classId === 'monk' && !hasShield) {
+      baseAc = 10 + dexMod + getAbilityModifier(character.abilities.wis);
+    }
+  } else {
     const armor = STANDARD_ARMORS[armorId];
     if (armor.category === 'light') {
       baseAc = armor.baseAc + dexMod;
@@ -493,9 +522,13 @@ export function computeCharacterAc(
     } else if (armor.category === 'heavy') {
       baseAc = armor.baseAc;
     }
+    if (
+      (character.features ?? []).some((f) => f.id === 'fighting_style:defense')
+    ) {
+      baseAc += 1;
+    }
   }
 
-  const hasShield = resolveShieldEquipped(character);
   return Math.max(1, baseAc + (hasShield ? STANDARD_ARMORS.shield.baseAc : 0));
 }
 
@@ -959,6 +992,8 @@ export function resolveTrade(
           inventory: remainingInventory,
           equippedArmorId: null,
           shieldEquipped: hasShield,
+          classId: actor.classId,
+          features: actor.features,
         });
         characterUpdates.push({
           actorId: actor.id,
@@ -971,6 +1006,8 @@ export function resolveTrade(
           inventory: remainingInventory,
           equippedArmorId: actor.equippedArmorId,
           shieldEquipped: false,
+          classId: actor.classId,
+          features: actor.features,
         });
         characterUpdates.push({
           actorId: actor.id,
@@ -1218,6 +1255,8 @@ export function resolveEquipItem(
         inventory: simulatedInventory,
         equippedArmorId: nextArmorId,
         shieldEquipped: nextShield,
+        classId: actor.classId,
+        features: actor.features,
       })
     : actor.ac;
 
@@ -1283,5 +1322,70 @@ export function resolveEquipItem(
     ...(strRequirementWarningEs ? { strRequirementWarningEs } : {}),
     event,
     nextState,
+  };
+}
+
+export interface MerchantContextResult {
+  available: boolean;
+  merchantName?: string;
+  reasonEs: string;
+}
+
+const MERCHANT_NPC_PATTERN =
+  /mercader|comerciante|tendero|posadero|tabernero|herrero|vendedor|boticar|armadur|tiend|bazar/i;
+const MERCHANT_SCENE_PATTERN =
+  /mercado|tienda|posada|taberna|herrer[ií]a|mercader|bazar|puesto comercial/i;
+
+/**
+ * Determines whether a merchant/shop is contextually available in the active scene.
+ * Commerce is blocked during active combat and requires a non-hostile merchant NPC
+ * in the current scene, a trade/inn scene, or an explicit `merchant_present` flag.
+ */
+export function getMerchantContext(state: GameState): MerchantContextResult {
+  if (state.combat?.active) {
+    return {
+      available: false,
+      reasonEs: 'No se puede comerciar durante un combate activo.',
+    };
+  }
+
+  const sceneId = state.sceneId;
+  const npcs = Object.values(state.npcs ?? {});
+  const merchantNpc = npcs.find(
+    (npc) =>
+      npc.disposition !== 'hostile' &&
+      npc.sceneIds.includes(sceneId) &&
+      MERCHANT_NPC_PATTERN.test(`${npc.name} ${npc.roleEs}`),
+  );
+  if (merchantNpc) {
+    return {
+      available: true,
+      merchantName: merchantNpc.name,
+      reasonEs: `Mercader disponible: ${merchantNpc.name}.`,
+    };
+  }
+
+  if (
+    state.flags?.['merchant_present'] === true ||
+    state.flags?.[`merchant:${sceneId}`] === true
+  ) {
+    return {
+      available: true,
+      reasonEs: 'Hay un mercader disponible en esta escena.',
+    };
+  }
+
+  const scene = state.scenes[sceneId];
+  if (scene && MERCHANT_SCENE_PATTERN.test(`${scene.titleEs} ${scene.summaryEs}`)) {
+    return {
+      available: true,
+      merchantName: scene.titleEs,
+      reasonEs: `Comercio disponible en ${scene.titleEs}.`,
+    };
+  }
+
+  return {
+    available: false,
+    reasonEs: 'No hay ningún mercader presente en esta escena.',
   };
 }

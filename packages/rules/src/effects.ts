@@ -729,6 +729,50 @@ export function buildSpellActiveEffect(params: {
 }): ActiveEffect | null {
   const { spellId, effectId, sourceActorId } = params;
   switch (spellId) {
+    case 'hunters-mark':
+      return {
+        id: effectId,
+        slug: 'spell:hunters-mark',
+        labelEs: 'Marca del cazador',
+        sourceActorId,
+        concentrationSpell: 'Marca del cazador',
+        durationRounds: 600,
+        remainingRounds: 600,
+        expiryTiming: 'end_of_source_turn',
+        expiresOnRest: 'short',
+        modifiers: [
+          {
+            slug: 'spell:hunters-mark:damage',
+            labelEs: 'Marca del cazador (+1d6 fuerza)',
+            target: 'damage',
+            dice: '+1d6',
+            type: 'spell',
+          },
+        ],
+      };
+
+    case 'hex':
+      return {
+        id: effectId,
+        slug: 'spell:hex',
+        labelEs: 'Maleficio',
+        sourceActorId,
+        concentrationSpell: 'Maleficio',
+        durationRounds: 600,
+        remainingRounds: 600,
+        expiryTiming: 'end_of_source_turn',
+        expiresOnRest: 'short',
+        modifiers: [
+          {
+            slug: 'spell:hex:damage',
+            labelEs: 'Maleficio (+1d6 necrótico)',
+            target: 'damage',
+            dice: '+1d6',
+            type: 'spell',
+          },
+        ],
+      };
+
     case 'bless':
       return {
         id: effectId,

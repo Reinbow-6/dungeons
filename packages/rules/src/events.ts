@@ -59,6 +59,7 @@ export const EventTypeSchema = z.enum([
   'CURRENCY_CHANGED',
   'TRADE_COMPLETED',
   'EQUIPMENT_CHANGED',
+  'FEATURE_USED',
   'ROLLBACK',
 ]);
 export type EventType = z.infer<typeof EventTypeSchema>;
@@ -178,6 +179,18 @@ export const GameStateDeltaSchema = z.object({
         level: z.string().min(1),
         before: z.number().int().min(0),
         after: z.number().int().min(0),
+      }),
+    )
+    .optional(),
+  featureUseChanges: z
+    .array(
+      z.object({
+        actorId: z.string().min(1),
+        featureId: z.string().min(1),
+        before: z.number().int().min(0),
+        after: z.number().int().min(0),
+        max: z.number().int().min(1).optional(),
+        recharge: z.enum(['short', 'long']).optional(),
       }),
     )
     .optional(),
@@ -391,6 +404,7 @@ export function applyDelta(
     (delta.concentrationChanges && delta.concentrationChanges.length > 0) ||
     (delta.inventoryDelta && delta.inventoryDelta.length > 0) ||
     (delta.spellSlotChanges && delta.spellSlotChanges.length > 0) ||
+    (delta.featureUseChanges && delta.featureUseChanges.length > 0) ||
     (delta.hitDiceChanges && delta.hitDiceChanges.length > 0) ||
     (delta.deathSaveChanges && delta.deathSaveChanges.length > 0) ||
     (delta.xpChanges && delta.xpChanges.length > 0) ||
@@ -604,6 +618,22 @@ export function applyDelta(
         current: Math.max(0, Math.min(maxSlots, change.after)),
         max: maxSlots,
       };
+    }
+
+    for (const change of delta.featureUseChanges ?? []) {
+      const char = ensureCloned(change.actorId);
+      if (!char) continue;
+      const nextUses = { ...(char.featureUses ?? {}) };
+      const existing = nextUses[change.featureId];
+      const maxUses =
+        change.max ?? existing?.max ?? Math.max(1, change.before, change.after);
+      const recharge = change.recharge ?? existing?.recharge ?? 'long';
+      nextUses[change.featureId] = {
+        current: Math.max(0, Math.min(maxUses, change.after)),
+        max: maxUses,
+        recharge,
+      };
+      char.featureUses = nextUses;
     }
 
     for (const change of delta.hitDiceChanges ?? []) {

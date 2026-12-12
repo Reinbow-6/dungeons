@@ -15,6 +15,7 @@ import {
   getCheckModifier,
   getConditionPenalty,
 } from './modifiers.js';
+import { inferCharacterClassId } from './progression.js';
 import type { ResolverContext } from './resolvers.js';
 import {
   RollModeSchema,
@@ -211,6 +212,49 @@ function computeCharacterRestOutcome(
         },
       ];
     }
+    const shortFeatureUses: NonNullable<GameStateDelta['featureUseChanges']> = [];
+    for (const [featureId, pool] of Object.entries(actor.featureUses ?? {})) {
+      if (pool.recharge === 'short' && pool.current < pool.max) {
+        shortFeatureUses.push({
+          actorId: actor.id,
+          featureId,
+          before: pool.current,
+          after: pool.max,
+          max: pool.max,
+          recharge: pool.recharge,
+        });
+      } else if (featureId === 'rage' && pool.current < pool.max) {
+        shortFeatureUses.push({
+          actorId: actor.id,
+          featureId,
+          before: pool.current,
+          after: Math.min(pool.max, pool.current + 1),
+          max: pool.max,
+          recharge: pool.recharge,
+        });
+      }
+    }
+    if (shortFeatureUses.length > 0) {
+      stateDelta.featureUseChanges = shortFeatureUses;
+    }
+
+    if (inferCharacterClassId(actor) === 'warlock') {
+      const pactSlotChanges: NonNullable<GameStateDelta['spellSlotChanges']> = [];
+      for (const [lvl, pool] of Object.entries(actor.spellSlots)) {
+        if (pool.current < pool.max) {
+          pactSlotChanges.push({
+            actorId: actor.id,
+            level: lvl,
+            before: pool.current,
+            after: pool.max,
+          });
+        }
+      }
+      if (pactSlotChanges.length > 0) {
+        stateDelta.spellSlotChanges = pactSlotChanges;
+        slotsRestored = true;
+      }
+    }
     if (hpBefore === 0 && hpAfter > 0) {
       if (actor.conditions.includes('unconscious')) {
         stateDelta.conditionsRemoved = [
@@ -254,6 +298,23 @@ function computeCharacterRestOutcome(
     if (slotChanges.length > 0) {
       stateDelta.spellSlotChanges = slotChanges;
       slotsRestored = true;
+    }
+
+    const longFeatureUses: NonNullable<GameStateDelta['featureUseChanges']> = [];
+    for (const [featureId, pool] of Object.entries(actor.featureUses ?? {})) {
+      if (pool.current < pool.max) {
+        longFeatureUses.push({
+          actorId: actor.id,
+          featureId,
+          before: pool.current,
+          after: pool.max,
+          max: pool.max,
+          recharge: pool.recharge,
+        });
+      }
+    }
+    if (longFeatureUses.length > 0) {
+      stateDelta.featureUseChanges = longFeatureUses;
     }
 
     hitDiceAfter = {
@@ -928,6 +989,7 @@ export const ResolveHealInputSchema = z
     targetId: z.string().min(1),
     source: z.enum(['potion', 'medicine_stabilize', 'feature']),
     itemId: z.string().min(1).optional(),
+    featureId: z.string().min(1).optional(),
     diceExpression: z.string().min(1).optional(),
     actionCost: CombatActionCostSchema.optional(),
     reason: z.string().min(1),
@@ -943,6 +1005,7 @@ export type HealErrorCode =
   | 'ALREADY_DEAD'
   | 'ITEM_NOT_FOUND'
   | 'NOT_DYING'
+  | 'NO_FEATURE_USES'
   | 'INVALID_DICE_EXPRESSION'
   | ActionEconomyErrorCode;
 
@@ -1155,6 +1218,32 @@ export function resolveHeal(
     }
   } else {
     // feature (e.g. Second Wind: 1d10 + level)
+    const featurePoolKey =
+      input.featureId ??
+      (actor.id === target.id && actor.featureUses?.second_wind
+        ? 'second_wind'
+        : undefined);
+    if (featurePoolKey) {
+      const pool = actor.featureUses?.[featurePoolKey];
+      if (!pool || pool.current < 1) {
+        return {
+          ok: false,
+          code: 'NO_FEATURE_USES',
+          messageEs: `${actor.name} no tiene usos disponibles de ese rasgo (descansá para recargarlo).`,
+        };
+      }
+      stateDelta.featureUseChanges = [
+        {
+          actorId: actor.id,
+          featureId: featurePoolKey,
+          before: pool.current,
+          after: pool.current - 1,
+          max: pool.max,
+          recharge: pool.recharge,
+        },
+      ];
+    }
+
     const expr = input.diceExpression ?? `1d10+${actor.level}`;
     try {
       const roll = rollDice(expr, ctx.rng);

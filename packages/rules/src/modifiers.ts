@@ -222,6 +222,18 @@ export function getCheckModifier(
       type: 'status',
     });
   }
+  if (
+    (target === 'arcana' || target === 'religion') &&
+    (character.features ?? []).some((f) => f.id === 'divine_order:thaumaturge')
+  ) {
+    baseModifiers.push({
+      slug: 'feature:divine_order_thaumaturge',
+      labelEs: 'Orden divina: Taumaturgo',
+      target: 'check',
+      value: Math.max(1, getAbilityModifier(character.abilities.wis)),
+      type: 'untyped',
+    });
+  }
 
   const tags =
     options?.tags ??

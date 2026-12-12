@@ -4,6 +4,7 @@ import {
   computeCharacterAc,
   createAguasQuietasInitialState,
   createRng,
+  getMerchantContext,
   normalizeGoldPrice,
   reduceEvents,
   resolveCurrencyChange,
@@ -323,5 +324,61 @@ describe('SRD 5.2.1 Integer-Gold Economy, Shop & Equipment AC', () => {
     expect(rb.state.characters.pc_alric!.ac).toBe(13);
     expect(rb.state.characters.pc_alric!.equippedArmorId).toBe('leather');
     expect(rb.state.characters.pc_alric!.shieldEquipped).toBe(false);
+  });
+
+  it('evaluates contextual merchant availability (NPC, flag, scene, hostility, combat)', () => {
+    const base = makeMerchantTestState();
+    expect(getMerchantContext(base).available).toBe(false);
+
+    const withMerchantNpc: GameState = {
+      ...base,
+      npcs: {
+        ...base.npcs,
+        npc_bram: {
+          id: 'npc_bram',
+          name: 'Bram',
+          roleEs: 'Mercader fluvial',
+          disposition: 'neutral',
+          affinity: 0,
+          voiceArchetype: 'merchant',
+          sceneIds: ['escena_01_orilla'],
+          encountered: true,
+          memories: [],
+        },
+      },
+    };
+    expect(getMerchantContext(withMerchantNpc)).toMatchObject({
+      available: true,
+      merchantName: 'Bram',
+    });
+
+    const withHostileMerchant: GameState = {
+      ...withMerchantNpc,
+      npcs: {
+        ...withMerchantNpc.npcs,
+        npc_bram: {
+          ...withMerchantNpc.npcs!.npc_bram!,
+          disposition: 'hostile',
+        },
+      },
+    };
+    expect(getMerchantContext(withHostileMerchant).available).toBe(false);
+
+    const withFlag: GameState = {
+      ...base,
+      flags: { ...base.flags, merchant_present: true },
+    };
+    expect(getMerchantContext(withFlag).available).toBe(true);
+
+    const inCombat: GameState = {
+      ...withMerchantNpc,
+      combat: {
+        active: true,
+        round: 1,
+        turnIndex: 0,
+        combatants: [],
+      },
+    };
+    expect(getMerchantContext(inCombat).available).toBe(false);
   });
 });

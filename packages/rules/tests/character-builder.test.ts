@@ -3,18 +3,25 @@ import {
   addPartyMember,
   BACKGROUND_SPECS,
   buildCustomCharacter,
+  CLASS_PROGRESSION_SPECS,
+  CORE_CLASS_SPECS,
   createAguasQuietasInitialState,
   createRng,
+  getCheckModifier,
+  resolveAwardXp,
+  resolveLevelUp,
+  resolveTakeRest,
   SPECIES_SPECS,
   STANDARD_ARRAY,
   UPCOMING_CLASSES_ES,
   validateBackgroundBonuses,
   validatePointBuy,
   validateStandardArray,
+  type CharacterClassId,
 } from '../src/index.js';
 
 describe('SRD 5.2.1 Character Builder & Catalogs', () => {
-  it('exposes 8 species, backgrounds, standard array, and 6 upcoming classes', () => {
+  it('exposes 8 species, backgrounds, standard array, and all 12 SRD 5.2.1 classes', () => {
     expect(Object.keys(SPECIES_SPECS).sort()).toEqual([
       'dragonborn',
       'half_elf',
@@ -25,10 +32,8 @@ describe('SRD 5.2.1 Character Builder & Catalogs', () => {
       'tiefling',
       'wood_elf',
     ]);
-    expect(UPCOMING_CLASSES_ES).toHaveLength(6);
-    expect(UPCOMING_CLASSES_ES.every((c) => c.status === 'coming_soon')).toBe(
-      true,
-    );
+    expect(CORE_CLASS_SPECS).toHaveLength(12);
+    expect(UPCOMING_CLASSES_ES).toHaveLength(0);
     expect(STANDARD_ARRAY).toEqual([15, 14, 13, 12, 10, 8]);
     expect(Object.keys(BACKGROUND_SPECS).length).toBeGreaterThanOrEqual(8);
   });
@@ -251,5 +256,295 @@ describe('SRD 5.2.1 Character Builder & Catalogs', () => {
     });
     expect(badSkillCount.ok).toBe(false);
     if (!badSkillCount.ok) expect(badSkillCount.code).toBe('INVALID_SKILLS');
+  });
+
+  it('rejects overpriced Lv1 armor/shield (breastplate/plate/ranger shield) and wires Lv1 ranger hunters-mark & featureUses', () => {
+    const rangerBreastplate = buildCustomCharacter({
+      name: 'Explorador Con Coraza',
+      speciesId: 'wood_elf',
+      classId: 'ranger',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 15, con: 13, int: 8, wis: 14, cha: 12 },
+      backgroundBonuses: { dex: 2, wis: 1 },
+      chosenSkills: ['perception', 'stealth', 'survival'],
+      startingArmorId: 'breastplate',
+    });
+    expect(rangerBreastplate.ok).toBe(false);
+    if (!rangerBreastplate.ok) expect(rangerBreastplate.code).toBe('INVALID_EQUIPMENT');
+
+    const fighterPlate = buildCustomCharacter({
+      name: 'Guerrero Con Placas',
+      speciesId: 'human',
+      classId: 'fighter',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 15, dex: 10, con: 14, int: 8, wis: 13, cha: 12 },
+      backgroundBonuses: { str: 2, con: 1 },
+      chosenSkills: ['athletics', 'perception'],
+      startingArmorId: 'plate',
+    });
+    expect(fighterPlate.ok).toBe(false);
+    if (!fighterPlate.ok) expect(fighterPlate.code).toBe('INVALID_EQUIPMENT');
+
+    const rangerShield = buildCustomCharacter({
+      name: 'Explorador Con Escudo',
+      speciesId: 'wood_elf',
+      classId: 'ranger',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 15, con: 13, int: 8, wis: 14, cha: 12 },
+      backgroundBonuses: { dex: 2, wis: 1 },
+      chosenSkills: ['perception', 'stealth', 'survival'],
+      startingArmorId: 'leather',
+      shieldEquipped: true,
+    });
+    expect(rangerShield.ok).toBe(false);
+    if (!rangerShield.ok) expect(rangerShield.code).toBe('INVALID_EQUIPMENT');
+
+    const legalRanger = buildCustomCharacter({
+      name: 'Lyra Sendero',
+      speciesId: 'wood_elf',
+      classId: 'ranger',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 15, con: 13, int: 8, wis: 14, cha: 12 },
+      backgroundBonuses: { dex: 2, wis: 1 },
+      chosenSkills: ['perception', 'stealth', 'survival'],
+      startingArmorId: 'studded-leather',
+      shieldEquipped: false,
+      knownSpells: ['cure-wounds'],
+    });
+    expect(legalRanger.ok).toBe(true);
+    if (!legalRanger.ok) return;
+    expect(legalRanger.character.knownSpells).toContain('hunters-mark');
+    expect(legalRanger.character.knownSpells).toContain('cure-wounds');
+    expect(legalRanger.character.featureUses).toEqual({
+      favored_enemy: { current: 2, max: 2, recharge: 'long' },
+    });
+  });
+
+  it('creates and levels up all 12 SRD 5.2.1 classes in digital and hybrid modes (CLS-01)', () => {
+    const classIds: CharacterClassId[] = [
+      'fighter',
+      'ranger',
+      'rogue',
+      'cleric',
+      'wizard',
+      'bard',
+      'barbarian',
+      'druid',
+      'monk',
+      'paladin',
+      'sorcerer',
+      'warlock',
+    ];
+
+    for (const [idx, classId] of classIds.entries()) {
+      const spec = CLASS_PROGRESSION_SPECS[classId];
+      const chosenSkills = spec.allowedSkills.slice(0, spec.skillChoicesCount);
+      const mode = idx % 2 === 0 ? 'digital' : 'hybrid';
+      const built = buildCustomCharacter(
+        {
+          id: `pc_test_${classId}`,
+          name: `Héroe ${spec.nameEs}`,
+          speciesId: 'human',
+          classId,
+          abilityMethod: 'standard-array',
+          baseAbilities: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 },
+          backgroundBonuses: { str: 2, con: 1 },
+          chosenSkills,
+        },
+        mode,
+      );
+      expect(built.ok, `Expected ${classId} to build cleanly`).toBe(true);
+      if (!built.ok) continue;
+
+      const ch = built.character;
+      expect(ch.classId).toBe(classId);
+      expect(ch.rollAuthority).toBe(
+        mode === 'hybrid' ? 'player-declared' : 'engine-rolled',
+      );
+      expect(Number.isInteger(ch.gold)).toBe(true);
+
+      let state = createAguasQuietasInitialState();
+      state = {
+        ...state,
+        characters: { [ch.id]: ch },
+      };
+      const xpRes = resolveAwardXp(
+        state,
+        { actorIds: [ch.id], amount: 300, reason: 'Hito Nv 2' },
+        { rng: createRng(1), createId: () => `xp_${classId}`, now: () => '2026-12-12T00:00:00Z' },
+      );
+      expect(xpRes.ok).toBe(true);
+      if (!xpRes.ok) continue;
+
+      const lvlRes = resolveLevelUp(
+        xpRes.nextState,
+        { actorId: ch.id, hpMethod: 'average' },
+        { rng: createRng(2), createId: () => `lvl_${classId}`, now: () => '2026-12-12T00:01:00Z' },
+      );
+      expect(lvlRes.ok, `Expected ${classId} to level up to 2`).toBe(true);
+      if (!lvlRes.ok) continue;
+      expect(lvlRes.levelAfter).toBe(2);
+      expect(lvlRes.nextState.characters[ch.id]?.level).toBe(2);
+    }
+
+    // Barbarian & Monk Unarmored Defense + Warlock Pact Magic Nv 1 -> 2 -> 3 + short rest
+    const barb = buildCustomCharacter({
+      name: 'Kragg',
+      speciesId: 'human',
+      classId: 'barbarian',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
+      backgroundBonuses: { str: 2, con: 1 }, // CON 15 (+2), DEX 13 (+1) => AC 13
+      chosenSkills: ['athletics', 'intimidation'],
+    });
+    expect(barb.ok).toBe(true);
+    if (barb.ok) {
+      expect(barb.character.ac).toBe(13); // 10 + DEX(1) + CON(2)
+      expect(barb.character.hp.max).toBe(14); // d12 + CON(2)
+      expect(barb.character.featureUses?.rage).toEqual({
+        current: 2,
+        max: 2,
+        recharge: 'long',
+      });
+    }
+
+    const monk = buildCustomCharacter({
+      name: 'Lin',
+      speciesId: 'human',
+      classId: 'monk',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 15, con: 13, int: 8, wis: 14, cha: 12 },
+      backgroundBonuses: { dex: 2, wis: 1 }, // DEX 17 (+3), WIS 15 (+2) => AC 15
+      chosenSkills: ['acrobatics', 'stealth'],
+    });
+    expect(monk.ok).toBe(true);
+    if (monk.ok) {
+      expect(monk.character.ac).toBe(15);
+    }
+
+    const warlockRes = buildCustomCharacter({
+      id: 'pc_warlock',
+      name: 'Vesper',
+      speciesId: 'tiefling',
+      classId: 'warlock',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 8, dex: 14, con: 13, int: 10, wis: 12, cha: 15 },
+      backgroundBonuses: { cha: 2, con: 1 },
+      chosenSkills: ['arcana', 'deception'],
+    });
+    expect(warlockRes.ok).toBe(true);
+    if (!warlockRes.ok) return;
+    expect(warlockRes.character.spellSlots).toEqual({ '1': { current: 1, max: 1 } });
+    expect(warlockRes.character.knownSpells).toContain('thaumaturgy');
+
+    let wState = createAguasQuietasInitialState();
+    wState = {
+      ...wState,
+      characters: {
+        pc_warlock: {
+          ...warlockRes.character,
+          xp: 1000,
+          spellSlots: { '1': { current: 0, max: 1 } },
+        },
+      },
+    };
+    const shortRest = resolveTakeRest(
+      wState,
+      { sceneId: wState.sceneId, actorId: 'pc_warlock', restType: 'short' },
+      { rng: createRng(3), createId: () => 'rest_w', now: () => '2026-12-12T00:02:00Z' },
+    );
+    expect(shortRest.ok).toBe(true);
+    if (!shortRest.ok) return;
+    expect(shortRest.slotsRestored).toBe(true);
+    expect(shortRest.nextState.characters.pc_warlock?.spellSlots).toEqual({
+      '1': { current: 1, max: 1 },
+    });
+
+    const wLvl2 = resolveLevelUp(
+      shortRest.nextState,
+      { actorId: 'pc_warlock', hpMethod: 'average' },
+      { rng: createRng(4), createId: () => 'wl2', now: () => '2026-12-12T00:03:00Z' },
+    );
+    expect(wLvl2.ok).toBe(true);
+    if (!wLvl2.ok) return;
+    expect(wLvl2.nextState.characters.pc_warlock?.spellSlots).toEqual({
+      '1': { current: 2, max: 2 },
+    });
+    const wLvl3 = resolveLevelUp(
+      wLvl2.nextState,
+      { actorId: 'pc_warlock', hpMethod: 'average' },
+      { rng: createRng(5), createId: () => 'wl3', now: () => '2026-12-12T00:04:00Z' },
+    );
+    expect(wLvl3.ok).toBe(true);
+    if (!wLvl3.ok) return;
+    expect(wLvl3.nextState.characters.pc_warlock?.spellSlots).toEqual({
+      '2': { current: 2, max: 2 },
+    });
+  });
+
+  it('applies Fighter fighting style/masteries, Cleric divine order, High Elf cantrip, and Dragonborn breath pool', () => {
+    const fighterDef = buildCustomCharacter({
+      name: 'Valerius',
+      speciesId: 'dragonborn',
+      classId: 'fighter',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 15, dex: 12, con: 14, int: 8, wis: 10, cha: 13 },
+      backgroundBonuses: { str: 2, con: 1 },
+      chosenSkills: ['athletics', 'perception'],
+      fightingStyleId: 'defense',
+      weaponMasteries: ['longsword', 'handaxe', 'shortbow'],
+    });
+    expect(fighterDef.ok).toBe(true);
+    if (fighterDef.ok) {
+      // chain-mail (16) + shield (+2) + Defense (+1) = 19 AC
+      expect(fighterDef.character.ac).toBe(19);
+      expect(fighterDef.character.weaponMasteries).toEqual([
+        'longsword',
+        'handaxe',
+        'shortbow',
+      ]);
+      expect(fighterDef.character.featureUses).toEqual({
+        second_wind: { current: 2, max: 2, recharge: 'short' },
+        breath_weapon: { current: 2, max: 2, recharge: 'long' },
+      });
+    }
+
+    const clericProtector = buildCustomCharacter({
+      name: 'Aldous',
+      speciesId: 'high_elf',
+      classId: 'cleric',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 14, dex: 10, con: 13, int: 12, wis: 15, cha: 8 },
+      backgroundBonuses: { wis: 2, str: 1 },
+      chosenSkills: ['religion', 'insight'],
+      divineOrder: 'protector',
+      startingArmorId: 'chain-mail',
+      shieldEquipped: true,
+      highElfCantrip: 'ray-of-frost',
+    });
+    expect(clericProtector.ok).toBe(true);
+    if (clericProtector.ok) {
+      expect(clericProtector.character.ac).toBe(18);
+      expect(clericProtector.character.knownSpells).toContain('ray-of-frost');
+    }
+
+    const clericThaum = buildCustomCharacter({
+      name: 'Selena',
+      speciesId: 'human',
+      classId: 'cleric',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 12, con: 13, int: 14, wis: 15, cha: 8 }, // INT +2, WIS 17 (+3)
+      backgroundBonuses: { wis: 2, con: 1 },
+      chosenSkills: ['religion', 'insight'],
+      divineOrder: 'thaumaturge',
+    });
+    expect(clericThaum.ok).toBe(true);
+    if (clericThaum.ok) {
+      expect(clericThaum.character.knownSpells).toContain('thaumaturgy');
+      // Religion = INT(+2) + PB(+2) + Thaumaturge WIS(+3) = +7
+      expect(
+        getCheckModifier(clericThaum.character, 'religion', '5e-full').totalMod,
+      ).toBe(7);
+    }
   });
 });

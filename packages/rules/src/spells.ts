@@ -83,6 +83,7 @@ export interface CoreSpellSpec {
   damageType?: string;
   appliedConditionOnFail?: Condition5e;
   cantripScales?: boolean;
+  ritual?: boolean;
   summaryEs: string;
 }
 
@@ -148,6 +149,46 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     damageType: 'acid',
     cantripScales: true,
     summaryEs: 'Burbuja ácida (salvación de DES o daño ácido).',
+  },
+  'produce-flame': {
+    id: 'produce-flame',
+    nameEs: 'Producir llama',
+    level: 0,
+    kind: 'attack',
+    attackType: 'ranged',
+    concentration: false,
+    baseDice: '1d8',
+    damageType: 'fire',
+    cantripScales: true,
+    summaryEs: 'Llama primigenia que ilumina y puede arrojarse como ataque mágico a distancia.',
+  },
+  'eldritch-blast': {
+    id: 'eldritch-blast',
+    nameEs: 'Descarga sobrenatural',
+    level: 0,
+    kind: 'attack',
+    attackType: 'ranged',
+    concentration: false,
+    baseDice: '1d10',
+    damageType: 'force',
+    cantripScales: true,
+    summaryEs: 'Rayo de energía arcana de fuerza a distancia (1d10 fuerza).',
+  },
+  prestidigitation: {
+    id: 'prestidigitation',
+    nameEs: 'Prestidigitación',
+    level: 0,
+    kind: 'utility',
+    concentration: false,
+    summaryEs: 'Truco menor arcano para crear chispas, limpiar, encender o generar ilusiones sensoriales.',
+  },
+  thaumaturgy: {
+    id: 'thaumaturgy',
+    nameEs: 'Taumaturgia',
+    level: 0,
+    kind: 'utility',
+    concentration: false,
+    summaryEs: 'Manifestación divina menor: voz resonante, temblores, llamas parpadeantes o puertas que se abren.',
   },
   guidance: {
     id: 'guidance',
@@ -300,6 +341,80 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: true,
     summaryEs: 'Concentración (salvación de DES): los objetivos brillan y los ataques contra ellos tienen ventaja.',
   },
+  'hunters-mark': {
+    id: 'hunters-mark',
+    nameEs: 'Marca del cazador',
+    level: 1,
+    kind: 'utility',
+    castingAction: 'bonus_action',
+    concentration: true,
+    baseDice: '1d6',
+    damageType: 'force',
+    summaryEs:
+      'Acción adicional + Concentración: marcás a una presa; tus ataques con arma contra ella infligen +1d6 de daño de fuerza.',
+  },
+  entangle: {
+    id: 'entangle',
+    nameEs: 'Enmarañar',
+    level: 1,
+    kind: 'save',
+    saveAbility: 'str',
+    halfOnSave: false,
+    concentration: true,
+    appliedConditionOnFail: 'restrained',
+    summaryEs:
+      'Concentración (salvación de FUE): raíces y maleza apresan a las criaturas en un cuadrado de 20 pies.',
+  },
+  hex: {
+    id: 'hex',
+    nameEs: 'Maleficio',
+    level: 1,
+    kind: 'utility',
+    castingAction: 'bonus_action',
+    concentration: true,
+    baseDice: '1d6',
+    damageType: 'necrotic',
+    summaryEs:
+      'Acción adicional + Concentración: maldecís un objetivo; tus ataques le infligen +1d6 de daño necrótico.',
+  },
+  'hellish-rebuke': {
+    id: 'hellish-rebuke',
+    nameEs: 'Reprensión infernal',
+    level: 1,
+    kind: 'save',
+    saveAbility: 'dex',
+    halfOnSave: true,
+    castingAction: 'reaction',
+    concentration: false,
+    baseDice: '2d10',
+    upcastDicePerLevel: '1d10',
+    damageType: 'fire',
+    summaryEs:
+      'Reacción al recibir daño (salvación de DES mitad): llamas infernales infligen 2d10 de daño por fuego.',
+  },
+  'divine-smite': {
+    id: 'divine-smite',
+    nameEs: 'Castigo divino',
+    level: 1,
+    kind: 'auto_hit',
+    castingAction: 'bonus_action',
+    concentration: false,
+    baseDice: '2d8',
+    upcastDicePerLevel: '1d8',
+    damageType: 'radiant',
+    summaryEs:
+      'Acción adicional tras impactar cuerpo a cuerpo: inflige 2d8 de daño radiante adicional (+1d8 por nivel superior).',
+  },
+  'detect-magic': {
+    id: 'detect-magic',
+    nameEs: 'Detectar magia',
+    level: 1,
+    kind: 'utility',
+    concentration: true,
+    ritual: true,
+    summaryEs:
+      'Concentración / Ritual: percibís auras mágicas y sus escuelas a 30 pies durante 10 minutos.',
+  },
   'scorching-ray': {
     id: 'scorching-ray',
     nameEs: 'Rayo abrasador',
@@ -416,6 +531,7 @@ export const SpellFallbackMetaSchema = z.object({
   damageType: z.string().nullable().optional(),
   damageDice: z.string().nullable().optional(),
   saveAbility: AbilitySchema.optional(),
+  ritual: z.boolean().optional(),
 });
 
 export const ResolveCastSpellInputSchema = z
@@ -426,6 +542,7 @@ export const ResolveCastSpellInputSchema = z
     slotLevel: z.number().int().min(0).max(9).optional(),
     targetId: z.string().min(1).optional(),
     actionCost: CombatActionCostSchema.optional(),
+    asRitual: z.boolean().optional(),
     mode: RollModeSchema.optional(),
     declared: z
       .object({
@@ -454,6 +571,9 @@ export type CastSpellErrorCode =
   | 'TARGET_REQUIRED'
   | 'UNKNOWN_TARGET'
   | 'ALREADY_DEAD'
+  | 'IN_COMBAT'
+  | 'NOT_A_RITUAL'
+  | 'CANNOT_CAST_RITUAL'
   | 'WRONG_MODE'
   | 'DIE_OUT_OF_RANGE'
   | ActionEconomyErrorCode;
@@ -465,6 +585,7 @@ export type ResolveCastSpellResult =
       spellNameEs: string;
       spellLevel: number;
       slotLevelUsed: number;
+      castAsRitual?: boolean;
       kind: SpellResolutionKind;
       concentration: boolean;
       spellAttackBonus: number;
@@ -573,6 +694,7 @@ function resolveSpellSpec(
     baseDice: fallback.damageDice ?? undefined,
     damageType: fallback.damageType ?? undefined,
     cantripScales: fallback.level === 0,
+    ritual: fallback.ritual,
     summaryEs: `Conjuro SRD 5.2.1 (${fallback.nameEs}, nivel ${slotLevel ?? fallback.level}).`,
   };
 }
@@ -665,6 +787,45 @@ export function resolveCastSpell(
   }
 
   const activeCombat = state.combat?.active ? state.combat : null;
+  const castAsRitual = Boolean(input.asRitual);
+  if (castAsRitual) {
+    if (activeCombat) {
+      return {
+        ok: false,
+        code: 'IN_COMBAT',
+        messageEs: `No podés lanzar «${spec.nameEs}» como ritual en medio de un combate activo.`,
+      };
+    }
+    if (spec.level === 0 || !spec.ritual) {
+      return {
+        ok: false,
+        code: 'NOT_A_RITUAL',
+        messageEs: `«${spec.nameEs}» no tiene la etiqueta de Ritual.`,
+      };
+    }
+    const canRitualCast =
+      caster.classId === 'wizard' ||
+      caster.classId === 'cleric' ||
+      caster.classId === 'druid' ||
+      caster.classId === 'bard' ||
+      (caster.features ?? []).some((f) =>
+        [
+          'ritual_adept',
+          'wizard_spellcasting',
+          'cleric_spellcasting',
+          'druid_spellcasting',
+          'bard_spellcasting',
+        ].includes(f.id),
+      );
+    if (!canRitualCast) {
+      return {
+        ok: false,
+        code: 'CANNOT_CAST_RITUAL',
+        messageEs: `${caster.name} no posee el rasgo de lanzamiento ritual necesario.`,
+      };
+    }
+  }
+
   const actionCost: CombatActionCost =
     input.actionCost ?? spec.castingAction ?? 'action';
   const casterCombatantIdx = activeCombat
@@ -688,17 +849,40 @@ export function resolveCastSpell(
 
   let slotPoolBefore: { current: number; max: number } | undefined;
   let slotPoolAfter: { current: number; max: number } | undefined;
-  if (slotLevelUsed >= 1) {
-    const pool = caster.spellSlots[String(slotLevelUsed)];
-    if (!pool || pool.current < 1) {
-      return {
-        ok: false,
-        code: 'NO_SPELL_SLOTS',
-        messageEs: `${caster.name} no tiene espacios de conjuro de nivel ${slotLevelUsed} disponibles.`,
+  let freeFeatureUse:
+    | {
+        featureId: string;
+        before: number;
+        after: number;
+        max: number;
+        recharge: 'short' | 'long';
+      }
+    | undefined;
+  if (slotLevelUsed >= 1 && !castAsRitual) {
+    const favoredEnemyPool =
+      spec.id === 'hunters-mark' && slotLevelUsed === 1
+        ? caster.featureUses?.favored_enemy
+        : undefined;
+    if (favoredEnemyPool && favoredEnemyPool.current >= 1) {
+      freeFeatureUse = {
+        featureId: 'favored_enemy',
+        before: favoredEnemyPool.current,
+        after: favoredEnemyPool.current - 1,
+        max: favoredEnemyPool.max,
+        recharge: favoredEnemyPool.recharge,
       };
+    } else {
+      const pool = caster.spellSlots[String(slotLevelUsed)];
+      if (!pool || pool.current < 1) {
+        return {
+          ok: false,
+          code: 'NO_SPELL_SLOTS',
+          messageEs: `${caster.name} no tiene espacios de conjuro de nivel ${slotLevelUsed} disponibles.`,
+        };
+      }
+      slotPoolBefore = { ...pool };
+      slotPoolAfter = { current: pool.current - 1, max: pool.max };
     }
-    slotPoolBefore = { ...pool };
-    slotPoolAfter = { current: pool.current - 1, max: pool.max };
   }
 
   // Resolve target (character or combatant)
@@ -1133,7 +1317,18 @@ export function resolveCastSpell(
 
   // Apply damage/healing & build reversible stateDelta
   const stateDelta: GameStateDelta = {};
-  if (slotLevelUsed >= 1 && slotPoolBefore && slotPoolAfter) {
+  if (freeFeatureUse) {
+    stateDelta.featureUseChanges = [
+      {
+        actorId: caster.id,
+        featureId: freeFeatureUse.featureId,
+        before: freeFeatureUse.before,
+        after: freeFeatureUse.after,
+        max: freeFeatureUse.max,
+        recharge: freeFeatureUse.recharge,
+      },
+    ];
+  } else if (slotLevelUsed >= 1 && slotPoolBefore && slotPoolAfter) {
     stateDelta.spellSlotChanges = [
       {
         actorId: caster.id,
@@ -1442,7 +1637,8 @@ export function resolveCastSpell(
       spellId: spec.id,
       spellNameEs: spec.nameEs,
       spellLevel: spec.level,
-      slotLevelUsed,
+      slotLevelUsed: castAsRitual ? 0 : slotLevelUsed,
+      ...(castAsRitual ? { castAsRitual: true } : {}),
       kind: spec.kind,
       actionCost,
       concentration: spec.concentration,
@@ -1470,7 +1666,8 @@ export function resolveCastSpell(
     spellId: spec.id,
     spellNameEs: spec.nameEs,
     spellLevel: spec.level,
-    slotLevelUsed,
+    slotLevelUsed: castAsRitual ? 0 : slotLevelUsed,
+    ...(castAsRitual ? { castAsRitual: true } : {}),
     kind: spec.kind,
     concentration: spec.concentration,
     spellAttackBonus: stats.spellAttackBonus,

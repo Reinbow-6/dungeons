@@ -10,6 +10,7 @@ import {
 import { getAbilityModifier } from './modifiers.js';
 import {
   CLASS_PROGRESSION_SPECS,
+  type ClassComplexity,
   type ClassProgressionSpec,
 } from './progression.js';
 import {
@@ -51,50 +52,15 @@ export interface UpcomingClassSpec {
   id: string;
   nameEs: string;
   roleEs: string;
+  complexity: ClassComplexity;
   status: 'coming_soon';
 }
 
 /**
- * Remaining 6 SRD 5.2.1 classes surfaced in the UI under "NUEVAS CLASES PRÓXIMAMENTE".
+ * All 12 SRD 5.2.1 classes are now implemented in `CLASS_PROGRESSION_SPECS`.
+ * Kept empty for backwards compatibility with existing imports.
  */
-export const UPCOMING_CLASSES_ES: readonly UpcomingClassSpec[] = [
-  {
-    id: 'barbarian',
-    nameEs: 'Bárbaro',
-    roleEs: 'Combatiente furioso de primera línea (d12)',
-    status: 'coming_soon',
-  },
-  {
-    id: 'druid',
-    nameEs: 'Druida',
-    roleEs: 'Guardiana primordial y metamorfosis natural',
-    status: 'coming_soon',
-  },
-  {
-    id: 'monk',
-    nameEs: 'Monje',
-    roleEs: 'Artista marcial disciplinado sin armadura',
-    status: 'coming_soon',
-  },
-  {
-    id: 'paladin',
-    nameEs: 'Paladín',
-    roleEs: 'Caballero sagrado de juramento y castigo divino',
-    status: 'coming_soon',
-  },
-  {
-    id: 'sorcerer',
-    nameEs: 'Hechicero',
-    roleEs: 'Canalizador innato de magia metamágica',
-    status: 'coming_soon',
-  },
-  {
-    id: 'warlock',
-    nameEs: 'Brujo',
-    roleEs: 'Conjurador de pacto sobrenatural y magia breve',
-    status: 'coming_soon',
-  },
-];
+export const UPCOMING_CLASSES_ES: readonly UpcomingClassSpec[] = [];
 
 export const CORE_CLASS_SPECS: readonly ClassProgressionSpec[] = Object.values(
   CLASS_PROGRESSION_SPECS,
@@ -489,6 +455,8 @@ export interface ClassStartingKit {
   weaponId: StandardWeaponId;
   armorId: StandardArmorId | null;
   shield: boolean;
+  allowedStartingArmorIds: readonly StandardArmorId[];
+  allowsStartingShield: boolean;
   extraItems: readonly InventoryItem[];
   bonusGold: number;
   defaultSpells: readonly string[];
@@ -499,6 +467,8 @@ export const CLASS_STARTING_KITS: Record<CharacterClassId, ClassStartingKit> = {
     weaponId: 'longsword',
     armorId: 'chain-mail',
     shield: true,
+    allowedStartingArmorIds: ['chain-mail', 'leather', 'studded-leather'],
+    allowsStartingShield: true,
     extraItems: [
       { itemId: 'handaxe', name: 'Hacha de mano', quantity: 2, equipped: false },
     ],
@@ -509,17 +479,21 @@ export const CLASS_STARTING_KITS: Record<CharacterClassId, ClassStartingKit> = {
     weaponId: 'shortbow',
     armorId: 'leather',
     shield: false,
+    allowedStartingArmorIds: ['leather', 'studded-leather', 'scale-mail'],
+    allowsStartingShield: false,
     extraItems: [
       { itemId: 'shortsword', name: 'Espada corta', quantity: 1, equipped: true },
       { itemId: 'arrows-20', name: 'Carcaj con 20 flechas', quantity: 1 },
     ],
     bonusGold: 10,
-    defaultSpells: ['cure-wounds'],
+    defaultSpells: ['hunters-mark', 'cure-wounds'],
   },
   rogue: {
     weaponId: 'shortsword',
     armorId: 'leather',
     shield: false,
+    allowedStartingArmorIds: ['leather', 'studded-leather'],
+    allowsStartingShield: false,
     extraItems: [
       { itemId: 'dagger', name: 'Daga', quantity: 2, equipped: true },
       { itemId: 'thieves-tools', name: 'Herramientas de ladrón', quantity: 1 },
@@ -531,6 +505,8 @@ export const CLASS_STARTING_KITS: Record<CharacterClassId, ClassStartingKit> = {
     weaponId: 'mace',
     armorId: 'scale-mail',
     shield: true,
+    allowedStartingArmorIds: ['scale-mail', 'chain-shirt', 'leather'],
+    allowsStartingShield: true,
     extraItems: [
       { itemId: 'holy-symbol', name: 'Símbolo sagrado', quantity: 1 },
     ],
@@ -548,6 +524,8 @@ export const CLASS_STARTING_KITS: Record<CharacterClassId, ClassStartingKit> = {
     weaponId: 'quarterstaff',
     armorId: null,
     shield: false,
+    allowedStartingArmorIds: [],
+    allowsStartingShield: false,
     extraItems: [
       { itemId: 'spellbook', name: 'Libro de conjuros', quantity: 1 },
       { itemId: 'component-pouch', name: 'Bolsa de componentes', quantity: 1 },
@@ -566,6 +544,8 @@ export const CLASS_STARTING_KITS: Record<CharacterClassId, ClassStartingKit> = {
     weaponId: 'rapier',
     armorId: 'leather',
     shield: false,
+    allowedStartingArmorIds: ['leather', 'studded-leather'],
+    allowsStartingShield: false,
     extraItems: [
       { itemId: 'dagger', name: 'Daga', quantity: 1, equipped: true },
     ],
@@ -578,6 +558,177 @@ export const CLASS_STARTING_KITS: Record<CharacterClassId, ClassStartingKit> = {
       'thunderwave',
     ],
   },
+  barbarian: {
+    weaponId: 'greataxe',
+    armorId: null,
+    shield: false,
+    allowedStartingArmorIds: [],
+    allowsStartingShield: false,
+    extraItems: [
+      { itemId: 'handaxe', name: 'Hacha de mano', quantity: 4, equipped: false },
+    ],
+    bonusGold: 15,
+    defaultSpells: [],
+  },
+  druid: {
+    weaponId: 'quarterstaff',
+    armorId: 'leather',
+    shield: true,
+    allowedStartingArmorIds: ['leather', 'studded-leather'],
+    allowsStartingShield: true,
+    extraItems: [
+      { itemId: 'druidic-focus', name: 'Foco druídico', quantity: 1 },
+    ],
+    bonusGold: 9,
+    defaultSpells: [
+      'produce-flame',
+      'guidance',
+      'cure-wounds',
+      'entangle',
+      'healing-word',
+      'faerie-fire',
+    ],
+  },
+  monk: {
+    weaponId: 'spear',
+    armorId: null,
+    shield: false,
+    allowedStartingArmorIds: [],
+    allowsStartingShield: false,
+    extraItems: [
+      { itemId: 'dagger', name: 'Daga', quantity: 5, equipped: false },
+    ],
+    bonusGold: 11,
+    defaultSpells: [],
+  },
+  paladin: {
+    weaponId: 'longsword',
+    armorId: 'chain-mail',
+    shield: true,
+    allowedStartingArmorIds: ['chain-mail', 'scale-mail', 'leather'],
+    allowsStartingShield: true,
+    extraItems: [
+      { itemId: 'holy-symbol', name: 'Símbolo sagrado', quantity: 1 },
+    ],
+    bonusGold: 9,
+    defaultSpells: ['bless', 'cure-wounds'],
+  },
+  sorcerer: {
+    weaponId: 'quarterstaff',
+    armorId: null,
+    shield: false,
+    allowedStartingArmorIds: [],
+    allowsStartingShield: false,
+    extraItems: [
+      { itemId: 'dagger', name: 'Daga', quantity: 2, equipped: false },
+      { itemId: 'arcane-focus', name: 'Foco arcano', quantity: 1 },
+    ],
+    bonusGold: 28,
+    defaultSpells: [
+      'fire-bolt',
+      'ray-of-frost',
+      'chill-touch',
+      'prestidigitation',
+      'burning-hands',
+      'shield',
+    ],
+  },
+  warlock: {
+    weaponId: 'quarterstaff',
+    armorId: 'leather',
+    shield: false,
+    allowedStartingArmorIds: ['leather', 'studded-leather'],
+    allowsStartingShield: false,
+    extraItems: [
+      { itemId: 'dagger', name: 'Daga', quantity: 2, equipped: false },
+      { itemId: 'arcane-focus', name: 'Foco arcano', quantity: 1 },
+    ],
+    bonusGold: 15,
+    defaultSpells: ['eldritch-blast', 'chill-touch', 'hex', 'hellish-rebuke'],
+  },
+};
+
+export const FightingStyleIdSchema = z.enum([
+  'defense',
+  'dueling',
+  'archery',
+  'great_weapon',
+]);
+export type FightingStyleId = z.infer<typeof FightingStyleIdSchema>;
+
+export const FIGHTING_STYLE_SPECS: Record<
+  FightingStyleId,
+  { id: FightingStyleId; nameEs: string; descriptionEs: string }
+> = {
+  defense: {
+    id: 'defense',
+    nameEs: 'Defensa',
+    descriptionEs: '+1 a tu CA mientras lleves armadura equipada.',
+  },
+  dueling: {
+    id: 'dueling',
+    nameEs: 'Duelista',
+    descriptionEs: '+2 al daño con armas cuerpo a cuerpo a una mano.',
+  },
+  archery: {
+    id: 'archery',
+    nameEs: 'Tiro con arco',
+    descriptionEs: '+2 a las tiradas de ataque con armas a distancia.',
+  },
+  great_weapon: {
+    id: 'great_weapon',
+    nameEs: 'Armas a dos manos',
+    descriptionEs:
+      'En armas pesadas (Espadón / Hacha grande), los 1 y 2 en dados de daño cuentan como 3.',
+  },
+};
+
+export const DivineOrderIdSchema = z.enum(['protector', 'thaumaturge']);
+export type DivineOrderId = z.infer<typeof DivineOrderIdSchema>;
+
+export const DIVINE_ORDER_SPECS: Record<
+  DivineOrderId,
+  { id: DivineOrderId; nameEs: string; descriptionEs: string }
+> = {
+  protector: {
+    id: 'protector',
+    nameEs: 'Protector',
+    descriptionEs:
+      'Competencia con armaduras pesadas y armas marciales para sostener el frente.',
+  },
+  thaumaturge: {
+    id: 'thaumaturge',
+    nameEs: 'Taumaturgo',
+    descriptionEs:
+      'Conocés 1 truco adicional (Taumaturgia por defecto) y sumás tu mod. de Sabiduría (mín. +1) a Arcanos y Religión.',
+  },
+};
+
+export const HighElfCantripIdSchema = z.enum([
+  'fire-bolt',
+  'ray-of-frost',
+  'prestidigitation',
+  'chill-touch',
+]);
+export type HighElfCantripId = z.infer<typeof HighElfCantripIdSchema>;
+
+export const WEAPON_MASTERY_BY_WEAPON: Record<StandardWeaponId, string> = {
+  longsword: 'Socavar',
+  greataxe: 'Hender',
+  greatsword: 'Rozar',
+  battleaxe: 'Derribar',
+  shortsword: 'Vexar',
+  rapier: 'Vexar',
+  dagger: 'Mellar',
+  handaxe: 'Vexar',
+  mace: 'Socavar',
+  quarterstaff: 'Derribar',
+  spear: 'Socavar',
+  shortbow: 'Vexar',
+  longbow: 'Ralentizar',
+  'light-crossbow': 'Ralentizar',
+  torch: 'Quemar',
+  unarmed: 'Empujar',
 };
 
 export interface PointBuyValidationResult {
@@ -742,6 +893,10 @@ export const CustomCharacterInputSchema = z
     startingArmorId: z.string().min(1).nullable().optional(),
     shieldEquipped: z.boolean().optional(),
     knownSpells: z.array(z.string().min(1)).optional(),
+    fightingStyleId: FightingStyleIdSchema.optional(),
+    weaponMasteries: z.array(StandardWeaponIdSchema).optional(),
+    divineOrder: DivineOrderIdSchema.optional(),
+    highElfCantrip: HighElfCantripIdSchema.optional(),
   })
   .strict();
 export type CustomCharacterInput = z.infer<typeof CustomCharacterInputSchema>;
@@ -915,12 +1070,28 @@ export function buildCustomCharacter(
     }
   }
 
-  // 4. Starting equipment & AC calculation
+  // 4. Starting equipment & level-1 class/species choices
   const kit = CLASS_STARTING_KITS[input.classId];
   const weaponId = input.startingWeaponId ?? kit.weaponId;
   const armorIdRaw =
     input.startingArmorId !== undefined ? input.startingArmorId : kit.armorId;
   const shieldEquipped = input.shieldEquipped ?? kit.shield;
+  const divineOrder: DivineOrderId | undefined =
+    input.classId === 'cleric' ? (input.divineOrder ?? 'protector') : undefined;
+  const fightingStyleId: FightingStyleId | undefined =
+    input.classId === 'fighter'
+      ? (input.fightingStyleId ?? 'dueling')
+      : undefined;
+
+  const effectiveArmorProficiencies =
+    divineOrder === 'protector' && !classSpec.armorProficiencies.includes('heavy')
+      ? [...classSpec.armorProficiencies, 'heavy' as const]
+      : classSpec.armorProficiencies;
+  const effectiveAllowedArmorIds: readonly StandardArmorId[] =
+    divineOrder === 'protector' &&
+    !kit.allowedStartingArmorIds.includes('chain-mail')
+      ? [...kit.allowedStartingArmorIds, 'chain-mail']
+      : kit.allowedStartingArmorIds;
 
   let equippedArmorId: StandardArmorId | null = null;
   if (armorIdRaw !== null) {
@@ -935,7 +1106,7 @@ export function buildCustomCharacter(
     const armorSpec = STANDARD_ARMORS[normalizedArmor];
     if (
       armorSpec.category !== 'shield' &&
-      !classSpec.armorProficiencies.includes(armorSpec.category)
+      !effectiveArmorProficiencies.includes(armorSpec.category)
     ) {
       return {
         ok: false,
@@ -943,15 +1114,63 @@ export function buildCustomCharacter(
         messageEs: `La clase ${classSpec.nameEs} no tiene competencia con "${armorSpec.nameEs}".`,
       };
     }
+    if (!effectiveAllowedArmorIds.includes(normalizedArmor)) {
+      return {
+        ok: false,
+        code: 'INVALID_EQUIPMENT',
+        messageEs: `"${armorSpec.nameEs}" no forma parte del equipo inicial legal de ${classSpec.nameEs} a nivel 1.`,
+      };
+    }
     equippedArmorId = normalizedArmor;
   }
 
-  if (shieldEquipped && !classSpec.armorProficiencies.includes('shield')) {
+  if (
+    shieldEquipped &&
+    (!effectiveArmorProficiencies.includes('shield') || !kit.allowsStartingShield)
+  ) {
     return {
       ok: false,
       code: 'INVALID_EQUIPMENT',
-      messageEs: `La clase ${classSpec.nameEs} no tiene competencia con escudos.`,
+      messageEs: !effectiveArmorProficiencies.includes('shield')
+        ? `La clase ${classSpec.nameEs} no tiene competencia con escudos.`
+        : `El paquete inicial de ${classSpec.nameEs} a nivel 1 no incluye escudo (podés comprarlo luego en tienda).`,
     };
+  }
+
+  const maxWeaponMasteries =
+    input.classId === 'fighter'
+      ? 3
+      : input.classId === 'barbarian' || input.classId === 'paladin'
+        ? 2
+        : 0;
+  let weaponMasteries: StandardWeaponId[] | undefined;
+  if (input.weaponMasteries && input.weaponMasteries.length > 0) {
+    if (maxWeaponMasteries === 0) {
+      return {
+        ok: false,
+        code: 'INVALID_INPUT',
+        messageEs: `La clase ${classSpec.nameEs} no obtiene Maestría con armas en nivel 1.`,
+      };
+    }
+    const uniqueMasteries = Array.from(new Set(input.weaponMasteries));
+    if (uniqueMasteries.length > maxWeaponMasteries) {
+      return {
+        ok: false,
+        code: 'INVALID_INPUT',
+        messageEs: `${classSpec.nameEs} domina hasta ${maxWeaponMasteries} maestrías con armas en nivel 1.`,
+      };
+    }
+    weaponMasteries = uniqueMasteries;
+  } else if (maxWeaponMasteries > 0) {
+    const defaults: StandardWeaponId[] = [
+      weaponId,
+      ...(input.classId === 'fighter'
+        ? (['handaxe', 'shortbow', 'longsword'] as const)
+        : input.classId === 'barbarian'
+          ? (['handaxe', 'greataxe'] as const)
+          : (['shortsword', 'mace'] as const)),
+    ];
+    weaponMasteries = Array.from(new Set(defaults)).slice(0, maxWeaponMasteries);
   }
 
   const inventory: InventoryItem[] = [];
@@ -999,14 +1218,7 @@ export function buildCustomCharacter(
     });
   }
 
-  const ac = computeCharacterAc({
-    abilities,
-    inventory,
-    equippedArmorId,
-    shieldEquipped,
-  });
-
-  // 5. Level-1 HP, hit dice, spell slots, features, starting gold (integer po)
+  // 5. Level-1 HP, hit dice, spell slots, features, AC, starting gold (integer po)
   const hitDieSides = Number(classSpec.hitDie.slice(1));
   const conMod = getAbilityModifier(abilities.con);
   const hpMax = Math.max(
@@ -1022,31 +1234,127 @@ export function buildCustomCharacter(
     ]),
   );
 
-  const knownSpells = classSpec.spellcastingAbility
-    ? Array.from(
-        new Set(
-          input.knownSpells && input.knownSpells.length > 0
-            ? input.knownSpells.map((s) => s.trim().toLowerCase())
-            : [...kit.defaultSpells],
-        ),
-      )
-    : undefined;
+  const baseClassSpells = classSpec.spellcastingAbility
+    ? input.knownSpells && input.knownSpells.length > 0
+      ? input.knownSpells.map((s) => s.trim().toLowerCase())
+      : [
+          ...kit.defaultSpells,
+          ...(divineOrder === 'thaumaturge' ? ['thaumaturgy'] : []),
+        ]
+    : [];
+  const racialSpells: string[] = [
+    ...(input.speciesId === 'high_elf'
+      ? [input.highElfCantrip ?? 'fire-bolt']
+      : []),
+    ...(input.speciesId === 'tiefling' ? ['thaumaturgy'] : []),
+  ];
+  const mergedSpellList = [
+    ...(input.classId === 'ranger' ? ['hunters-mark'] : []),
+    ...baseClassSpells,
+    ...racialSpells,
+  ];
+  const knownSpells =
+    mergedSpellList.length > 0 ? Array.from(new Set(mergedSpellList)) : undefined;
+  const effectiveSpellcastingAbility: Ability | undefined =
+    classSpec.spellcastingAbility ??
+    (input.speciesId === 'high_elf'
+      ? 'int'
+      : input.speciesId === 'tiefling'
+        ? 'cha'
+        : undefined);
+
+  const chaMod = getAbilityModifier(abilities.cha);
+  const featureUses: NonNullable<Character['featureUses']> = {
+    ...(input.classId === 'ranger'
+      ? { favored_enemy: { current: 2, max: 2, recharge: 'long' as const } }
+      : input.classId === 'fighter'
+        ? { second_wind: { current: 2, max: 2, recharge: 'short' as const } }
+        : input.classId === 'bard'
+          ? {
+              bardic_inspiration: {
+                current: Math.max(1, chaMod),
+                max: Math.max(1, chaMod),
+                recharge: 'long' as const,
+              },
+            }
+          : input.classId === 'wizard'
+            ? { arcane_recovery: { current: 1, max: 1, recharge: 'long' as const } }
+            : input.classId === 'barbarian'
+              ? { rage: { current: 2, max: 2, recharge: 'long' as const } }
+              : input.classId === 'paladin'
+                ? { lay_on_hands: { current: 5, max: 5, recharge: 'long' as const } }
+                : input.classId === 'sorcerer'
+                  ? { innate_sorcery: { current: 2, max: 2, recharge: 'long' as const } }
+                  : {}),
+    ...(input.speciesId === 'dragonborn'
+      ? { breath_weapon: { current: 2, max: 2, recharge: 'long' as const } }
+      : {}),
+  };
+  const hasFeatureUses = Object.keys(featureUses).length > 0;
 
   const features: CharacterFeature[] = [
-    ...(classSpec.featuresByLevel[1] ?? []).map((f) => ({
-      id: f.id,
-      nameEs: f.nameEs,
-      source: 'class' as const,
-      level: 1,
-      descriptionEs: f.descriptionEs,
-    })),
-    ...speciesSpec.traits.map((t) => ({
-      id: t.id,
-      nameEs: t.nameEs,
-      source: 'species' as const,
-      level: 1,
-      descriptionEs: t.descriptionEs,
-    })),
+    ...(classSpec.featuresByLevel[1] ?? []).map((f) => {
+      if (f.id === 'fighting_style' && fightingStyleId) {
+        const styleSpec = FIGHTING_STYLE_SPECS[fightingStyleId];
+        return {
+          id: `fighting_style:${styleSpec.id}`,
+          nameEs: `Estilo de combate: ${styleSpec.nameEs}`,
+          source: 'class' as const,
+          level: 1,
+          descriptionEs: styleSpec.descriptionEs,
+        };
+      }
+      if (f.id === 'divine_order' && divineOrder) {
+        const orderSpec = DIVINE_ORDER_SPECS[divineOrder];
+        return {
+          id: `divine_order:${orderSpec.id}`,
+          nameEs: `Orden divina: ${orderSpec.nameEs}`,
+          source: 'class' as const,
+          level: 1,
+          descriptionEs: orderSpec.descriptionEs,
+        };
+      }
+      if (f.id === 'weapon_mastery' && weaponMasteries) {
+        const summary = weaponMasteries
+          .map(
+            (w) =>
+              `${STANDARD_SHOP_ITEMS[w]?.nameEs ?? w} (${WEAPON_MASTERY_BY_WEAPON[w]})`,
+          )
+          .join(', ');
+        return {
+          id: f.id,
+          nameEs: f.nameEs,
+          source: 'class' as const,
+          level: 1,
+          descriptionEs: `Dominás las maestrías: ${summary}.`,
+        };
+      }
+      return {
+        id: f.id,
+        nameEs: f.nameEs,
+        source: 'class' as const,
+        level: 1,
+        descriptionEs: f.descriptionEs,
+      };
+    }),
+    ...speciesSpec.traits.map((t) => {
+      if (t.id === 'high_elf_cantrip' && input.highElfCantrip) {
+        return {
+          id: t.id,
+          nameEs: t.nameEs,
+          source: 'species' as const,
+          level: 1,
+          descriptionEs: `Truco innato elegido: ${input.highElfCantrip} (aptitud INT).`,
+        };
+      }
+      return {
+        id: t.id,
+        nameEs: t.nameEs,
+        source: 'species' as const,
+        level: 1,
+        descriptionEs: t.descriptionEs,
+      };
+    }),
     ...(backgroundSpec
       ? [
           {
@@ -1059,6 +1367,15 @@ export function buildCustomCharacter(
         ]
       : []),
   ];
+
+  const ac = computeCharacterAc({
+    abilities,
+    inventory,
+    equippedArmorId,
+    shieldEquipped,
+    classId: classSpec.id,
+    features,
+  });
 
   const startingGold = (backgroundSpec?.startingGold ?? 10) + kit.bonusGold;
 
@@ -1090,8 +1407,8 @@ export function buildCustomCharacter(
     equippedArmorId,
     shieldEquipped,
     spellSlots,
-    ...(classSpec.spellcastingAbility
-      ? { spellcastingAbility: classSpec.spellcastingAbility }
+    ...(effectiveSpellcastingAbility
+      ? { spellcastingAbility: effectiveSpellcastingAbility }
       : {}),
     ...(knownSpells ? { knownSpells } : {}),
     hitDice: {
@@ -1104,6 +1421,8 @@ export function buildCustomCharacter(
       ? { resistances: [...speciesSpec.resistances] }
       : {}),
     features,
+    ...(hasFeatureUses ? { featureUses } : {}),
+    ...(weaponMasteries ? { weaponMasteries } : {}),
     authority: createDefaultAuthority(mode),
     rollAuthority: mode === 'hybrid' ? 'player-declared' : 'engine-rolled',
   };

@@ -101,11 +101,17 @@ describe('SRD 5.2.1 Progression, XP, Feats & Level-Up', () => {
     expect(getXpForCr(5)).toBe(1800);
 
     expect(Object.keys(CLASS_PROGRESSION_SPECS).sort()).toEqual([
+      'barbarian',
       'bard',
       'cleric',
+      'druid',
       'fighter',
+      'monk',
+      'paladin',
       'ranger',
       'rogue',
+      'sorcerer',
+      'warlock',
       'wizard',
     ]);
     expect(CLASS_PROGRESSION_SPECS.wizard.spellSlotsByLevel[5]).toEqual({
