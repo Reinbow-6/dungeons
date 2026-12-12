@@ -98,9 +98,9 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 - **Cierre (2026-12-12):** `supabase-store.ts` ahora persiste el `id` provisto
   (`onConflictDoNothing().returning()` + fallback sin id si ese UUID ya existe, para no pisar un
   mensaje revertido ni romper con un id ajeno). Aserción de contrato agregada en
-  `supabase-store-contract.test.ts` (`message.id === msgId`). Verificado: contrato **2/2 con
-  Postgres real**, `pnpm typecheck`, `pnpm test` (192 passed / 1 skipped) y `eslint --max-warnings 0`
-  en verde.
+  `supabase-store-contract.test.ts` (`message.id === msgId`). Verificado en `main`: contrato **2/2 con
+  Postgres real** vía `.env.local`, `pnpm test` **193/193**, `pnpm typecheck`,
+  `eslint --max-warnings 0` y `next build` en verde.
 
 ---
 
@@ -377,7 +377,7 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 3. **Retirados por ahora:** `BUG-05` (sin reproducir) y `FEA-03` (idea aún en desarrollo).
 4. **PACK:** `readAloudEs` se toma **solo** de los párrafos que el módulo marca como lectura. Si una escena no tiene caja, el campo se omite; no se deriva del resumen (decisión de producto, 2026-12-10).
 5. **PACK:** el pack se compila por capítulo (M2), no en un monolito con destilado: el destilado comprimía dos veces y perdía las cajas y las compuertas.
-6. **Verificación con Postgres:** `apps/web/tests/supabase-store-contract.test.ts` se ejecuta **con `DATABASE_URL`** (tomada de `apps/web/.env.local`) antes de cerrar una tanda — **sólo ese archivo**: el resto de la suite asume `InMemoryGameStore` y con Postgres real falla en masa por diseño. Sin esa variable el bloque de contrato se saltea en silencio — así se ocultaron dos fallos reales de `SupabaseGameStore` (AUD-05 y BUG-07).
+6. **Verificación con Postgres:** `apps/web/tests/supabase-store-contract.test.ts` resuelve `DATABASE_URL` **solo desde `apps/web/.env.local`** (no hace falta exportarla) y se corre antes de cerrar una tanda — **sólo ese archivo**: el resto de la suite asume `InMemoryGameStore` y, si `DATABASE_URL` está exportada en el entorno, falla en masa. Sin `.env.local` el bloque de contrato se saltea en silencio — así se ocultaron dos fallos reales de `SupabaseGameStore` (AUD-05 y BUG-07).
 
 ## Descartado / no hacer (para no volver a discutirlo)
 
