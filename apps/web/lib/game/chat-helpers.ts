@@ -106,7 +106,7 @@ export function buildSeqMapFromApiMessages(
 const SIDEBAR_PREFS_STORAGE_KEY = "dungeons:sidebar-prefs:v1";
 const SIDEBAR_PREFS_CHANGED_EVENT = "dungeons:sidebar-prefs-changed";
 
-export type WorkspaceSurface = "ficha" | "diario" | "tablero";
+export type WorkspaceSurface = "ficha" | "diario" | "registro" | "tablero";
 
 export const RIGHT_SIDEBAR_MIN_WIDTH = 320;
 export const RIGHT_SIDEBAR_MAX_WIDTH = 720;
@@ -163,6 +163,7 @@ function normalizeSidebarPrefs(raw: unknown): SidebarPrefs {
   const rightSurface: WorkspaceSurface | null =
     obj.rightSurface === "ficha" ||
     obj.rightSurface === "diario" ||
+    obj.rightSurface === "registro" ||
     obj.rightSurface === "tablero"
       ? obj.rightSurface
       : obj.rightSurface === null

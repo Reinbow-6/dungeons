@@ -211,9 +211,17 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     const html = renderToStaticMarkup(
       React.createElement(DiceRollCard, { part: cardPart }),
     );
-    expect(html).toContain("Conjuro · Descarga de fuego");
-    expect(html).toContain("Impacto · 7 daño");
-    expect(html).toContain("Daño: 7");
+    // Contrato de la tarjeta rediseñada: chip de categoría + título serif sin
+    // prefijo, badge MANUAL (parte híbrida) y daño estructurado en fila propia.
+    expect(html).toContain("MAGIA");
+    expect(html).toContain("Descarga de fuego");
+    expect(html).not.toContain("Conjuro ·");
+    expect(html).toContain("MANUAL");
+    expect(html).toContain("CA 14");
+    expect(html).toContain("Impacto");
+    expect(html).toContain(">7</span>");
+    expect(html).toContain("fire");
+    expect(html).toContain("→ Lobo Terrible #3");
 
     const outcome = extractTurnOutcomeSummary({
       id: "m-spell",

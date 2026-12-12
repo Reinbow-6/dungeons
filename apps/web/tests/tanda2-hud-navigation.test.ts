@@ -22,6 +22,7 @@ import {
   CombatStartBanner,
   findNextCombatantIndex,
 } from "@/components/game/combat-ribbon";
+import { CombatTracker } from "@/components/game/combat-tracker";
 import { DieIcon, parseDieType } from "@/components/game/die-icon";
 import { EventLog } from "@/components/game/event-log";
 import {
@@ -325,7 +326,7 @@ describe("HUD-02: CombatRibbon y CombatStartBanner", () => {
     ],
   };
 
-  it("keeps fixed initiative order, marks active and next living combatant, and exposes enemy HP + Pasar turno", () => {
+  it("muestra ronda, turno activo y siguiente viviente, sin duplicar el riel del panel", () => {
     expect(findNextCombatantIndex(combat)).toBe(3); // skips defeated index 2
 
     const html = renderToStaticMarkup(
@@ -336,19 +337,52 @@ describe("HUD-02: CombatRibbon y CombatStartBanner", () => {
       }),
     );
 
-    const kaelPos = html.indexOf("Kael");
-    const gob1Pos = html.indexOf("Goblin explorador");
-    const gob2Pos = html.indexOf("Goblin caído");
-    const miroPos = html.indexOf("Miro");
+    expect(html).toContain('aria-label="Estado del combate"');
+    expect(html).toContain("Ronda 2");
+    expect(html).toContain("Turno de");
+
+    // Activo (enemigo) y siguiente (salta al caído) con sus anclas de datos
+    expect(html).toContain(
+      'data-combatant-id="enemy_goblin_1" data-combatant-state="active"',
+    );
+    expect(html).toContain(
+      'data-combatant-id="pc_miro" data-combatant-state="next"',
+    );
+    expect(html.indexOf("Goblin explorador")).toBeLessThan(
+      html.indexOf("Miro"),
+    );
+
+    // La franja ya no duplica el riel del panel: sin HP ni cola de espera
+    expect(html).not.toContain("4/7");
+    expect(html).not.toContain("Goblin caído");
+    expect(html).not.toContain("Kael");
+
+    expect(html).toContain("Pasar turno");
+    expect(html).toContain("escribiendo…");
+  });
+
+  it("CombatTracker del panel conserva el orden fijo, el HP y Ronda", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CombatTracker, {
+        combat,
+        onNextTurn: () => {},
+      }),
+    );
+
+    // El orden se compara dentro de la lista: la caja "Turno actual" del
+    // tracker muestra al activo antes, así que se usa la última aparición.
+    const kaelPos = html.lastIndexOf("Kael");
+    const gob1Pos = html.lastIndexOf("Goblin explorador");
+    const gob2Pos = html.lastIndexOf("Goblin caído");
+    const miroPos = html.lastIndexOf("Miro");
+    expect(kaelPos).toBeGreaterThanOrEqual(0);
     expect(kaelPos).toBeLessThan(gob1Pos);
     expect(gob1Pos).toBeLessThan(gob2Pos);
     expect(gob2Pos).toBeLessThan(miroPos);
 
-    expect(html).toContain('data-combatant-id="enemy_goblin_1" data-combatant-state="active"');
-    expect(html).toContain('data-combatant-id="pc_miro" data-combatant-state="next"');
-    expect(html).toContain("4/7");
+    expect(html).toContain("4/7 PG");
+    expect(html).toContain("Ronda 2");
     expect(html).toContain("Pasar turno");
-    expect(html).toContain("escribiendo…");
   });
 
   it("renders inline Comenzó el combate banner", () => {

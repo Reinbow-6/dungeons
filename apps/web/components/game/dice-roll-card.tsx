@@ -1,10 +1,24 @@
 "use client";
 
 import { spellDisplayName } from "@dungeons/srd";
-import { CheckCircle2Icon, XCircleIcon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  SkullIcon,
+  SparklesIcon,
+  XCircleIcon,
+} from "lucide-react";
 
 import type { ModifierBreakdownItem } from "@/agent/types";
-import { DieIcon } from "@/components/game/die-icon";
+import {
+  ElderberryIcon,
+  elderberryIconUrl,
+  hasElderberrySpellIcon,
+} from "@/components/game/elderberry-icon";
+import {
+  DieIcon,
+  parseDieType,
+  type DieType,
+} from "@/components/game/die-icon";
 import { cn } from "@/lib/utils";
 import type { ChatMessagePart, DmToolPart } from "@/tools";
 
@@ -72,8 +86,40 @@ function formatMod(mod: number): string {
   return mod >= 0 ? `+ ${mod}` : `- ${Math.abs(mod)}`;
 }
 
+/** Glifo del chip de categoría: dado propio, silueta Elderberry o lucide. */
+type CategoryGlyph =
+  | { kind: "die"; die: DieType }
+  | { kind: "elderberry"; name: string }
+  | { kind: "sparkles" }
+  | { kind: "skull" };
+
+interface RollCategory {
+  label: string;
+  glyphs: CategoryGlyph[];
+}
+
+interface DamageViewModel {
+  applied: number;
+  type?: string;
+  rolls: number[];
+  expression?: string;
+  target?: string;
+}
+
+interface HealingViewModel {
+  applied: number;
+  target?: string;
+}
+
+interface DeathSavesViewModel {
+  successes: number;
+  failures: number;
+  stable: boolean;
+}
+
 interface RollViewModel {
   title: string;
+  category: RollCategory;
   dcText?: string;
   isHybrid?: boolean;
   rolls: number[];
@@ -83,8 +129,32 @@ interface RollViewModel {
   total: number;
   success: boolean;
   statusLabel: string;
-  damageSummary?: string;
+  damage?: DamageViewModel;
+  healing?: HealingViewModel;
+  deathSaves?: DeathSavesViewModel;
   clues?: Array<{ id: string; titleEs: string }>;
+}
+
+const D20_GLYPH: CategoryGlyph = { kind: "die", die: "d20" };
+
+/**
+ * Dado de la fila de daño: el tipo que declara la expresión (`1d8+3` → d8) y,
+ * sin expresión en el payload (ataques y conjuros declarados no la traen), d8
+ * como convención de dado de daño.
+ */
+function parseDamageDieType(expression?: string): DieType {
+  return expression ? parseDieType(expression) : "d8";
+}
+
+/** Chip de DAÑO: silueta Elderberry del tipo si existe; si no, la cara del dado. */
+function damageGlyphs(
+  damageType?: string,
+  expression?: string,
+): CategoryGlyph[] {
+  if (damageType && elderberryIconUrl(damageType)) {
+    return [{ kind: "elderberry", name: damageType }];
+  }
+  return [{ kind: "die", die: parseDamageDieType(expression) }];
 }
 
 function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
@@ -98,7 +168,8 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
       const isCrit = nat === 20;
       const isFumble = nat === 1;
       return {
-        title: `Tirada · ${labelSkill(out.skill ?? part.input?.skill)}`,
+        title: labelSkill(out.skill ?? part.input?.skill),
+        category: { label: "HABILIDAD", glyphs: [D20_GLYPH] },
         dcText: out.dc !== undefined ? `CD ${out.dc}` : undefined,
         rolls: out.rolls ?? (nat !== null ? [nat] : []),
         naturalRoll: nat,
@@ -120,9 +191,10 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
       const out = part.output;
       if (!out.ok || out.total === undefined) return null;
       const nat = out.naturalRoll ?? null;
-      const ability = (out.ability ?? part.input?.ability ?? "").toUpperCase();
+      const ability = out.ability ?? part.input?.ability;
       return {
-        title: `Salvación (${ability || "FÍS"})`,
+        title: ability ? labelSkill(ability) : "Salvación",
+        category: { label: "SALVACIÓN", glyphs: [D20_GLYPH] },
         dcText: out.dc !== undefined ? `CD ${out.dc}` : undefined,
         rolls: out.rolls ?? (nat !== null ? [nat] : []),
         naturalRoll: nat,
@@ -137,47 +209,74 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
     case "tool-declare_check": {
       const out = part.output;
       if (out.ok === false) return null;
-      const isInvestigate = out.purpose === "investigate";
-      const isSave = out.purpose === "save";
-      const isAttack = out.purpose === "attack";
-      const isSpell = out.purpose === "spell";
-      const isInitiative = out.purpose === "initiative";
-      const isDamage = out.purpose === "damage";
-      const isDeathSave = out.purpose === "death_save";
-      const isShortRest = out.purpose === "short_rest";
+      const purpose = out.purpose ?? "check";
+      const isInvestigate = purpose === "investigate";
+      const isSave = purpose === "save";
+      const isAttack = purpose === "attack";
+      const isSpell = purpose === "spell";
+      const isInitiative = purpose === "initiative";
+      const isDamage = purpose === "damage";
+      const isDeathSave = purpose === "death_save";
+      const isShortRest = purpose === "short_rest";
       const clueCount = out.unlockedClues?.length ?? 0;
+      const spellSlug = part.input?.spellId ?? out.skill;
       const spellTitle =
         out.spellNameEs ?? out.attackNameEs ?? spellDisplayName(out.skill);
       const hasDamage =
         out.damageApplied !== undefined && out.damageApplied > 0;
       const hasHealing =
         out.healingApplied !== undefined && out.healingApplied > 0;
-      const damageSummary = hasDamage
-        ? `Daño: ${out.damageApplied}${out.damageType ? ` (${out.damageType})` : ""}${out.damageRolls?.length ? ` [${out.damageRolls.join(" + ")}]` : ""}${out.targetName ? ` → ${out.targetName}` : ""}`
-        : hasHealing
-          ? `Curación: +${out.healingApplied} PG${out.targetName ? ` → ${out.targetName}` : ""}`
-          : undefined;
-      const hideD20Formula =
-        (isDamage || isShortRest || (isSpell && out.naturalRoll === 0)) &&
-        out.naturalRoll === 0;
+      // Daño puro y descanso corto no tiran d20: sin cara de dado en el cuerpo
+      // (los dados reales viven en la fila de daño / en el estado).
+      const hideFace =
+        isDamage || isShortRest || (isSpell && out.naturalRoll === 0);
+
+      let title: string;
+      let category: RollCategory;
+      if (isAttack) {
+        const glyphs: CategoryGlyph[] = [D20_GLYPH];
+        if (out.damageType && elderberryIconUrl(out.damageType)) {
+          glyphs.push({ kind: "elderberry", name: out.damageType });
+        }
+        title = out.attackNameEs ?? out.skill;
+        category = { label: "ATAQUE", glyphs };
+      } else if (isSpell) {
+        title = spellTitle;
+        category = {
+          label: "MAGIA",
+          glyphs: hasElderberrySpellIcon(spellSlug)
+            ? [{ kind: "elderberry", name: spellSlug }]
+            : [{ kind: "sparkles" }],
+        };
+      } else if (isSave) {
+        title = labelSkill(out.skill);
+        category = { label: "SALVACIÓN", glyphs: [D20_GLYPH] };
+      } else if (isInvestigate) {
+        title = labelSkill(out.skill);
+        category = { label: "INVESTIGACIÓN", glyphs: [D20_GLYPH] };
+      } else if (isInitiative) {
+        title = "Iniciativa";
+        category = { label: "INICIATIVA", glyphs: [D20_GLYPH] };
+      } else if (isDamage) {
+        title = out.targetName ?? "Daño";
+        category = {
+          label: "DAÑO",
+          glyphs: damageGlyphs(out.damageType, out.diceExpression),
+        };
+      } else if (isDeathSave) {
+        title = "Salvación de muerte";
+        category = { label: "MUERTE", glyphs: [{ kind: "skull" }] };
+      } else if (isShortRest) {
+        title = "Descanso corto";
+        category = { label: "DESCANSO", glyphs: [D20_GLYPH] };
+      } else {
+        title = labelSkill(out.skill);
+        category = { label: "HABILIDAD", glyphs: [D20_GLYPH] };
+      }
+
       return {
-        title: isAttack
-          ? `Ataque · ${out.attackNameEs ?? out.skill}`
-          : isSpell
-            ? `Conjuro · ${spellTitle}`
-            : isSave
-              ? `Salvación (${out.skill.toUpperCase()})`
-              : isInvestigate
-                ? `Investigar · ${labelSkill(out.skill)}`
-                : isInitiative
-                  ? "Iniciativa"
-                  : isDamage
-                    ? `Daño${out.targetName ? ` · ${out.targetName}` : ""}`
-                    : isDeathSave
-                      ? "Salvación de muerte"
-                      : isShortRest
-                        ? "Descanso corto"
-                        : `Tirada · ${labelSkill(out.skill)}`,
+        title,
+        category,
         dcText: isAttack
           ? `CA ${out.dc}`
           : isSpell
@@ -188,21 +287,30 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
                 : undefined
             : isInitiative
               ? undefined
-              : isDamage
-                ? (out.diceExpression ?? "Daño")
-                : isDeathSave
-                  ? "CD 10"
-                  : isShortRest
-                    ? "Dados de Golpe"
-                    : `CD ${out.dc}`,
+              : isDeathSave
+                ? "CD 10"
+                : isShortRest
+                  ? "Dados de Golpe"
+                  : `CD ${out.dc}`,
         isHybrid: true,
         rolls: out.dieResults,
-        naturalRoll: hideD20Formula ? null : out.naturalRoll,
-        modifier: hideD20Formula ? null : out.expectedModifier,
+        naturalRoll: hideFace ? null : out.naturalRoll,
+        modifier: hideFace ? null : out.expectedModifier,
         breakdown: out.breakdown,
         total: out.declaredTotal,
         success: out.success,
-        damageSummary,
+        damage: hasDamage
+          ? {
+              applied: out.damageApplied ?? 0,
+              type: out.damageType,
+              rolls: out.damageRolls ?? [],
+              expression: out.diceExpression,
+              target: out.targetName,
+            }
+          : undefined,
+        healing: hasHealing
+          ? { applied: out.healingApplied ?? 0, target: out.targetName }
+          : undefined,
         statusLabel: isAttack
           ? out.isCritical
             ? `CRÍTICO · ${out.damageApplied ?? 0} daño`
@@ -253,7 +361,8 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
       if (!out.ok || out.total === undefined) return null;
       const clueCount = out.unlockedClues?.length ?? 0;
       return {
-        title: `Investigar · ${labelSkill(part.input?.skill ?? "investigation")}`,
+        title: labelSkill(part.input?.skill ?? "investigation"),
+        category: { label: "INVESTIGACIÓN", glyphs: [D20_GLYPH] },
         dcText: "Escena",
         rolls: out.naturalRoll !== undefined ? [out.naturalRoll] : [],
         naturalRoll: out.naturalRoll ?? null,
@@ -273,6 +382,7 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
       const ok = out.naturalRoll >= 10;
       return {
         title: "Salvación de muerte",
+        category: { label: "MUERTE", glyphs: [{ kind: "skull" }] },
         dcText: "CD 10",
         rolls: [out.naturalRoll],
         naturalRoll: out.naturalRoll,
@@ -287,9 +397,107 @@ function buildRollViewModel(part: DiceRollToolPart): RollViewModel | null {
               : ok
                 ? "Éxito"
                 : "Fallo",
+        deathSaves: out.deathSavesAfter,
       };
     }
   }
+}
+
+function CategoryGlyphIcon({ glyph }: { glyph: CategoryGlyph }) {
+  switch (glyph.kind) {
+    case "die":
+      return <DieIcon die={glyph.die} className="size-3.5 text-dice" />;
+    case "elderberry":
+      return (
+        <ElderberryIcon name={glyph.name} className="size-3.5 text-dice" />
+      );
+    case "sparkles":
+      return <SparklesIcon className="size-3.5 text-dice" />;
+    case "skull":
+      return <SkullIcon className="size-3.5 text-dice" />;
+  }
+}
+
+function DamageRow({ damage }: { damage: DamageViewModel }) {
+  const die = parseDamageDieType(damage.expression);
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-secondary/25 px-3.5 py-1.5">
+      {damage.rolls.map((roll, idx) => (
+        <span key={idx} className="relative size-7 shrink-0">
+          <DieIcon die={die} className="absolute inset-0 size-full text-dice" />
+          <span className="absolute left-1/2 top-[54%] -translate-x-1/2 -translate-y-1/2 font-mono text-[10px] font-bold tabular-nums">
+            {roll}
+          </span>
+        </span>
+      ))}
+      <span className="font-mono text-[11px] tabular-nums text-foreground/90">
+        {damage.expression ? `${damage.expression} → ` : "→ "}
+        <span className="font-semibold">{damage.applied}</span>
+      </span>
+      {damage.type && (
+        <span className="inline-flex items-center gap-1 rounded-none border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
+          <ElderberryIcon name={damage.type} className="size-3" />
+          {damage.type}
+        </span>
+      )}
+      {damage.target && (
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {`→ ${damage.target}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function HealingRow({ healing }: { healing: HealingViewModel }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-success/30 bg-success/10 px-3.5 py-1.5">
+      <span className="font-mono text-[11px] font-semibold tabular-nums text-success">
+        {`+${healing.applied} PG`}
+      </span>
+      {healing.target && (
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {`→ ${healing.target}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function DeathSavesRow({ saves }: { saves: DeathSavesViewModel }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-secondary/25 px-3.5 py-1.5">
+      <span className="flex items-center gap-1 font-mono text-[10px] text-success">
+        Éxitos
+        {[0, 1, 2].map((idx) => (
+          <span
+            key={idx}
+            className={cn(
+              "size-2 border border-success/55",
+              idx < saves.successes && "bg-success",
+            )}
+          />
+        ))}
+      </span>
+      <span className="flex items-center gap-1 font-mono text-[10px] text-destructive">
+        Fallos
+        {[0, 1, 2].map((idx) => (
+          <span
+            key={idx}
+            className={cn(
+              "size-2 border border-destructive/55",
+              idx < saves.failures && "bg-destructive",
+            )}
+          />
+        ))}
+      </span>
+      {saves.failures === 2 && !saves.stable && (
+        <span className="w-full text-[10px] font-semibold text-destructive">
+          Un fallo más y muere.
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
@@ -298,8 +506,8 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
 
   const isCritical = vm.naturalRoll === 20;
   const isFumble = vm.naturalRoll === 1;
-  const formulaLeft =
-    vm.naturalRoll !== null ? `d20: ${vm.naturalRoll}` : `Total`;
+  const rollsTitle =
+    vm.rolls.length > 1 ? `Dados lanzados: [${vm.rolls.join(", ")}]` : undefined;
 
   return (
     <div className="my-1.5 flex justify-center">
@@ -307,7 +515,7 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
         className={cn(
           "w-full max-w-md overflow-hidden rounded-none border border-border border-l-2 bg-card",
           isCritical
-            ? "border-l-amber-500"
+            ? "border-l-primary"
             : vm.success
               ? "border-l-success"
               : "border-l-destructive",
@@ -315,45 +523,63 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
       >
         <div className="flex items-center justify-between gap-2 border-b border-border bg-secondary/45 px-3.5 py-2">
           <div className="flex min-w-0 items-center gap-2">
-            <DieIcon die="d20" className="text-dice" />
-            <span className="truncate text-xs font-medium text-card-foreground">
+            <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+              {vm.category.glyphs.map((glyph, idx) => (
+                <CategoryGlyphIcon key={`${glyph.kind}-${idx}`} glyph={glyph} />
+              ))}
+              {vm.category.label}
+            </span>
+            <span className="truncate font-serif text-sm font-semibold tracking-tight text-card-foreground">
               {vm.title}
             </span>
           </div>
-          {vm.dcText && (
-            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-              {vm.dcText}
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {vm.isHybrid && (
+              <span className="rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">
+                MANUAL
+              </span>
+            )}
+            {vm.dcText && (
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {vm.dcText}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-muted-foreground">
-              <span
-                className={cn(
-                  isCritical && "font-semibold text-success",
-                  isFumble && "font-semibold text-destructive",
-                )}
-                title={
-                  vm.rolls.length > 1
-                    ? `Dados lanzados: [${vm.rolls.join(", ")}]`
-                    : undefined
-                }
-              >
-                {formulaLeft}
+          <div className="flex min-w-0 items-center gap-3">
+            {vm.naturalRoll !== null && (
+              <span className="relative size-11 shrink-0" title={rollsTitle}>
+                <DieIcon
+                  die="d20"
+                  className="absolute inset-0 size-full text-dice"
+                />
+                <span
+                  className={cn(
+                    "absolute left-1/2 top-[54%] -translate-x-1/2 -translate-y-1/2 font-mono text-sm font-bold tabular-nums",
+                    isCritical && "text-primary",
+                    isFumble && "text-destructive",
+                  )}
+                >
+                  {vm.naturalRoll}
+                </span>
               </span>
-              {vm.modifier !== null && (
-                <span>{formatMod(vm.modifier)}</span>
-              )}
-            </div>
-            <div className="h-5 w-px bg-border" />
+            )}
+            {vm.naturalRoll !== null && vm.modifier !== null && (
+              <>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  {`${vm.naturalRoll} ${formatMod(vm.modifier)} =`}
+                </span>
+                <div className="h-5 w-px bg-border" />
+              </>
+            )}
             <span className="font-mono text-xl font-bold tabular-nums text-card-foreground">
               {vm.total}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {vm.success ? (
               <>
                 <CheckCircle2Icon className="size-4 text-success" />
@@ -372,11 +598,11 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
           </div>
         </div>
 
-        {vm.damageSummary && (
-          <div className="border-t border-border/70 bg-secondary/25 px-3.5 py-1.5 font-mono text-[11px] tabular-nums text-foreground/90">
-            {vm.damageSummary}
-          </div>
+        {vm.damage && vm.damage.applied > 0 && <DamageRow damage={vm.damage} />}
+        {vm.healing && vm.healing.applied > 0 && (
+          <HealingRow healing={vm.healing} />
         )}
+        {vm.deathSaves && <DeathSavesRow saves={vm.deathSaves} />}
 
         {vm.breakdown && vm.breakdown.length > 0 && (
           <div className="flex flex-wrap gap-1 border-t border-border/70 bg-secondary/20 px-3.5 py-1.5 font-mono text-[10px] tabular-nums">
@@ -389,7 +615,7 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
                     ? "border-border/60 bg-muted/40 text-muted-foreground line-through opacity-60"
                     : item.value >= 0
                       ? "border-border bg-background/80 text-foreground"
-                      : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+                      : "border-destructive/30 bg-destructive/10 text-destructive",
                 )}
                 title={
                   item.ignored
@@ -397,8 +623,7 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
                     : `${item.labelEs} (${item.type})`
                 }
               >
-                {item.labelEs} {formatMod(item.value)}
-                {item.diceExpression ? ` (${item.diceExpression})` : ""}
+                {`${item.labelEs} ${formatMod(item.value)}${item.diceExpression ? ` (${item.diceExpression})` : ""}`}
               </span>
             ))}
           </div>

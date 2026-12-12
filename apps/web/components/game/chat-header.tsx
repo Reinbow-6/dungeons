@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 const SURFACE_LABELS: Record<WorkspaceSurface, string> = {
   ficha: "Ficha",
   diario: "Diario",
+  registro: "Registro",
   tablero: "Tablero",
 };
 

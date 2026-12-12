@@ -644,11 +644,17 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           void fetchAdventurePacks()
           return
         }
-        if (key === "1" || key === "2" || key === "3" || key === "b") {
+        if (key === "1" || key === "2" || key === "3" || key === "4" || key === "b") {
           if (messagesRef.current.length === 0) return
           event.preventDefault()
           const targetSurface: WorkspaceSurface =
-            key === "1" ? "ficha" : key === "2" ? "diario" : "tablero"
+            key === "1"
+              ? "ficha"
+              : key === "2"
+                ? "diario"
+                : key === "4"
+                  ? "registro"
+                  : "tablero"
           selectRightSurface(targetSurface)
           playSoundRef.current("navigation.tab")
           return

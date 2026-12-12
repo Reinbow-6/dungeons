@@ -1,7 +1,7 @@
 "use client";
 
-import type { Combatant, CombatState, GameEvent } from "@dungeons/rules";
-import { Grid3x3Icon, SkullIcon, SwordsIcon } from "lucide-react";
+import type { CombatState, GameEvent } from "@dungeons/rules";
+import { Grid3x3Icon, SwordsIcon } from "lucide-react";
 
 import type { CombatStartToolOutput } from "@/agent/types";
 import { Avatar } from "@/components/game/avatar";
@@ -24,15 +24,6 @@ export function findNextCombatantIndex(combat: CombatState): number | null {
   return null;
 }
 
-function getCombatantHpBarClass(c: Combatant): string {
-  if (c.kind === "enemy") return "bg-destructive";
-  if (c.hp.current <= 0) return "bg-destructive";
-  const ratio = c.hp.max > 0 ? c.hp.current / c.hp.max : 0;
-  if (ratio > 0.5) return "bg-success";
-  if (ratio > 0.25) return "bg-primary";
-  return "bg-destructive";
-}
-
 export interface CombatRibbonProps {
   combat: CombatState | null | undefined;
   onNextTurn?: () => void;
@@ -44,9 +35,11 @@ export interface CombatRibbonProps {
 }
 
 /**
- * Persistent top initiative ribbon shown during active combat.
- * Keeps combatants in fixed initiative order, highlights the active turn and
- * marks "Siguiente", and styles enemies in red only on name/dot/HP bar.
+ * Minimal one-line combat status bar pinned between the header and the thread
+ * while combat is active: round, whose turn it is and who comes next. The
+ * full initiative rail with HP already lives in the panel's CombatTracker and
+ * in the tactical board, so this strip never duplicates it. Clicking the
+ * active PC selects them as the active character (same behavior as before).
  */
 export function CombatRibbon({
   combat,
@@ -62,163 +55,141 @@ export function CombatRibbon({
   }
 
   const nextIdx = findNextCombatantIndex(combat);
+  const active = combat.combatants[combat.turnIndex];
+  const next = nextIdx === null ? null : (combat.combatants[nextIdx] ?? null);
+  const activeKey = active?.actorId ?? active?.id ?? "";
+  const nextKey = next?.actorId ?? next?.id ?? "";
+  const activeClickable = active?.kind === "pc" && Boolean(onSelectActor);
+  const activeTyping =
+    active?.kind === "pc" && typingActorIds?.has(activeKey) === true;
+  const nextTyping =
+    next?.kind === "pc" && typingActorIds?.has(nextKey) === true;
+
+  const typingSignal = (
+    <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
+      <span
+        aria-hidden="true"
+        className="size-1.5 animate-pulse rounded-full bg-primary"
+      />
+      <span className="hidden sm:inline">escribiendo…</span>
+    </span>
+  );
+
+  const activeChipClass = cn(
+    "flex h-7 min-w-0 items-center gap-1.5 rounded-none border px-1.5",
+    activeClickable
+      ? "cursor-pointer border-border bg-background transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      : "border-transparent",
+  );
+
+  const activeBody = active ? (
+    <>
+      <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+        Turno de
+      </span>
+      {active.kind === "pc" ? (
+        <Avatar
+          id={activeKey}
+          name={active.name}
+          size="xs"
+          active={!active.defeated}
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="size-1.5 shrink-0 rounded-full bg-destructive"
+        />
+      )}
+      <span
+        title={`Iniciativa ${active.initiative}`}
+        className={cn(
+          "min-w-0 max-w-[16ch] truncate text-xs font-medium",
+          active.defeated
+            ? "text-muted-foreground line-through"
+            : active.kind === "enemy"
+              ? "text-destructive"
+              : "text-foreground",
+        )}
+      >
+        {active.name}
+      </span>
+      {activeTyping && typingSignal}
+    </>
+  ) : null;
 
   return (
     <section
-      aria-label="Orden de iniciativa del combate"
-      className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-1.5 sm:px-3.5"
+      aria-label="Estado del combate"
+      className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-card px-2 sm:px-3"
     >
-      <div className="flex shrink-0 items-center gap-1.5 border-r border-border pr-2">
+      <div className="flex shrink-0 items-center gap-1.5 border-r border-border/70 pr-2 sm:pr-3">
         <SwordsIcon
           className="size-3.5 shrink-0 text-destructive"
           aria-hidden="true"
         />
-        <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] tabular-nums text-foreground">
-          R{combat.round}
+        <span className="hidden font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-foreground sm:inline">
+          Combate
+        </span>
+        <span className="font-mono text-[11px] font-semibold tabular-nums text-foreground">
+          Ronda {combat.round}
         </span>
       </div>
 
-      <ol
-        aria-label="Combatientes en orden fijo de iniciativa"
-        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {combat.combatants.map((c, idx) => {
-          const isActive = idx === combat.turnIndex && !c.defeated;
-          const isNext = idx === nextIdx && !c.defeated;
-          const isEnemy = c.kind === "enemy";
-          const actorKey = c.actorId ?? c.id;
-          const isTyping = Boolean(
-            c.kind === "pc" && typingActorIds?.has(actorKey),
-          );
-          const hpPct =
-            c.hp.max > 0
-              ? Math.max(
-                  0,
-                  Math.min(100, Math.round((c.hp.current / c.hp.max) * 100)),
-                )
-              : 0;
-          const clickablePc = c.kind === "pc" && Boolean(onSelectActor);
+      {active &&
+        (activeClickable ? (
+          <button
+            type="button"
+            data-combatant-id={active.id}
+            data-combatant-state={active.defeated ? "defeated" : "active"}
+            aria-current="step"
+            title={`Elegir a ${active.name} como personaje activo`}
+            onClick={() => onSelectActor?.(activeKey)}
+            className={activeChipClass}
+          >
+            {activeBody}
+          </button>
+        ) : (
+          <div
+            data-combatant-id={active.id}
+            data-combatant-state={active.defeated ? "defeated" : "active"}
+            aria-current="step"
+            className={activeChipClass}
+          >
+            {activeBody}
+          </div>
+        ))}
 
-          const body = (
-            <>
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    className={cn(
-                      "shrink-0 font-mono text-[10px] font-semibold tabular-nums",
-                      isActive ? "text-primary" : "text-muted-foreground",
-                    )}
-                    title={`Iniciativa ${c.initiative}`}
-                  >
-                    {c.initiative}
-                  </span>
-                  {isEnemy ? (
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full bg-destructive"
-                    />
-                  ) : (
-                    <Avatar
-                      id={actorKey}
-                      name={c.name}
-                      size="xs"
-                      active={isActive}
-                    />
-                  )}
-                  <span
-                    className={cn(
-                      "truncate text-xs font-medium",
-                      c.defeated
-                        ? "text-muted-foreground line-through"
-                        : isEnemy
-                          ? "text-destructive"
-                          : "text-foreground",
-                    )}
-                  >
-                    {c.name}
-                  </span>
-                </div>
+      {next && (
+        <div
+          data-combatant-id={next.id}
+          data-combatant-state="next"
+          title={`Siguiente: ${next.name} · iniciativa ${next.initiative}`}
+          className="hidden h-7 min-w-0 items-center gap-1.5 rounded-none border border-transparent px-1.5 sm:flex"
+        >
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+            Siguiente
+          </span>
+          {next.kind === "pc" ? (
+            <Avatar id={nextKey} name={next.name} size="xs" />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-destructive"
+            />
+          )}
+          <span
+            className={cn(
+              "min-w-0 max-w-[14ch] truncate text-xs font-medium",
+              next.kind === "enemy" ? "text-destructive" : "text-foreground/90",
+            )}
+          >
+            {next.name}
+          </span>
+          {nextTyping && typingSignal}
+        </div>
+      )}
 
-                {isActive ? (
-                  <span className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">
-                    Turno
-                  </span>
-                ) : isNext ? (
-                  <span className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Siguiente
-                  </span>
-                ) : c.defeated ? (
-                  <SkullIcon
-                    className="size-3 shrink-0 text-muted-foreground"
-                    aria-label="Derrotado"
-                  />
-                ) : null}
-              </div>
-
-              <div className="mt-1 flex items-center gap-1.5">
-                <div className="h-1 flex-1 overflow-hidden bg-muted">
-                  <div
-                    className={cn("h-full transition-[width]", getCombatantHpBarClass(c))}
-                    style={{ width: `${hpPct}%` }}
-                  />
-                </div>
-                <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-                  {c.hp.current}/{c.hp.max}
-                </span>
-              </div>
-
-              {isTyping && (
-                <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
-                  <span className="size-1.5 animate-pulse rounded-full bg-primary" />
-                  <span>escribiendo…</span>
-                </div>
-              )}
-            </>
-          );
-
-          const itemClass = cn(
-            "flex min-w-[136px] max-w-[190px] shrink-0 flex-col rounded-none border px-2 py-1 text-left transition-colors",
-            isActive
-              ? "border-primary/40 border-l-2 border-l-primary bg-primary/[0.06] dark:bg-primary/[0.14]"
-              : "border-border bg-background/80",
-            c.defeated && "opacity-55",
-            clickablePc &&
-              "cursor-pointer hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          );
-
-          return (
-            <li
-              key={c.id}
-              aria-current={isActive ? "step" : undefined}
-              data-combatant-id={c.id}
-              data-combatant-state={
-                isActive
-                  ? "active"
-                  : isNext
-                    ? "next"
-                    : c.defeated
-                      ? "defeated"
-                      : "waiting"
-              }
-              className="shrink-0"
-            >
-              {clickablePc ? (
-                <button
-                  type="button"
-                  onClick={() => onSelectActor?.(actorKey)}
-                  className={itemClass}
-                >
-                  {body}
-                </button>
-              ) : (
-                <div className={itemClass}>{body}</div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {onOpenBoard && !boardOpen && (
           <button
             type="button"

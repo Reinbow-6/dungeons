@@ -6,6 +6,7 @@ import {
   ChevronRightIcon,
   FolderOpenIcon,
   Grid3x3Icon,
+  ListOrderedIcon,
   PanelLeftIcon,
   PlusIcon,
   SettingsIcon,
@@ -682,7 +683,7 @@ export function AppSidebar({
             )}
           </div>
 
-          {/* Sección Panel de mesa: Ficha, Diario y Tablero */}
+          {/* Sección Panel de mesa: Ficha, Diario, Tablero y Registro */}
           <div className="flex w-full flex-col gap-1 border-t border-border/60 pt-2.5">
             {!desktopCollapsed && (
               <span className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -712,6 +713,13 @@ export function AppSidebar({
                   shortcut: "Alt+3",
                   icon: Grid3x3Icon,
                   dot: combatActive,
+                },
+                {
+                  id: "registro" as const,
+                  label: "Registro",
+                  shortcut: "Alt+4",
+                  icon: ListOrderedIcon,
+                  dot: false,
                 },
               ] as const
             ).map((item) => {
