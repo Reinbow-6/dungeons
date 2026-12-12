@@ -431,6 +431,14 @@ export function describeGameEvent(
         readString(payload, "targetName") ??
         (targetId ? actorNames?.[targetId] ?? targetId : undefined);
       const attackName = readString(payload, "attackName", "attackNameEs");
+      const masteryPayload =
+        payload && typeof payload === "object"
+          ? (payload as Record<string, unknown>).weaponMastery
+          : undefined;
+      const masteryDetail =
+        masteryPayload && typeof masteryPayload === "object"
+          ? readString(masteryPayload as Record<string, unknown>, "detailEs")
+          : undefined;
 
       const rollParts: string[] = [];
       if (attackTotal !== undefined && targetAc !== undefined) {
@@ -458,7 +466,9 @@ export function describeGameEvent(
           : hit
             ? `Impacto (${dmg ?? 0} daño)`
             : "Ataque fallido",
-        detail: readString(payload, "attackName", "targetId"),
+        detail: masteryDetail
+          ? `${attackName ?? "Ataque"} · ${masteryDetail}`
+          : readString(payload, "attackName", "targetId"),
         rollText: rollParts.length > 0 ? rollParts.join(" · ") : undefined,
         tone: crit || hit ? "damage" : "roll",
         toastTone: crit ? "amber" : hit ? "rose" : "neutral",

@@ -24,6 +24,7 @@ import {
   getConditionPenalty,
   getConditionsEffects,
   getProficiencyBonus,
+  getSavingThrowModifier,
   resolveDamageRelation,
   resolveRollMode,
   type ConcentrationCheckOutcome,
@@ -45,6 +46,7 @@ import {
   Condition5eSchema,
   VisibilitySchema,
   type ActionEconomyErrorCode,
+  type ActiveEffect,
   type Character,
   type CombatActionCost,
   type Combatant,
@@ -148,6 +150,12 @@ const STANDARD_5E_WEAPONS = {
     damageType: 'piercing',
     abilityMode: 'str',
   },
+  warhammer: {
+    nameEs: 'Martillo de guerra',
+    damageBase: '1d8',
+    damageType: 'bludgeoning',
+    abilityMode: 'str',
+  },
   'light-crossbow': {
     nameEs: 'Ballesta ligera',
     damageBase: '1d8',
@@ -185,6 +193,7 @@ export const StandardWeaponIdSchema = z.enum([
   'mace',
   'quarterstaff',
   'spear',
+  'warhammer',
   'light-crossbow',
   'torch',
   'unarmed',
@@ -192,6 +201,178 @@ export const StandardWeaponIdSchema = z.enum([
 
 function isStandardWeaponId(value: string): value is StandardWeaponId {
   return Object.prototype.hasOwnProperty.call(STANDARD_5E_WEAPONS, value);
+}
+
+// ---------- Maestría con armas (SRD 5.2.1) ----------
+
+export const WeaponMasteryPropertySchema = z.enum([
+  'cleave',
+  'graze',
+  'nick',
+  'push',
+  'sap',
+  'slow',
+  'topple',
+  'vex',
+]);
+export type WeaponMasteryProperty = z.infer<typeof WeaponMasteryPropertySchema>;
+
+export const WEAPON_MASTERY_LABELS_ES: Record<WeaponMasteryProperty, string> = {
+  cleave: 'Hender',
+  graze: 'Rozar',
+  nick: 'Mellar',
+  push: 'Empujar',
+  sap: 'Socavar',
+  slow: 'Ralentizar',
+  topple: 'Derribar',
+  vex: 'Vexar',
+};
+
+export const WEAPON_MASTERY_DESCRIPTIONS_ES: Record<WeaponMasteryProperty, string> =
+  {
+    cleave: 'Al impactar, tu próximo ataque del turno puede ir contra otra criatura sin modificador de daño.',
+    graze: 'Si fallás, igual hacés daño igual a tu modificador de habilidad.',
+    nick: 'El ataque extra de dos armas no gasta tu Acción Adicional (1/turno).',
+    push: 'Al impactar, empujás al objetivo 10 pies (2 casillas).',
+    sap: 'Al impactar, el objetivo tiene desventaja en su próximo ataque.',
+    slow: 'Al impactar, el objetivo pierde 10 pies de velocidad.',
+    topple: 'Al impactar, el objetivo hace una salvación de CON (CD 8 + mod. + competencia) o queda derribado.',
+    vex: 'Al impactar, tenés ventaja en tu próximo ataque del turno.',
+  };
+
+/** Propiedad de maestría canónica por arma del catálogo estándar. */
+export const WEAPON_MASTERY_PROPERTY_BY_WEAPON: Record<
+  StandardWeaponId,
+  WeaponMasteryProperty | null
+> = {
+  longsword: 'sap',
+  greataxe: 'cleave',
+  greatsword: 'graze',
+  battleaxe: 'topple',
+  shortsword: 'vex',
+  rapier: 'vex',
+  dagger: 'nick',
+  handaxe: 'vex',
+  mace: 'sap',
+  quarterstaff: 'topple',
+  spear: 'sap',
+  warhammer: 'push',
+  shortbow: 'vex',
+  longbow: 'slow',
+  'light-crossbow': 'slow',
+  // No son armas del SRD con maestría: solo se muestran con su descriptor.
+  torch: null,
+  unarmed: null,
+};
+
+const NON_SRD_WEAPON_MASTERY_LABELS_ES: Partial<Record<StandardWeaponId, string>> = {
+  torch: 'Quemar',
+  unarmed: 'Empujar',
+};
+
+export function getWeaponMasteryProperty(
+  weaponId: string | null | undefined,
+): WeaponMasteryProperty | null {
+  if (!weaponId) return null;
+  const key = weaponId.trim().toLowerCase();
+  return isStandardWeaponId(key) ? WEAPON_MASTERY_PROPERTY_BY_WEAPON[key] : null;
+}
+
+/** Etiqueta ES de la propiedad para UI/resúmenes (incluye antorcha y golpe desarmado). */
+export function weaponMasteryLabelEs(weaponId: string): string {
+  const property = getWeaponMasteryProperty(weaponId);
+  if (property) return WEAPON_MASTERY_LABELS_ES[property];
+  const key = weaponId.trim().toLowerCase();
+  return isStandardWeaponId(key)
+    ? (NON_SRD_WEAPON_MASTERY_LABELS_ES[key] ?? 'Sin maestría')
+    : 'Sin maestría';
+}
+
+/** ¿El personaje eligió esta arma entre sus maestrías? */
+export function ownsWeaponMastery(
+  character: Pick<Character, 'weaponMasteries'>,
+  weaponId: string,
+): boolean {
+  const owned = character.weaponMasteries;
+  if (!owned || owned.length === 0) return false;
+  const key = weaponId.trim().toLowerCase();
+  return owned.some((w) => w.trim().toLowerCase() === key);
+}
+
+// ---------- Competencia con armas (SRD 5.2.1) ----------
+
+const SIMPLE_WEAPONS: ReadonlySet<StandardWeaponId> = new Set([
+  'dagger',
+  'handaxe',
+  'mace',
+  'quarterstaff',
+  'spear',
+  'shortbow',
+  'torch',
+  'unarmed',
+]);
+
+/** Clases con competencia en todas las armas marciales. */
+const ALL_MARTIAL_CLASSES: ReadonlySet<string> = new Set([
+  'fighter',
+  'barbarian',
+  'paladin',
+  'ranger',
+]);
+
+/** Armas marciales puntuales que otras clases sí dominan. */
+const MARTIAL_EXTRA_BY_CLASS: Record<string, readonly StandardWeaponId[]> = {
+  rogue: ['shortsword', 'rapier'],
+  bard: ['rapier', 'longsword', 'shortsword'],
+  monk: ['shortsword'],
+};
+
+/**
+ * Competencia con armas por clase y orden divina. Sin competencia no se suma el
+ * bonificador de competencia al ataque (SRD 5.2.1) y el creador lo advierte.
+ */
+export function isWeaponProficientForClass(
+  classId: string | undefined,
+  divineOrder: 'protector' | 'thaumaturge' | null | undefined,
+  weaponId: StandardWeaponId,
+): boolean {
+  if (SIMPLE_WEAPONS.has(weaponId)) return true;
+  if (!classId) return true; // PNJ/presets sin clase declarada: no penalizamos
+  if (ALL_MARTIAL_CLASSES.has(classId)) return true;
+  if (classId === 'cleric' && divineOrder === 'protector') return true;
+  return (MARTIAL_EXTRA_BY_CLASS[classId] ?? []).includes(weaponId);
+}
+
+export function isWeaponProficient(
+  character: Pick<Character, 'classId' | 'features'>,
+  weaponId: StandardWeaponId,
+): boolean {
+  const isProtector = (character.features ?? []).some(
+    (f) => f.id === 'divine_order:protector',
+  );
+  return isWeaponProficientForClass(
+    character.classId,
+    isProtector ? 'protector' : null,
+    weaponId,
+  );
+}
+
+/** Modificador de habilidad que el arma usa para atacar. */
+function weaponAbilityModifier(
+  character: Character,
+  weaponId: StandardWeaponId,
+): number {
+  const spec: StandardWeaponSpec = STANDARD_5E_WEAPONS[weaponId];
+  if (spec.abilityMode === 'finesse') {
+    return Math.max(
+      getAbilityModifier(character.abilities.str),
+      getAbilityModifier(character.abilities.dex),
+    );
+  }
+  if (spec.abilityMode === 'dex') {
+    return getAbilityModifier(character.abilities.dex);
+  }
+  return getAbilityModifier(character.abilities.str);
 }
 
 function formatDamageExpression(baseDice: string, modifier: number): string {
@@ -281,7 +462,8 @@ export function buildWeaponAttack(
   return {
     id: weaponId,
     nameEs: customNameEs ?? spec.nameEs,
-    attackBonus: abilityMod + pb + archeryBonus,
+    attackBonus:
+      abilityMod + (isWeaponProficient(character, weaponId) ? pb : 0) + archeryBonus,
     damageDice: formatDamageExpression(damageBase, damageMod),
     damageType: spec.damageType,
   };
@@ -398,6 +580,8 @@ export function resetCombatantTurnEconomy(
   combatant.bonusActionUsed = false;
   combatant.reactionUsed = false;
   combatant.sneakAttackUsedThisTurn = false;
+  combatant.nickUsedThisTurn = false;
+  combatant.cleaveReady = false;
   combatant.movementRemaining = getCombatantEffectiveSpeed(
     combatant,
     state,
@@ -820,6 +1004,14 @@ export type ResolveCombatAttackResult =
       damageRelation: DamageRelation;
       damageApplied: number;
       sneakAttackApplied?: { dice: string; rolls: number[]; total: number };
+      weaponMastery?: {
+        property: WeaponMasteryProperty;
+        labelEs: string;
+        detailEs: string;
+        targetId: string;
+        save?: { dc: number; total: number; saved: boolean };
+        pushedFeet?: number;
+      };
       targetHpBefore: number;
       targetHpAfter: number;
       targetDefeated: boolean;
@@ -1003,6 +1195,23 @@ export function resolveCombatAttack(
       ? state.characters[target.actorId]
       : undefined;
 
+  // --- Maestría con armas: solo aplica si el PJ eligió esta arma en el creador.
+  const masteryProperty = isStandardWeaponId(attack.id)
+    ? getWeaponMasteryProperty(attack.id)
+    : null;
+  const masteryOwned = Boolean(
+    attackerChar &&
+      masteryProperty &&
+      ownsWeaponMastery(attackerChar, attack.id),
+  );
+  const usingCleaveFollowUp = Boolean(
+    masteryOwned && masteryProperty === 'cleave' && attacker.cleaveReady,
+  );
+  const weaponAbilityMod =
+    attackerChar && isStandardWeaponId(attack.id)
+      ? weaponAbilityModifier(attackerChar, attack.id)
+      : 0;
+
   const attackerEffects = attackerChar
     ? getConditionPenalty(attackerChar, state.ruleset)
     : getConditionsEffects(attacker.conditions ?? [], 0);
@@ -1014,7 +1223,15 @@ export function resolveCombatAttack(
     };
   }
 
-  const actionCost: CombatActionCost = input.actionCost ?? 'action';
+  let actionCost: CombatActionCost = input.actionCost ?? 'action';
+  // Maestría «Mellar» (Nick): el ataque extra de dos armas no gasta la Acción
+  // Adicional, una vez por turno.
+  const nickFreeAttack =
+    masteryOwned &&
+    masteryProperty === 'nick' &&
+    actionCost === 'bonus_action' &&
+    !attacker.nickUsedThisTurn;
+  if (nickFreeAttack) actionCost = 'free';
   const econCheck = validateCombatActionEconomy(attacker, actionCost);
   if (!econCheck.ok) {
     return {
@@ -1147,6 +1364,178 @@ export function resolveCombatAttack(
     (!isCriticalMiss && hit && !ranged && targetEffects.autoCritFromMelee);
 
   let damageExpressionUsed: string | null = null;
+
+  // --- Resultado de la propiedad de maestría (al impactar y con daño resuelto)
+  const masteryConditionAdds: Condition5e[] = [];
+  const masteryEffectAdds: Array<{ targetId: string; effect: ActiveEffect }> = [];
+  let masteryPushPosition: { x: number; y: number } | undefined;
+  let masteryOutcome:
+    | {
+        property: WeaponMasteryProperty;
+        labelEs: string;
+        detailEs: string;
+        targetId: string;
+        save?: { dc: number; total: number; saved: boolean };
+        pushedFeet?: number;
+      }
+    | undefined;
+  const masteryTargetId = targetChar?.id ?? target.id;
+
+  if (hit && masteryOwned && masteryProperty && !input.declared?.deferDamage) {
+    const labelEs = WEAPON_MASTERY_LABELS_ES[masteryProperty];
+    if (masteryProperty === 'topple') {
+      const dc = 8 + weaponAbilityMod + getProficiencyBonus(attackerChar!.level);
+      let saveTotal: number;
+      if (targetChar) {
+        const saveTags = buildRollTags({
+          kind: 'save',
+          ability: 'con',
+          conditions: targetChar.conditions,
+          inCombat: true,
+          sceneId: input.sceneId,
+        });
+        const modInfo = getSavingThrowModifier(targetChar, 'con', state.ruleset, {
+          rng: ctx.rng,
+          tags: saveTags,
+        });
+        saveTotal = rollD20(ctx.rng, 'normal').chosen + modInfo.totalMod;
+      } else {
+        saveTotal = rollD20(ctx.rng, 'normal').chosen;
+      }
+      const saved = saveTotal >= dc;
+      if (!saved) masteryConditionAdds.push('prone');
+      masteryOutcome = {
+        property: masteryProperty,
+        labelEs,
+        detailEs: saved
+          ? `salvación de CON ${saveTotal} ≥ CD ${dc}: se mantiene en pie`
+          : `salvación de CON ${saveTotal} < CD ${dc}: queda derribado`,
+        targetId: masteryTargetId,
+        save: { dc, total: saveTotal, saved },
+      };
+    } else if (masteryProperty === 'push') {
+      let pushedFeet = 0;
+      if (attacker.position && target.position) {
+        const cols = state.combat.board?.cols;
+        const rows = state.combat.board?.rows;
+        const clamp = (v: number, max?: number) =>
+          max === undefined
+            ? Math.max(0, v)
+            : Math.min(Math.max(0, v), max - 1);
+        const dx = Math.sign(target.position.x - attacker.position.x);
+        const dy = Math.sign(target.position.y - attacker.position.y);
+        const nx = clamp(target.position.x + dx * 2, cols);
+        const ny = clamp(target.position.y + dy * 2, rows);
+        if (nx !== target.position.x || ny !== target.position.y) {
+          masteryPushPosition = { x: nx, y: ny };
+          pushedFeet = 10;
+        }
+      }
+      masteryOutcome = {
+        property: masteryProperty,
+        labelEs,
+        detailEs:
+          pushedFeet > 0
+            ? 'empujado 10 pies (2 casillas)'
+            : 'sin coordenadas en la grilla: el empuje queda en la narración',
+        targetId: masteryTargetId,
+        pushedFeet,
+      };
+    } else if (masteryProperty === 'sap') {
+      masteryEffectAdds.push({
+        targetId: masteryTargetId,
+        effect: {
+          id: ctx.createId(),
+          slug: 'mastery:sap',
+          labelEs: 'Socavado',
+          sourceActorId: attackerChar!.id,
+          durationRounds: 10,
+          remainingRounds: 10,
+          expiryTiming: 'start_of_source_turn',
+          modifiers: [
+            {
+              slug: 'mastery:sap:disadvantage',
+              labelEs: 'Socavado',
+              target: 'attack',
+              imposesDisadvantage: true,
+              type: 'circumstance',
+            },
+          ],
+        },
+      });
+      masteryOutcome = {
+        property: masteryProperty,
+        labelEs,
+        detailEs: 'desventaja en su próximo ataque',
+        targetId: masteryTargetId,
+      };
+    } else if (masteryProperty === 'slow') {
+      masteryEffectAdds.push({
+        targetId: masteryTargetId,
+        effect: {
+          id: ctx.createId(),
+          slug: 'mastery:slow',
+          labelEs: 'Ralentizado',
+          sourceActorId: attackerChar!.id,
+          durationRounds: 10,
+          remainingRounds: 10,
+          expiryTiming: 'start_of_source_turn',
+          modifiers: [
+            {
+              slug: 'mastery:slow:speed',
+              labelEs: 'Ralentizado',
+              target: 'speed',
+              value: -10,
+              type: 'status',
+            },
+          ],
+        },
+      });
+      masteryOutcome = {
+        property: masteryProperty,
+        labelEs,
+        detailEs: '−10 pies de velocidad',
+        targetId: masteryTargetId,
+      };
+    } else if (masteryProperty === 'vex') {
+      masteryEffectAdds.push({
+        targetId: attackerChar!.id,
+        effect: {
+          id: ctx.createId(),
+          slug: 'mastery:vex',
+          labelEs: 'Vexado',
+          sourceActorId: attackerChar!.id,
+          durationRounds: 10,
+          remainingRounds: 10,
+          expiryTiming: 'end_of_source_turn',
+          consumeOnUse: true,
+          modifiers: [
+            {
+              slug: 'mastery:vex:advantage',
+              labelEs: 'Vexado',
+              target: 'attack',
+              grantsAdvantage: true,
+              type: 'circumstance',
+            },
+          ],
+        },
+      });
+      masteryOutcome = {
+        property: masteryProperty,
+        labelEs,
+        detailEs: 'ventaja en tu próximo ataque del turno',
+        targetId: masteryTargetId,
+      };
+    } else if (masteryProperty === 'cleave') {
+      masteryOutcome = {
+        property: masteryProperty,
+        labelEs,
+        detailEs: 'habilitado un ataque extra contra otra criatura',
+        targetId: masteryTargetId,
+      };
+    }
+  }
+
   let damageRolls: number[] = [];
   let rawDamage = 0;
   let damageRelation: DamageRelation = 'normal';
@@ -1339,12 +1728,55 @@ export function resolveCombatAttack(
         }
       }
     }
+
+    // Maestría «Hender» (Cleave): el ataque extra no suma el modificador de habilidad.
+    if (usingCleaveFollowUp && weaponAbilityMod > 0) {
+      rawDamage = Math.max(0, rawDamage - weaponAbilityMod);
+      damageApplied = Math.max(0, damageApplied - weaponAbilityMod);
+    }
+  }
+
+  // Maestría «Rozar» (Graze): al fallar, daño igual al modificador de habilidad.
+  if (!hit && masteryOwned && masteryProperty === 'graze' && !damagePending) {
+    const grazeDamage = Math.max(0, weaponAbilityMod);
+    if (grazeDamage > 0) {
+      rawDamage = grazeDamage;
+      damageApplied = grazeDamage;
+      damageRelation = 'normal';
+      masteryOutcome = {
+        property: 'graze',
+        labelEs: WEAPON_MASTERY_LABELS_ES.graze,
+        detailEs: `fallaste, pero Rozar aplica ${grazeDamage} de daño`,
+        targetId: masteryTargetId,
+      };
+    }
   }
 
   const nextCombat = cloneCombatStateLocal(state.combat);
   consumeCombatActionEconomy(nextCombat.combatants[attackerIdx]!, actionCost);
   if (sneakAttackApplied) {
     nextCombat.combatants[attackerIdx]!.sneakAttackUsedThisTurn = true;
+  }
+  if (nickFreeAttack) {
+    nextCombat.combatants[attackerIdx]!.nickUsedThisTurn = true;
+  }
+  if (masteryOwned && masteryProperty === 'cleave' && hit) {
+    nextCombat.combatants[attackerIdx]!.cleaveReady = true;
+  }
+  if (usingCleaveFollowUp) {
+    nextCombat.combatants[attackerIdx]!.cleaveReady = false;
+  }
+  // Los efectos de maestría solo pueden persistir en el `Character` si el
+  // afectado es un PJ; contra enemigos viven en el combatiente.
+  const masteryDeltaEffects: Array<{ targetId: string; effect: ActiveEffect }> =
+    [];
+  for (const pending of masteryEffectAdds) {
+    if (!targetChar && pending.targetId === target.id) {
+      const comb = nextCombat.combatants[targetIdx]!;
+      comb.activeEffects = [...(comb.activeEffects ?? []), pending.effect];
+    } else {
+      masteryDeltaEffects.push(pending);
+    }
   }
   const updatedTargetCombatant = nextCombat.combatants[targetIdx]!;
 
@@ -1398,6 +1830,14 @@ export function resolveCombatAttack(
   if (addUnconscious) {
     const conds = new Set(updatedTargetCombatant.conditions ?? []);
     conds.add('unconscious');
+    updatedTargetCombatant.conditions = Array.from(conds);
+  }
+  if (masteryPushPosition) {
+    updatedTargetCombatant.position = masteryPushPosition;
+  }
+  if (masteryConditionAdds.length > 0) {
+    const conds = new Set(updatedTargetCombatant.conditions ?? []);
+    for (const cond of masteryConditionAdds) conds.add(cond);
     updatedTargetCombatant.conditions = Array.from(conds);
   }
 
@@ -1458,7 +1898,7 @@ export function resolveCombatAttack(
   const nextSeq = state.lastSeq + 1;
   const stateDelta: GameStateDelta = {
     combat: nextCombat,
-    ...(targetChar && hit && (damageApplied > 0 || targetHpAfter !== targetHpBefore)
+    ...(targetChar && (damageApplied > 0 || targetHpAfter !== targetHpBefore)
       ? {
           hpChanges: [
             {
@@ -1480,12 +1920,26 @@ export function resolveCombatAttack(
             : {}),
         }
       : {}),
-    ...(targetChar && addUnconscious
+    ...(targetChar && (addUnconscious || masteryConditionAdds.length > 0)
       ? {
           conditionsAdded: [
-            { actorId: targetChar.id, condition: 'unconscious' as const },
+            ...(addUnconscious
+              ? [
+                  {
+                    actorId: targetChar.id,
+                    condition: 'unconscious' as const,
+                  },
+                ]
+              : []),
+            ...masteryConditionAdds.map((condition) => ({
+              actorId: targetChar!.id,
+              condition,
+            })),
           ],
         }
+      : {}),
+    ...(masteryDeltaEffects.length > 0
+      ? { effectsAdded: masteryDeltaEffects }
       : {}),
     ...(conditionsRemovedDelta.length > 0
       ? { conditionsRemoved: conditionsRemovedDelta }
@@ -1564,6 +2018,7 @@ export function resolveCombatAttack(
       damageRelation,
       damageApplied,
       ...(sneakAttackApplied ? { sneakAttackApplied } : {}),
+      ...(masteryOutcome ? { weaponMastery: masteryOutcome } : {}),
       absorbedByTemp,
       targetHpBefore,
       targetHpAfter,
@@ -1607,6 +2062,7 @@ export function resolveCombatAttack(
     damageRelation,
     damageApplied,
     ...(sneakAttackApplied ? { sneakAttackApplied } : {}),
+    ...(masteryOutcome ? { weaponMastery: masteryOutcome } : {}),
     targetHpBefore,
     targetHpAfter,
     targetDefeated,

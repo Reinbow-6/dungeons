@@ -12,6 +12,7 @@ import {
   DIVINE_ORDER_SPECS,
   FIGHTING_STYLE_SPECS,
   getAbilityModifier,
+  isWeaponProficientForClass,
   POINT_BUY_BUDGET,
   POINT_BUY_COSTS,
   SPECIES_SPECS,
@@ -2226,13 +2227,30 @@ function CharacterCreatorContent({
                       >
                         {WEAPON_OPTIONS.map((wId) => {
                           const item = STANDARD_SHOP_ITEMS[wId];
+                          const proficient = isWeaponProficientForClass(
+                            classId,
+                            classId === "cleric" ? divineOrder : null,
+                            wId,
+                          );
                           return (
                             <option key={wId} value={wId}>
                               {item?.nameEs ?? wId}
+                              {proficient ? "" : " · sin competencia"}
                             </option>
                           );
                         })}
                       </select>
+                      {!isWeaponProficientForClass(
+                        classId,
+                        classId === "cleric" ? divineOrder : null,
+                        startingWeaponId,
+                      ) && (
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                          Sin competencia con esta arma: no sumás el bonificador
+                          de competencia al ataque (Orden divina Protector suma
+                          las marciales).
+                        </span>
+                      )}
                     </label>
 
                     <label className="flex flex-col gap-1">

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { StandardWeaponIdSchema, type StandardWeaponId } from './combat.js';
+import { StandardWeaponIdSchema, weaponMasteryLabelEs, type StandardWeaponId } from './combat.js';
 import {
   computeCharacterAc,
   isStandardArmorId,
@@ -712,24 +712,17 @@ export const HighElfCantripIdSchema = z.enum([
 ]);
 export type HighElfCantripId = z.infer<typeof HighElfCantripIdSchema>;
 
-export const WEAPON_MASTERY_BY_WEAPON: Record<StandardWeaponId, string> = {
-  longsword: 'Socavar',
-  greataxe: 'Hender',
-  greatsword: 'Rozar',
-  battleaxe: 'Derribar',
-  shortsword: 'Vexar',
-  rapier: 'Vexar',
-  dagger: 'Mellar',
-  handaxe: 'Vexar',
-  mace: 'Socavar',
-  quarterstaff: 'Derribar',
-  spear: 'Socavar',
-  shortbow: 'Vexar',
-  longbow: 'Ralentizar',
-  'light-crossbow': 'Ralentizar',
-  torch: 'Quemar',
-  unarmed: 'Empujar',
-};
+/**
+ * Etiqueta ES de la propiedad de maestría de cada arma. Fuente única: el catálogo
+ * de `combat.ts` (misma tabla que usa el motor para aplicar la propiedad).
+ */
+export const WEAPON_MASTERY_BY_WEAPON: Record<StandardWeaponId, string> =
+  Object.fromEntries(
+    StandardWeaponIdSchema.options.map((weaponId) => [
+      weaponId,
+      weaponMasteryLabelEs(weaponId),
+    ]),
+  ) as Record<StandardWeaponId, string>;
 
 export interface PointBuyValidationResult {
   valid: boolean;

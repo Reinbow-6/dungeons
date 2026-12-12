@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6** con `CLS-01`, `CLS-02` y `ECO-01` en `hecho` y **`FEA-04` en `en curso`** (faltan maestrías con efecto táctico y armas marciales de `Orden divina`); **`BUG-07` resuelto** (el store Postgres ignoraba el id del mensaje: la edición de narración devolvía 404); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
+Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` resuelto** (el store Postgres ignoraba el id del mensaje: la edición de narración devolvía 404); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
 
 ---
 
@@ -305,23 +305,29 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** visible al seleccionar clase en `CharacterCreatorDialog`; ausente en tarjetas de presets.
 - **Tamaño:** S.
 
-### FEA-04 · Cablear rasgos de clase Nv 1–2 y magia racial hoy descriptivos · `en curso`
+### FEA-04 · Cablear rasgos de clase Nv 1–2 y magia racial hoy descriptivos · `hecho`
 - **Evidencia:** `packages/rules/src/features.ts` (`resolveUseFeature` + evento reversible `FEATURE_USED`), `packages/rules/src/combat.ts` (`Ataque furtivo` 1/turno con ventaja o aliado adyacente, `Estilos de combate` `dueling`/`archery`/`great_weapon`, `Furia` y `Maleficio`), `packages/rules/src/modifiers.ts` (`Orden divina: Taumaturgo`), `packages/rules/src/spells.ts` (`asRitual` / `Adepto ritual`), `packages/rules/src/rest-and-death.ts` (`resolveHeal` con `featureUses.second_wind`, Pact Magic y Furia en descanso corto), `packages/rules/src/character-builder.ts` (selectores de Guerrero/Clérigo/Alto Elfo, Tiefling `thaumaturgy`, Dracónido `breath_weapon`), `apps/web/agent/tools/use-feature.ts`, `apps/web/lib/game/presets.ts`, `apps/web/components/game/{character-creator-dialog,character-sheet-dialog,tool-parts}.tsx`, `packages/rules/tests/features.test.ts` y `apps/web/tests/progression-economy-creator.test.ts`.
 - **Qué hacer:** cablear progresivamente en `packages/rules` (eventos reversibles + tests) empezando por los de combate (`Tomar aliento`, `Ataque furtivo`, `Inspiración bárdica`).
 - **Aceptación:** cada rasgo cableado consume/recarga su pool en `event_log` y aplica su efecto sin depender de que el DM lo improvise.
 - **Tamaño:** M–L (divisible por clase).
-- **Pendiente de cierre (declarado el 2026-12-12, no ejecutado):**
-  1. **Maestrías con armas sin efecto táctico.** `character-builder.ts:1140-1174` valida y guarda
-     `weaponMasteries` (3 en Guerrero, 2 en Bárbaro/Paladín, defaults si se omite) pero **ninguna
-     propiedad de maestría** (derribar/Topple, empujar/Push, Vex, Sap, Slow, Nick) se aplica al
-     atacar: `features.ts` no las conoce y `combat.ts` no las lee. Hoy es metadata de ficha que el DM
-     tendría que improvisar. *Aceptación:* atacar con un arma dominada emite su propiedad en
-     `event_log` (salvación CD 8 + mod. de FUE/DES + competencia, más condición o desplazamiento).
-  2. **`Orden divina` Protector sólo cubre armadura.** `character-builder.ts:1079-1093` suma `heavy`
-     y `chain-mail` al paquete inicial, pero **no** agrega competencia con armas marciales (0
-     ocurrencias de `martial` en `character-builder.ts`) ni ofrece armas marciales por encima del
-     catálogo estándar del kit. *Aceptación:* el Protector obtiene competencia con armas marciales y
-     el creador le ofrece armas marciales del catálogo estándar; el Taumaturgo no cambia.
+- **Cierre (2026-12-12) — los dos pendientes que había declarado Gemini:**
+  1. **Maestrías con efecto táctico.** `packages/rules/src/combat.ts` define el catálogo
+     `WEAPON_MASTERY_PROPERTY_BY_WEAPON` (arma → propiedad, una sola fuente que también alimenta
+     `WEAPON_MASTERY_BY_WEAPON`) y `resolveCombatAttack` aplica las ocho: **Derribar** (salvación de
+     CON CD 8 + mod. + competencia → `prone`), **Empujar** (2 casillas en la grilla), **Socavar**
+     (desventaja en el próximo ataque), **Ralentizar** (−10 pies), **Vexar** (ventaja en el próximo
+     ataque, se consume), **Rozar** (daño = mod. al fallar), **Mellar** (`nickUsedThisTurn`, no gasta
+     la Acción Adicional) y **Hender** (`cleaveReady` habilita el ataque extra sin mod. de daño).
+     La propiedad solo aplica si el PJ la eligió en `weaponMasteries`. Se agregó `warhammer`
+     (1d8 contundente, Empuje) al catálogo estándar porque ninguna arma tenía `push`.
+  2. **`Orden divina` Protector y armas marciales.** `isWeaponProficientForClass` /
+     `isWeaponProficient` resuelven competencia por clase y orden: sin competencia **no se suma el
+     bonificador de competencia** al ataque (`buildWeaponAttack`); Protector habilita todas las
+     marciales; el creador marca cada arma como «sin competencia» y avisa al elegirla. La ficha ya
+     listaba las maestrías; el registro de eventos muestra el detalle de la propiedad aplicada.
+- **Verificación:** `packages/rules/tests/weapon-mastery.test.ts` (10 tests: catálogo, competencia,
+  las ocho propiedades), más `pnpm typecheck`, `pnpm test` (193/193, contrato Postgres incluido),
+  `eslint --max-warnings 0` y `next build` en verde.
 
 ### ECO-01 · Mercado únicamente contextual (mercader presente) · `hecho`
 - **Evidencia:** `packages/rules/src/economy.ts` (`getMerchantContext`), `apps/web/app/api/game/economy/route.ts` (`422 NO_MERCHANT_PRESENT`) y `apps/web/components/game/game-sidebar.tsx` (botón `Mercado` + `ShopDialog` condicionados a `merchantContext.available`).
@@ -367,7 +373,7 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 | 3 | HUD-03, HUD-05, UX-01 | Superficies nuevas y mejoras de flujo en mesa |
 | 4 | AUD-01 → AUD-06 | Desbloquear build/migraciones, corregir Dice v2 y cerrar seguridad antes de limpiar deuda |
 | 5 | PACK-01, PACK-02, LOOK-01, PACK-03 | Cerrar la cobertura de `readAloudEs`, blindar el extractor con tests y arreglar el lookup de reglas |
-| 6 | CLS-01, CLS-02, FEA-04, ECO-01 | Completar SRD 5.2.1 (12 clases + rasgos Nv 1 reales) y coherencia de tienda en escena; **FEA-04 sigue abierto** por maestrías y armas marciales |
+| 6 | CLS-01, CLS-02, FEA-04, ECO-01 | Completar SRD 5.2.1 (12 clases + rasgos Nv 1 reales) y coherencia de tienda en escena |
 | 7 | UI-07, UI-08, SYS-02, SYS-03 | Rediseño de Game HUD/Ficha (previa sesión de diseño), iconografía y pulido remoto |
 
 ## Decisiones cerradas

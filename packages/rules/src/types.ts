@@ -416,6 +416,10 @@ export const CombatantSchema = z.object({
   activeEffects: z.array(ActiveEffectSchema).optional(),
   position: GridPositionSchema.optional(),
   sneakAttackUsedThisTurn: z.boolean().optional(),
+  /** Maestría «Mellar» (Nick): el ataque extra ya no gastó la Acción Adicional este turno. */
+  nickUsedThisTurn: z.boolean().optional(),
+  /** Maestría «Hender» (Cleave): habilitado un ataque extra tras impactar. */
+  cleaveReady: z.boolean().optional(),
   defeated: z.boolean(),
 });
 export type Combatant = z.infer<typeof CombatantSchema>;

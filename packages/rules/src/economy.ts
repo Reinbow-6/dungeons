@@ -263,6 +263,13 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
     goldPrice: 25,
     descriptionEs: 'Arma sencilla a distancia con recarga (1d8 perforante).',
   },
+  warhammer: {
+    id: 'warhammer',
+    nameEs: 'Martillo de guerra',
+    category: 'weapon',
+    goldPrice: 15,
+    descriptionEs: 'Arma marcial versátil (1d8 contundente; maestría Empuje).',
+  },
   torch: {
     id: 'torch',
     nameEs: 'Antorcha',
