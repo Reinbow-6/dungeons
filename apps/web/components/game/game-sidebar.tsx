@@ -1877,6 +1877,14 @@ export function GameSidebar({
                       : null
                     const altEndings =
                       progress?.endings.filter((e) => !e.isStandard) ?? []
+                    // Un final alternativo no se revela hasta lograrlo: el propio
+                    // título ya spoilea el desenlace. Solo se muestran los
+                    // desbloqueados; el resto queda como un conteo sin nombres.
+                    const unlockedAltEndings = altEndings.filter(
+                      (e) => e.unlocked
+                    )
+                    const lockedAltEndingsCount =
+                      altEndings.length - unlockedAltEndings.length
 
                     return (
                       <div
@@ -2828,7 +2836,7 @@ export function GameSidebar({
                         })()}
 
                         {/* 4. Finales alternativos (colapsado por defecto) */}
-                        {progress && altEndings.length > 0 && (
+                        {progress && unlockedAltEndings.length > 0 && (
                           <details className="hud-accordion group rounded-none border border-border bg-card/85">
                             <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground select-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                               <span className="flex min-w-0 items-center gap-1.5">
@@ -2846,38 +2854,33 @@ export function GameSidebar({
                               </span>
                             </summary>
                             <div className="flex flex-col gap-1.5 border-t border-border p-3">
-                              {altEndings.map((ending) => (
+                              {unlockedAltEndings.map((ending) => (
                                 <div
                                   key={ending.id}
-                                  className={cn(
-                                    "rounded-none border px-2.5 py-1.5 text-[10.5px]",
-                                    ending.unlocked
-                                      ? "border-l-2 border-emerald-500/35 border-l-emerald-500 bg-emerald-500/10 text-foreground"
-                                      : "border-border bg-background/50 text-muted-foreground"
-                                  )}
+                                  className="rounded-none border border-l-2 border-emerald-500/35 border-l-emerald-500 bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px] text-foreground"
                                 >
                                   <div className="flex items-center justify-between gap-2 font-medium">
                                     <span className="inline-flex items-center gap-1.5">
-                                      {ending.unlocked ? (
-                                        <CheckCircle2Icon className="size-3 text-emerald-600 dark:text-emerald-400" />
-                                      ) : (
-                                        <LockIcon className="size-3 opacity-70" />
-                                      )}
+                                      <CheckCircle2Icon className="size-3 text-emerald-600 dark:text-emerald-400" />
                                       {ending.titleEs}
                                     </span>
-                                    {ending.unlocked && (
-                                      <span className="font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300">
-                                        DESBLOQUEADO
-                                      </span>
-                                    )}
+                                    <span className="font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300">
+                                      DESBLOQUEADO
+                                    </span>
                                   </div>
-                                  {ending.unlocked && (
-                                    <p className="mt-1 text-[10px] leading-snug opacity-90">
-                                      {ending.summaryEs}
-                                    </p>
-                                  )}
+                                  <p className="mt-1 text-[10px] leading-snug opacity-90">
+                                    {ending.summaryEs}
+                                  </p>
                                 </div>
                               ))}
+                              {lockedAltEndingsCount > 0 && (
+                                <p className="inline-flex items-center gap-1.5 border border-border bg-background/50 px-2.5 py-1.5 text-[10px] text-muted-foreground">
+                                  <LockIcon className="size-3 opacity-70" />
+                                  {lockedAltEndingsCount === 1
+                                    ? "Queda 1 desenlace alternativo sin descubrir."
+                                    : `Quedan ${lockedAltEndingsCount} desenlaces alternativos sin descubrir.`}
+                                </p>
+                              )}
                             </div>
                           </details>
                         )}
