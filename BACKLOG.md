@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-10** — Tandas 0–4 completas (`hecho` tras `AUD-06` + limpieza de `docs/` históricos y `.agents/skills/`); **Tanda 5 (`PACK-01..03` + `LOOK-01`)** pospuesta por decisión del usuario.
+Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6** con `CLS-01`, `CLS-02` y `ECO-01` en `hecho` y **`FEA-04` en `en curso`** (faltan maestrías con efecto táctico y armas marciales de `Orden divina`); **`BUG-07` resuelto** (el store Postgres ignoraba el id del mensaje: la edición de narración devolvía 404); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
 
 ---
 
@@ -76,6 +76,31 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   (lista de campañas) + acceso al selector del header.
 - **Aceptación:** primer render = welcome para usuario nuevo y recurrente; "Cargar partida" lleva a
   la lista con la última campaña primero. **Tamaño:** S–M.
+
+### BUG-07 · `saveMessages` de Postgres ignoraba el id del mensaje · `hecho`
+- **Evidencia:** `apps/web/lib/game/store/supabase-store.ts:1390` insertaba en `messages` **sin `id`**
+  (la base generaba otro UUID), mientras que `InMemoryGameStore.saveMessages`
+  (`memory-store.ts:655`) sí persiste `id: m.id || randomUUID()`. `updateMessageText`
+  (`supabase-store.ts:1441`) busca la fila **por `id`**, así que devolvía `null` y
+  `PATCH /api/game/messages` respondía `404 MESSAGE_NOT_FOUND`.
+- **Cómo apareció:** sólo ejecutando `apps/web/tests/supabase-store-contract.test.ts` **con
+  `DATABASE_URL`**. Sin esa variable el bloque `describe.skipIf` (`:176`) se saltea y el test de
+  replays corre contra `InMemoryGameStore`, que sí respeta el contrato (ver AUD-05).
+- **Impacto:** con Postgres real, editar una narración del DM daba 404, y el camino
+  `continuingAssistantId` de `/api/chat` ("Continuar narración") insertaba un mensaje nuevo en vez
+  de extender el mismo.
+- **Qué hacer:** persistir `m.id` en el insert cuando venga; aserción de contrato en el test
+  (el `id` devuelto por el PATCH debe ser el provisto); que la verificación del repo corra la suite
+  de contrato **con** `DATABASE_URL` cuando exista `.env.local`.
+- **Aceptación:** `vitest run tests/supabase-store-contract.test.ts` con `DATABASE_URL` pasa 2/2 sin
+  skips, y un `id` provisto sobrevive el round-trip `saveMessages` → `updateMessageText`.
+- **Tamaño:** S.
+- **Cierre (2026-12-12):** `supabase-store.ts` ahora persiste el `id` provisto
+  (`onConflictDoNothing().returning()` + fallback sin id si ese UUID ya existe, para no pisar un
+  mensaje revertido ni romper con un id ajeno). Aserción de contrato agregada en
+  `supabase-store-contract.test.ts` (`message.id === msgId`). Verificado: contrato **2/2 con
+  Postgres real**, `pnpm typecheck`, `pnpm test` (192 passed / 1 skipped) y `eslint --max-warnings 0`
+  en verde.
 
 ---
 
@@ -264,6 +289,74 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** "veneno" encuentra `poisoned`; "salvar contra miedo" devuelve `frightened`; un typo devuelve `hintEs` en vez de `[]`.
 - **Tamaño:** S (cada punto por separado).
 
+---
+
+## Tanda 6 — Clases, rasgos Nv 1 y reglas de mesa (SRD 5.2.1)
+
+### CLS-01 · Completar las 6 clases restantes de SRD 5.2.1 · `hecho`
+- **Evidencia:** `packages/rules/src/types.ts` (`CharacterClassIdSchema` con las 12 clases), `packages/rules/src/progression.ts` (`WARLOCK_PACT_SLOTS`, `CLASS_PROGRESSION_SPECS` de `barbarian`/`druid`/`monk`/`paladin`/`sorcerer`/`warlock`, reemplazo de pact slots y escalado de `featureUses`), `packages/rules/src/character-builder.ts` (`CLASS_STARTING_KITS`, `UPCOMING_CLASSES_ES = []`), `packages/rules/src/economy.ts` (`computeCharacterAc` con Defensa sin armadura de Bárbaro/Monje y `greataxe`), `packages/rules/src/combat.ts` (`Artes marciales` y `greataxe`), `packages/rules/src/spells.ts` (`eldritch-blast`, `produce-flame`, `entangle`, `hex`, `hellish-rebuke`, `divine-smite`, `prestidigitation`, `thaumaturgy`, `detect-magic`), `apps/web/components/game/character-creator-dialog.tsx` y `packages/rules/tests/character-builder.test.ts`.
+- **Qué hacer:** definir progresión (`progression.ts`), `CLASS_STARTING_KITS` legales a Nv 1 (`character-builder.ts`), conjuros base en `CORE_SPELLS_521` cuando falten y habilitarlas en `CharacterClassIdSchema` y `CharacterCreatorDialog`.
+- **Aceptación:** las 12 clases SRD 5.2.1 se pueden crear, subir de nivel y jugar en Digital e Híbrido con tests deterministas en `@dungeons/rules`.
+- **Tamaño:** L.
+
+### CLS-02 · Indicador de complejidad de clase en creación manual · `hecho`
+- **Evidencia:** `packages/rules/src/progression.ts` (`ClassComplexity`), `packages/rules/src/character-builder.ts` (`UPCOMING_CLASSES_ES`) y `apps/web/components/game/character-creator-dialog.tsx` (`CLASS_COMPLEXITY_BADGE`) — badge `Baja` / `Media` / `Alta` visible en las tarjetas de clase y en la vista previa Nv. 1 del creador manual (sin aparecer en presets).
+- **Qué hacer:** mostrar badge `Complejidad: Baja / Media / Alta` por clase **únicamente** en el creador manual (no en los presets).
+- **Aceptación:** visible al seleccionar clase en `CharacterCreatorDialog`; ausente en tarjetas de presets.
+- **Tamaño:** S.
+
+### FEA-04 · Cablear rasgos de clase Nv 1–2 y magia racial hoy descriptivos · `en curso`
+- **Evidencia:** `packages/rules/src/features.ts` (`resolveUseFeature` + evento reversible `FEATURE_USED`), `packages/rules/src/combat.ts` (`Ataque furtivo` 1/turno con ventaja o aliado adyacente, `Estilos de combate` `dueling`/`archery`/`great_weapon`, `Furia` y `Maleficio`), `packages/rules/src/modifiers.ts` (`Orden divina: Taumaturgo`), `packages/rules/src/spells.ts` (`asRitual` / `Adepto ritual`), `packages/rules/src/rest-and-death.ts` (`resolveHeal` con `featureUses.second_wind`, Pact Magic y Furia en descanso corto), `packages/rules/src/character-builder.ts` (selectores de Guerrero/Clérigo/Alto Elfo, Tiefling `thaumaturgy`, Dracónido `breath_weapon`), `apps/web/agent/tools/use-feature.ts`, `apps/web/lib/game/presets.ts`, `apps/web/components/game/{character-creator-dialog,character-sheet-dialog,tool-parts}.tsx`, `packages/rules/tests/features.test.ts` y `apps/web/tests/progression-economy-creator.test.ts`.
+- **Qué hacer:** cablear progresivamente en `packages/rules` (eventos reversibles + tests) empezando por los de combate (`Tomar aliento`, `Ataque furtivo`, `Inspiración bárdica`).
+- **Aceptación:** cada rasgo cableado consume/recarga su pool en `event_log` y aplica su efecto sin depender de que el DM lo improvise.
+- **Tamaño:** M–L (divisible por clase).
+- **Pendiente de cierre (declarado el 2026-12-12, no ejecutado):**
+  1. **Maestrías con armas sin efecto táctico.** `character-builder.ts:1140-1174` valida y guarda
+     `weaponMasteries` (3 en Guerrero, 2 en Bárbaro/Paladín, defaults si se omite) pero **ninguna
+     propiedad de maestría** (derribar/Topple, empujar/Push, Vex, Sap, Slow, Nick) se aplica al
+     atacar: `features.ts` no las conoce y `combat.ts` no las lee. Hoy es metadata de ficha que el DM
+     tendría que improvisar. *Aceptación:* atacar con un arma dominada emite su propiedad en
+     `event_log` (salvación CD 8 + mod. de FUE/DES + competencia, más condición o desplazamiento).
+  2. **`Orden divina` Protector sólo cubre armadura.** `character-builder.ts:1079-1093` suma `heavy`
+     y `chain-mail` al paquete inicial, pero **no** agrega competencia con armas marciales (0
+     ocurrencias de `martial` en `character-builder.ts`) ni ofrece armas marciales por encima del
+     catálogo estándar del kit. *Aceptación:* el Protector obtiene competencia con armas marciales y
+     el creador le ofrece armas marciales del catálogo estándar; el Taumaturgo no cambia.
+
+### ECO-01 · Mercado únicamente contextual (mercader presente) · `hecho`
+- **Evidencia:** `packages/rules/src/economy.ts` (`getMerchantContext`), `apps/web/app/api/game/economy/route.ts` (`422 NO_MERCHANT_PRESENT`) y `apps/web/components/game/game-sidebar.tsx` (botón `Mercado` + `ShopDialog` condicionados a `merchantContext.available`).
+- **Qué hacer:** habilitar `Mercado` solo cuando la escena actual o un NPC presente en escena tenga contexto de comercio/mercader (con mensaje claro cuando no hay mercader disponible).
+- **Aceptación:** sin mercader en escena no se puede abrir/operar la tienda; con mercader presente (o en escena de posada/mercado) se habilita normalmente.
+- **Tamaño:** S.
+
+---
+
+## Tanda 7 — Rediseño de HUD RPG, iconografía y deuda técnica menor
+
+### UI-07 · Rediseño de Ficha lateral, Diario, Ribbon de combate y Game HUD RPG · `nuevo`
+- **Evidencia:** `mockups/redesign-iconos-hud-v1.html` y feedback de mesa — la Ficha lateral, el Diario y el Ribbon de combate aún no convencen; se busca evaluar un **Game HUD inferior estilo RPG** (acciones básicas + conjuros rápidos integrados al composer) con visibilidad mutuamente excluyente frente a los paneles laterales.
+- **Qué hacer:** sesión de diseño (`/grill-me` o `/plan`) antes de implementar para cerrar interacción de slots, responsive móvil y relación con `DESIGN.md`.
+- **Aceptación:** diseño aprobado y validado en desktop y móvil sin duplicar controles entre el Game HUD y la Ficha lateral.
+- **Tamaño:** L. **Depende de:** sesión de diseño.
+
+### UI-08 · Iconografía D&D curada (`anaislalovi/dnd5e-icons` / Elderberry Inn) · `nuevo`
+- **Evidencia:** `mockups/redesign-iconos-hud-v1.html` — set SVG MIT disponible para clases, escuelas de magia, condiciones y acciones.
+- **Qué hacer:** curar e integrar 15–30 SVGs vectoriales con `currentColor` en Ficha, HUD y acciones, manteniendo consistencia con `DESIGN.md`.
+- **Aceptación:** iconos nítidos en claro/oscuro sin cargar fuentes completas ni romper `eslint --max-warnings 0`.
+- **Tamaño:** S–M.
+
+### SYS-02 · Sync incremental en `/api/game/rooms/sync` · `nuevo`
+- **Evidencia:** deuda arrastrada del smoke remoto (2026-12-04) — cada `GET /api/game/rooms/sync` devuelve la campaña completa (incluyendo pack estático) y tarda 3–4 s bajo polling sostenido.
+- **Qué hacer:** soportar payload incremental (`sinceSeq`) y cachear el `AdventurePack` en cliente/servidor.
+- **Aceptación:** respuestas incrementales livianas cuando solo cambia un turno o la cola en salas de 3–5 jugadores.
+- **Tamaño:** M.
+
+### SYS-03 · Validación en vivo de STT OpenRouter y epílogo en mesa remota · `nuevo`
+- **Evidencia:** `apps/web/tests/stt.test.ts` cubre `/api/stt` (`fish-audio/transcribe-2-pro:free`) con `fetch` mockeado; falta smoke real con `OPENROUTER_API_KEY` y recorrido completo hasta `EpilogueCard` en sala remota.
+- **Qué hacer:** ejecutar `pnpm --filter @dungeons/web smoke:stt` en entorno real y completar una partida corta remota verificando reacciones, acción adicional y epílogo.
+- **Aceptación:** transcripción real exitosa en producción y epílogo verificado sin errores de consola.
+- **Tamaño:** S.
+
 ## Orden propuesto
 
 | Tanda | Contenido | Por qué primero |
@@ -274,6 +367,8 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 | 3 | HUD-03, HUD-05, UX-01 | Superficies nuevas y mejoras de flujo en mesa |
 | 4 | AUD-01 → AUD-06 | Desbloquear build/migraciones, corregir Dice v2 y cerrar seguridad antes de limpiar deuda |
 | 5 | PACK-01, PACK-02, LOOK-01, PACK-03 | Cerrar la cobertura de `readAloudEs`, blindar el extractor con tests y arreglar el lookup de reglas |
+| 6 | CLS-01, CLS-02, FEA-04, ECO-01 | Completar SRD 5.2.1 (12 clases + rasgos Nv 1 reales) y coherencia de tienda en escena; **FEA-04 sigue abierto** por maestrías y armas marciales |
+| 7 | UI-07, UI-08, SYS-02, SYS-03 | Rediseño de Game HUD/Ficha (previa sesión de diseño), iconografía y pulido remoto |
 
 ## Decisiones cerradas
 
@@ -282,6 +377,7 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 3. **Retirados por ahora:** `BUG-05` (sin reproducir) y `FEA-03` (idea aún en desarrollo).
 4. **PACK:** `readAloudEs` se toma **solo** de los párrafos que el módulo marca como lectura. Si una escena no tiene caja, el campo se omite; no se deriva del resumen (decisión de producto, 2026-12-10).
 5. **PACK:** el pack se compila por capítulo (M2), no en un monolito con destilado: el destilado comprimía dos veces y perdía las cajas y las compuertas.
+6. **Verificación con Postgres:** `apps/web/tests/supabase-store-contract.test.ts` se ejecuta **con `DATABASE_URL`** (tomada de `apps/web/.env.local`) antes de cerrar una tanda — **sólo ese archivo**: el resto de la suite asume `InMemoryGameStore` y con Postgres real falla en masa por diseño. Sin esa variable el bloque de contrato se saltea en silencio — así se ocultaron dos fallos reales de `SupabaseGameStore` (AUD-05 y BUG-07).
 
 ## Descartado / no hacer (para no volver a discutirlo)
 

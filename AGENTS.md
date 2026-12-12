@@ -77,4 +77,12 @@ Antes de dar por terminado cualquier cambio (en Windows PowerShell usá `pnpm.cm
    pnpm.cmd --filter @dungeons/web build
    ```
    *(En Windows, si `next build` falla con `os error 5` por enlaces junction de Turbopack en sandbox, ejecutalo fuera del sandbox.)*
-3. Mantené `apps/web/.env.local` y archivos temporales locales fuera de commits.
+3. Si `apps/web/.env.local` define `DATABASE_URL`, corré **además** la suite de contrato del store,
+   que sin esa variable se saltea en silencio (`describe.skipIf`) y ya ocultó dos fallos reales de
+   `SupabaseGameStore` (AUD-05, BUG-07). Sólo ese archivo: el resto de la suite asume
+   `InMemoryGameStore` y con Postgres real falla en masa por diseño.
+   ```powershell
+   $env:DATABASE_URL = (Select-String -Path apps/web/.env.local -Pattern '^DATABASE_URL=(.+)$').Matches.Groups[1].Value
+   pnpm.cmd --filter @dungeons/web exec vitest run tests/supabase-store-contract.test.ts
+   ```
+4. Mantené `apps/web/.env.local` y archivos temporales locales fuera de commits.
