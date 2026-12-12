@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** (id de mensaje en Postgres y `reason` rechazado por los tools) y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
+Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; **`LOOK-01` hecho** (`lookup_rules` con sinónimos ES, fuzzy `hintEs`, `index` determinista y `mode: full`); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
 
 ---
 
@@ -300,11 +300,18 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** `lookupRules` devuelve las criaturas de campaña sin hardcodeo y el dedupe del tool deja de ser necesario.
 - **Tamaño:** M.
 
-### LOOK-01 · Endurecer `lookup_rules` · `nuevo`
-- **Evidencia:** `packages/srd/src/catalog.ts:743` — `scoreMatch` compara el query entero por substring; sin sinónimos, sin fuzzy, `[]` silencioso; los monstruos SRD salen sin ataques.
-- **Qué hacer:** (1) tokenizar y exigir AND de tokens ≥3 chars + sinónimos ES desde `translations-es.ts`; (2) `server_event: lookup_rules_miss` + `hintEs` cuando no hay resultados; (3) `mode: "summary" | "full"` con tope de chars y ataques/traits para monstruos SRD; (4) parámetro `index` para lookup determinista.
+### LOOK-01 · Endurecer `lookup_rules` · `hecho`
+- **Evidencia (original):** `packages/srd/src/catalog.ts:1088` (antes `:743`) — `scoreMatch` comparaba el query entero por substring; sin sinónimos, sin fuzzy, `[]` silencioso; los monstruos SRD salían sin ataques.
+- **Qué hacer:** (1) tokenizar y exigir AND de tokens ≥3 chars + sinónimos ES; (2) `server_event: lookup_rules_miss` + `hintEs` cuando no hay resultados; (3) `mode: "summary" | "full"` con tope de chars y ataques/traits para monstruos SRD; (4) parámetro `index` para lookup determinista.
 - **Aceptación:** "veneno" encuentra `poisoned`; "salvar contra miedo" devuelve `frightened`; un typo devuelve `hintEs` en vez de `[]`.
 - **Tamaño:** S (cada punto por separado).
+- **Cierre (2026-12-12):**
+  1. `lookupRulesDetailed({ query, index?, mode? })` en `packages/srd/src/catalog.ts`: tokens con stopwords ES (`LOOKUP_STOPWORDS_ES`), AND sobre índice/nombre/`nameEs`/sinónimos, alias de frases (`LOOKUP_PHRASE_ALIASES_ES`: «salvar contra miedo» → `frightened`) y sinónimos por índice (`LOOKUP_SYNONYMS_ES`: veneno → `poisoned`).
+  2. Sin resultados devuelve `hintEs` con el término más parecido (Levenshtein ≤ 3 sobre índices y nombres ES/EN). El tool emite `lookup_rules_miss` con el `requestId` del turno (nuevo campo opcional en `DmToolRuntime`).
+  3. `mode: "summary" | "full"`: resumen acotado a 260 chars y `detailsEs` hasta 1600 con descripción completa; los monstruos SRD ahora exponen `actions` y `specialAbilities` (nuevos campos en `SrdMonster`) y el modo full incluye «Ataques: …» y «Rasgos: …».
+  4. `index` hace lookup exacto por slug, sin pasar por el scoring, y valida coherencia con `category`.
+  - El tool (`apps/web/agent/tools/lookup-rules.ts`) expone `index`, `mode` y `reason`, y sigue prefiriendo el bestiario del pack.
+  - **Tests:** 6 nuevos en `packages/srd/tests/srd.test.ts` (veneno → poisoned, «salvar contra miedo» → frightened, AND de tokens, typo → `hintEs`, `index` determinista, full de `goblin-warrior` con ataques). `packages/srd` 16/16, `rules` 132/132, `web` 193/193, typecheck, eslint y build en verde.
 
 ---
 

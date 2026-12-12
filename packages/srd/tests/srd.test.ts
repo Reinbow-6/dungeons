@@ -11,6 +11,7 @@ import {
   listSkills,
   listSpells,
   lookupRules,
+  lookupRulesDetailed,
   parseSrdCostToGold,
   type PurchasableSrdItem,
   resolveSpellQuery,
@@ -252,5 +253,60 @@ describe('@dungeons/srd catalog & SRD 5.2.1 precedence', () => {
     if (!unknownNear.ok) {
       expect(unknownNear.suggestions[0]?.index).toBe('faerie-fire');
     }
+  });
+});
+
+describe('LOOK-01: lookup_rules endurecido', () => {
+  it('encuentra por sinónimo en español ("veneno" -> poisoned)', () => {
+    const res = lookupRulesDetailed({ query: 'veneno', category: 'condition' });
+    expect(res.results.length).toBeGreaterThan(0);
+    expect(res.results[0]?.index).toBe('poisoned');
+    expect(res.hintEs).toBeUndefined();
+  });
+
+  it('resuelve frases naturales ("salvar contra miedo" -> frightened)', () => {
+    const res = lookupRulesDetailed({ query: 'salvar contra miedo' });
+    expect(res.results[0]?.index).toBe('frightened');
+  });
+
+  it('exige AND de tokens y descarta palabras vacías', () => {
+    // Ambos tokens deben aparecer en la misma entrada (sinónimos + descripción).
+    const res = lookupRulesDetailed({ query: 'veneno desventaja' });
+    expect(res.results[0]?.index).toBe('poisoned');
+    // Una combinación imposible no devuelve basura.
+    const none = lookupRulesDetailed({ query: 'veneno bola de fuego' });
+    expect(none.results).toHaveLength(0);
+  });
+
+  it('devuelve hintEs con el nombre más parecido ante un typo', () => {
+    const res = lookupRulesDetailed({ query: 'frightend' });
+    expect(res.results).toHaveLength(0);
+    expect(res.hintEs).toBeTruthy();
+    expect(res.hintEs).toContain('frightened');
+  });
+
+  it('resuelve por índice exacto sin pasar por el scoring', () => {
+    const res = lookupRulesDetailed({ query: 'cualquier cosa', index: 'poisoned' });
+    expect(res.results).toHaveLength(1);
+    expect(res.results[0]?.index).toBe('poisoned');
+    expect(res.results[0]?.nameEs).toBe('Envenenado');
+
+    const fake = lookupRulesDetailed({ query: '', index: 'no-existe' });
+    expect(fake.results).toHaveLength(0);
+    expect(fake.hintEs).toBeTruthy();
+  });
+
+  it('mode "full" agrega detalles y los ataques del monstruo SRD; "summary" no', () => {
+    const summary = lookupRulesDetailed({ query: 'goblin-warrior', index: 'goblin-warrior', mode: 'summary' });
+    expect(summary.results[0]?.summaryEs.length).toBeLessThanOrEqual(261);
+    expect(summary.results[0]?.detailsEs).toBeUndefined();
+
+    const full = lookupRulesDetailed({ query: 'goblin-warrior', index: 'goblin-warrior', mode: 'full' });
+    const details = full.results[0]?.detailsEs ?? '';
+    expect(details.length).toBeGreaterThan(0);
+    expect(details).toContain('Ataques:');
+    expect(details).toContain('CR');
+    // El resumen corto sigue disponible y acotado.
+    expect((full.results[0]?.summaryEs ?? '').length).toBeLessThanOrEqual(261);
   });
 });

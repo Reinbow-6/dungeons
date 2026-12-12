@@ -705,7 +705,7 @@ export function createDmTools(rt: DmToolRuntime) {
     transition_scene: createTransitionSceneTool(rt),
     inventory: createInventoryTool(rt),
     rollback_to_event: createRollbackTool(rt),
-    lookup_rules: createLookupRulesTool(rt.adventurePack),
+    lookup_rules: createLookupRulesTool(rt),
     combat_start: createCombatStartTool(rt),
     combat_attack: createCombatAttackTool(rt),
     combat_next_turn: createCombatNextTurnTool(rt),

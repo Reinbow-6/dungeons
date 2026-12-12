@@ -117,6 +117,10 @@ export interface SrdMonster {
   damageResistances: string[];
   damageImmunities: string[];
   conditionImmunities: string[];
+  /** Acciones del statblock SRD (ataques, multiataque, etc.). */
+  actions?: Array<{ name: string; desc: string }>;
+  /** Rasgos especiales del statblock SRD. */
+  specialAbilities?: Array<{ name: string; desc: string }>;
   rulesetVersion: '5.2.1';
 }
 
@@ -126,6 +130,8 @@ export interface SrdLookupResult {
   name: string;
   nameEs: string;
   summaryEs: string;
+  /** Texto extendido (solo en `mode: "full"`): descripción completa y, en monstruos, ataques y rasgos. */
+  detailsEs?: string;
   rulesetVersion: '5.2.1';
 }
 

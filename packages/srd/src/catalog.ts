@@ -563,6 +563,8 @@ interface RawMonster {
   damage_resistances?: string[];
   damage_immunities?: string[];
   condition_immunities?: Array<{ index?: string; name?: string }>;
+  actions?: Array<{ name?: string; desc?: string }>;
+  special_abilities?: Array<{ name?: string; desc?: string }>;
 }
 
 const MONSTERS: SrdMonster[] = (monstersRaw as unknown as RawMonster[]).map(
@@ -600,6 +602,16 @@ const MONSTERS: SrdMonster[] = (monstersRaw as unknown as RawMonster[]).map(
     conditionImmunities: (raw.condition_immunities ?? []).map(
       (c) => c.index ?? c.name ?? '',
     ),
+    actions: (raw.actions ?? [])
+      .filter((a): a is { name: string; desc: string } =>
+        Boolean(a.name && a.desc),
+      )
+      .map((a) => ({ name: a.name, desc: a.desc })),
+    specialAbilities: (raw.special_abilities ?? [])
+      .filter((a): a is { name: string; desc: string } =>
+        Boolean(a.name && a.desc),
+      )
+      .map((a) => ({ name: a.name, desc: a.desc })),
     rulesetVersion: SRD_VERSION,
   };
 });
@@ -1079,58 +1091,372 @@ export function getAguasQuietasCreature(
   return AGUAS_QUIETAS_BESTIARY.find((c) => c.id === id);
 }
 
+export type LookupRulesMode = 'summary' | 'full';
+
 export interface LookupRulesInput {
   query: string;
   category?: SrdRuleCategory;
   limit?: number;
+  /** Lookup determinista por índice exacto (`poisoned`, `goblin`, `fireball`). */
+  index?: string;
+  /** `summary` (default, resumen corto) o `full` (descripción completa, ataques y rasgos). */
+  mode?: LookupRulesMode;
+}
+
+export interface LookupRulesOutcome {
+  results: SrdLookupResult[];
+  /** Sugerencia cuando no hubo resultados (typo o término desconocido). */
+  hintEs?: string;
+}
+
+const SUMMARY_MAX_CHARS = 260;
+const FULL_MAX_CHARS = 1600;
+
+/** Palabras que no aportan a la búsqueda y romperían el AND de tokens. */
+const LOOKUP_STOPWORDS_ES = new Set([
+  'contra',
+  'para',
+  'como',
+  'pero',
+  'sobre',
+  'entre',
+  'desde',
+  'hasta',
+  'cuando',
+  'donde',
+  'este',
+  'esta',
+  'estos',
+  'estas',
+  'esos',
+  'esas',
+  'del',
+  'las',
+  'los',
+  'una',
+  'uno',
+  'por',
+  'que',
+  'con',
+  'sin',
+  'sus',
+  'mas',
+  'muy',
+  'ser',
+  'hace',
+]);
+
+/** Frases en español que no coinciden con ningún `nameEs` del catálogo. */
+const LOOKUP_PHRASE_ALIASES_ES: Record<string, string> = {
+  'salvar contra miedo': 'frightened',
+  'salvacion contra miedo': 'frightened',
+  'tirada de salvacion contra miedo': 'frightened',
+  'miedo': 'frightened',
+  'veneno': 'poisoned',
+  'venenos': 'poisoned',
+  'toxina': 'poisoned',
+  'fatiga': 'exhaustion',
+  'cansancio': 'exhaustion',
+};
+
+/** Sinónimos ES por índice de catálogo (se suman al texto buscable). */
+const LOOKUP_SYNONYMS_ES: Record<string, readonly string[]> = {
+  poisoned: ['veneno', 'venenos', 'toxina', 'envenenar'],
+  frightened: ['miedo', 'temor', 'pavor', 'asustado'],
+  exhaustion: ['fatiga', 'cansancio', 'agotado'],
+  grappled: ['agarre', 'presa', 'sujetar'],
+  restrained: ['atado', 'inmovilizado', 'atar'],
+  stunned: ['aturdido', 'aturdimiento', 'aturdir'],
+  prone: ['derribado', 'tumbado', 'caido'],
+  invisible: ['invisibilidad', 'oculto'],
+  charmed: ['encanto', 'hechizo'],
+  blinded: ['ciego', 'ceguera'],
+  deafened: ['sordo', 'sordera'],
+  paralyzed: ['paralisis', 'paralizado'],
+  petrified: ['petrificado', 'piedra'],
+  incapacitated: ['incapacitado', 'inutilizado'],
+  concentration: ['concentracion', 'concentrarse'],
+  advantage: ['ventaja'],
+  disadvantage: ['desventaja', 'desventajas'],
+  healing: ['curacion', 'curar', 'sanar'],
+  'saving-throw': ['salvacion', 'salvar'],
+};
+
+function tokenizeSearchQuery(q: string): string[] {
+  const tokens = q
+    .split(/[^a-z0-9]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !LOOKUP_STOPWORDS_ES.has(t));
+  return Array.from(new Set(tokens));
+}
+
+function truncateEs(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+}
+
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(
+        (curr[j - 1] ?? 0) + 1,
+        (prev[j] ?? 0) + 1,
+        (prev[j - 1] ?? 0) + cost,
+      );
+    }
+    prev = curr;
+  }
+  return prev[b.length] ?? 0;
+}
+
+function buildLookupHint(rawQuery: string): string {
+  const q = normalizeSearchText(rawQuery);
+  let best: { index: string; nameEs: string; dist: number } | null = null;
+  const consider = (index: string, nameEs: string) => {
+    const dist = Math.min(
+      levenshtein(q, normalizeSearchText(index)),
+      levenshtein(q, normalizeSearchText(nameEs)),
+    );
+    if (!best || dist < best.dist) best = { index, nameEs, dist };
+  };
+
+  for (const c of CONDITIONS) consider(c.index, c.nameEs);
+  for (const s of SKILLS) consider(s.index, s.nameEs);
+  for (const e of EQUIPMENT) consider(e.index, e.nameEs);
+  for (const sp of SPELLS) consider(sp.index, sp.nameEs);
+  for (const m of MONSTERS) consider(m.index, m.nameEs);
+  for (const c of AGUAS_QUIETAS_BESTIARY) consider(c.id, c.nameEs);
+
+  const candidate = best as { index: string; nameEs: string; dist: number } | null;
+  if (candidate && candidate.dist <= 3) {
+    return `No encontré «${rawQuery}». ¿Quisiste decir «${candidate.nameEs}» (${candidate.index})? También podés probar con el nombre en inglés o con una sola palabra clave.`;
+  }
+  return `No encontré «${rawQuery}» en las reglas SRD 5.2.1. Probá con una sola palabra clave (condición, conjuro, equipo o criatura) o el nombre en inglés.`;
 }
 
 function scoreMatch(
   q: string,
+  tokens: readonly string[],
   index: string,
   name: string,
   nameEs: string,
   extra = '',
+  synonyms: readonly string[] = [],
 ): number {
   const nIdx = normalizeSearchText(index);
   const nName = normalizeSearchText(name);
   const nEs = normalizeSearchText(nameEs);
   const nExtra = normalizeSearchText(extra);
+  const nSyn = normalizeSearchText(synonyms.join(' '));
 
   if (nIdx === q || nName === q || nEs === q) return 100;
+  if (nSyn.split(' ').includes(q)) return 100;
   if (nEs.startsWith(q) || nName.startsWith(q) || nIdx.startsWith(q)) return 80;
   if (nEs.includes(q) || nName.includes(q) || nIdx.includes(q)) return 60;
+
+  if (tokens.length > 0) {
+    const named = `${nIdx} ${nName} ${nEs} ${nSyn}`;
+    const haystack = `${named} ${nExtra}`;
+    if (tokens.every((t) => haystack.includes(t))) {
+      const inName = tokens.filter((t) => named.includes(t)).length;
+      return 40 + Math.min(12, inName * 4);
+    }
+  }
+
   if (nExtra.includes(q)) return 25;
   return 0;
 }
 
+function lookupItem(
+  category: SrdRuleCategory,
+  index: string,
+  name: string,
+  nameEs: string,
+  summarySource: string,
+  detailsSource: string | undefined,
+  mode: LookupRulesMode,
+): SrdLookupResult {
+  return {
+    category,
+    index,
+    name,
+    nameEs,
+    summaryEs: truncateEs(summarySource, SUMMARY_MAX_CHARS),
+    ...(mode === 'full' && detailsSource
+      ? { detailsEs: truncateEs(detailsSource, FULL_MAX_CHARS) }
+      : {}),
+    rulesetVersion: SRD_VERSION,
+  };
+}
+
+function describeSrdMonster(m: SrdMonster): { summary: string; details: string } {
+  const summary = `CR ${m.challengeRating} · CA ${m.ac} · PG ${m.hp} (${m.hitDice}) · ${m.speedText}`;
+  const actions = (m.actions ?? [])
+    .map((a) => `${a.name}: ${a.desc}`)
+    .join(' ');
+  const traits = (m.specialAbilities ?? [])
+    .map((a) => `${a.name}: ${a.desc}`)
+    .join(' ');
+  const details = [
+    summary,
+    traits ? `Rasgos: ${traits}` : '',
+    actions ? `Ataques: ${actions}` : '',
+    `FUE ${m.abilities.str} · DES ${m.abilities.dex} · CON ${m.abilities.con} · INT ${m.abilities.int} · SAB ${m.abilities.wis} · CAR ${m.abilities.cha}`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return { summary, details };
+}
+
+function describeCampaignCreature(
+  c: AguasQuietasCreatureStatBlock,
+): { summary: string; details: string } {
+  const attacks = c.attacks
+    .map((a) => `${a.nameEs} (${a.kind === 'ranged' ? 'a distancia' : 'cuerpo a cuerpo'} +${a.attackBonus}, ${a.damageDice} ${a.damageType})`)
+    .join('; ');
+  const summary = `CR ${c.cr} · CA ${c.ac} · PG ${c.hp} · ${c.speedTextEs}. Ataques: ${attacks}.`;
+  const details = [
+    summary,
+    c.traitsEs.length > 0 ? `Rasgos: ${c.traitsEs.join(' ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return { summary, details };
+}
+
+function findLookupByIndex(
+  index: string,
+  mode: LookupRulesMode,
+): SrdLookupResult | null {
+  const key = index.trim().toLowerCase();
+  const condition = CONDITIONS.find((c) => c.index === key);
+  if (condition) {
+    return lookupItem(
+      'condition',
+      condition.index,
+      condition.name,
+      condition.nameEs,
+      condition.descriptionEs,
+      condition.descriptionEs,
+      mode,
+    );
+  }
+  const skill = SKILLS.find((s) => s.index === key);
+  if (skill) {
+    const base = `${skill.ability.toUpperCase()} — ${skill.descriptionEs}`;
+    return lookupItem('skill', skill.index, skill.name, skill.nameEs, base, base, mode);
+  }
+  const equipment = EQUIPMENT.find((e) => e.index === key);
+  if (equipment) {
+    return lookupItem(
+      'equipment',
+      equipment.index,
+      equipment.name,
+      equipment.nameEs,
+      equipment.descriptionEs,
+      equipment.descriptionEs,
+      mode,
+    );
+  }
+  const spell = SPELLS.find((s) => s.index === key);
+  if (spell) {
+    const base = `Nivel ${spell.level} · ${spell.castingTime} · ${spell.descriptionEs}`;
+    return lookupItem('spell', spell.index, spell.name, spell.nameEs, base, base, mode);
+  }
+  const campaignCreature = AGUAS_QUIETAS_BESTIARY.find((c) => c.id === key);
+  if (campaignCreature) {
+    const described = describeCampaignCreature(campaignCreature);
+    return lookupItem(
+      'monster',
+      campaignCreature.id,
+      campaignCreature.srdBaseIndex,
+      campaignCreature.nameEs,
+      described.summary,
+      described.details,
+      mode,
+    );
+  }
+  const monster = MONSTERS.find((m) => m.index === key);
+  if (monster) {
+    const described = describeSrdMonster(monster);
+    return lookupItem(
+      'monster',
+      monster.index,
+      monster.name,
+      monster.nameEs,
+      described.summary,
+      described.details,
+      mode,
+    );
+  }
+  return null;
+}
+
 /**
- * Accent-insensitive Spanish + English lookup across SRD 5.2.1 rules
- * and Aguas Quietas bestiary creatures.
+ * Búsqueda con metadatos: resultados, `hintEs` cuando no hay matches y modo
+ * `summary | full`. Usada por el tool `lookup_rules` (LOOK-01).
  */
-export function lookupRules(input: LookupRulesInput): SrdLookupResult[] {
-  const q = normalizeSearchText(input.query);
-  if (!q) return [];
+export function lookupRulesDetailed(input: LookupRulesInput): LookupRulesOutcome {
+  const mode: LookupRulesMode = input.mode === 'full' ? 'full' : 'summary';
   const limit = Math.max(1, Math.min(50, input.limit ?? 10));
+
+  if (input.index && input.index.trim().length > 0) {
+    const found = findLookupByIndex(input.index, mode);
+    if (!found) {
+      return {
+        results: [],
+        hintEs: buildLookupHint(input.index),
+      };
+    }
+    if (input.category && input.category !== found.category) {
+      return {
+        results: [],
+        hintEs: `«${input.index}» existe como ${found.category}, no como ${input.category}.`,
+      };
+    }
+    return { results: [found] };
+  }
+
+  const q = normalizeSearchText(input.query ?? '');
+  if (!q) {
+    return {
+      results: [],
+      hintEs: 'Escribí al menos una palabra clave (condición, conjuro, equipo o criatura).',
+    };
+  }
+  const tokens = tokenizeSearchQuery(q);
+  const aliasTarget = LOOKUP_PHRASE_ALIASES_ES[q];
 
   const scored: Array<{ score: number; item: SrdLookupResult }> = [];
   const allow = (cat: SrdRuleCategory) =>
     !input.category || input.category === cat;
+  const aliasBoost = (index: string) => (aliasTarget === index ? 100 : 0);
 
   if (allow('condition')) {
     for (const c of CONDITIONS) {
-      const score = scoreMatch(q, c.index, c.name, c.nameEs, c.descriptionEs);
+      const score = Math.max(
+        aliasBoost(c.index),
+        scoreMatch(q, tokens, c.index, c.name, c.nameEs, c.descriptionEs, LOOKUP_SYNONYMS_ES[c.index]),
+      );
       if (score > 0) {
         scored.push({
           score,
-          item: {
-            category: 'condition',
-            index: c.index,
-            name: c.name,
-            nameEs: c.nameEs,
-            summaryEs: c.descriptionEs,
-            rulesetVersion: SRD_VERSION,
-          },
+          item: lookupItem(
+            'condition',
+            c.index,
+            c.name,
+            c.nameEs,
+            c.descriptionEs,
+            c.descriptionEs,
+            mode,
+          ),
         });
       }
     }
@@ -1138,18 +1464,15 @@ export function lookupRules(input: LookupRulesInput): SrdLookupResult[] {
 
   if (allow('skill')) {
     for (const s of SKILLS) {
-      const score = scoreMatch(q, s.index, s.name, s.nameEs, s.descriptionEs);
+      const base = `${s.ability.toUpperCase()} — ${s.descriptionEs}`;
+      const score = Math.max(
+        aliasBoost(s.index),
+        scoreMatch(q, tokens, s.index, s.name, s.nameEs, base, LOOKUP_SYNONYMS_ES[s.index]),
+      );
       if (score > 0) {
         scored.push({
           score,
-          item: {
-            category: 'skill',
-            index: s.index,
-            name: s.name,
-            nameEs: s.nameEs,
-            summaryEs: `${s.ability.toUpperCase()} — ${s.descriptionEs}`,
-            rulesetVersion: SRD_VERSION,
-          },
+          item: lookupItem('skill', s.index, s.name, s.nameEs, base, base, mode),
         });
       }
     }
@@ -1157,18 +1480,22 @@ export function lookupRules(input: LookupRulesInput): SrdLookupResult[] {
 
   if (allow('equipment')) {
     for (const e of EQUIPMENT) {
-      const score = scoreMatch(q, e.index, e.name, e.nameEs, e.descriptionEs);
+      const score = Math.max(
+        aliasBoost(e.index),
+        scoreMatch(q, tokens, e.index, e.name, e.nameEs, e.descriptionEs, LOOKUP_SYNONYMS_ES[e.index]),
+      );
       if (score > 0) {
         scored.push({
           score,
-          item: {
-            category: 'equipment',
-            index: e.index,
-            name: e.name,
-            nameEs: e.nameEs,
-            summaryEs: e.descriptionEs,
-            rulesetVersion: SRD_VERSION,
-          },
+          item: lookupItem(
+            'equipment',
+            e.index,
+            e.name,
+            e.nameEs,
+            e.descriptionEs,
+            e.descriptionEs,
+            mode,
+          ),
         });
       }
     }
@@ -1176,24 +1503,15 @@ export function lookupRules(input: LookupRulesInput): SrdLookupResult[] {
 
   if (allow('spell')) {
     for (const sp of SPELLS) {
-      const score = scoreMatch(
-        q,
-        sp.index,
-        sp.name,
-        sp.nameEs,
-        sp.descriptionEs,
+      const base = `Nivel ${sp.level} · ${sp.castingTime} · ${sp.descriptionEs}`;
+      const score = Math.max(
+        aliasBoost(sp.index),
+        scoreMatch(q, tokens, sp.index, sp.name, sp.nameEs, base, LOOKUP_SYNONYMS_ES[sp.index]),
       );
       if (score > 0) {
         scored.push({
           score,
-          item: {
-            category: 'spell',
-            index: sp.index,
-            name: sp.name,
-            nameEs: sp.nameEs,
-            summaryEs: `Nivel ${sp.level} · ${sp.castingTime} · ${sp.descriptionEs}`,
-            rulesetVersion: SRD_VERSION,
-          },
+          item: lookupItem('spell', sp.index, sp.name, sp.nameEs, base, base, mode),
         });
       }
     }
@@ -1201,48 +1519,82 @@ export function lookupRules(input: LookupRulesInput): SrdLookupResult[] {
 
   if (allow('monster')) {
     for (const creature of AGUAS_QUIETAS_BESTIARY) {
-      const score = scoreMatch(
-        q,
-        creature.id,
-        creature.srdBaseIndex,
-        creature.nameEs,
-        creature.traitsEs.join(' '),
+      const described = describeCampaignCreature(creature);
+      const score = Math.max(
+        aliasBoost(creature.id),
+        scoreMatch(
+          q,
+          tokens,
+          creature.id,
+          creature.srdBaseIndex,
+          creature.nameEs,
+          `${described.summary} ${creature.traitsEs.join(' ')}`,
+          LOOKUP_SYNONYMS_ES[creature.id],
+        ),
       );
       if (score > 0) {
         scored.push({
-          score: score + 5, // Prefer campaign bestiary entries on exact match
-          item: {
-            category: 'monster',
-            index: creature.id,
-            name: creature.srdBaseIndex,
-            nameEs: creature.nameEs,
-            summaryEs: `CR ${creature.cr} · CA ${creature.ac} · PG ${creature.hp} · ${creature.speedTextEs}`,
-            rulesetVersion: SRD_VERSION,
-          },
+          score: score + 5,
+          item: lookupItem(
+            'monster',
+            creature.id,
+            creature.srdBaseIndex,
+            creature.nameEs,
+            described.summary,
+            described.details,
+            mode,
+          ),
         });
       }
     }
 
     for (const m of MONSTERS) {
-      const score = scoreMatch(q, m.index, m.name, m.nameEs, m.type);
+      const described = describeSrdMonster(m);
+      const score = Math.max(
+        aliasBoost(m.index),
+        scoreMatch(
+          q,
+          tokens,
+          m.index,
+          m.name,
+          m.nameEs,
+          `${m.type} ${described.details}`,
+          LOOKUP_SYNONYMS_ES[m.index],
+        ),
+      );
       if (score > 0) {
         scored.push({
           score,
-          item: {
-            category: 'monster',
-            index: m.index,
-            name: m.name,
-            nameEs: m.nameEs,
-            summaryEs: `CR ${m.challengeRating} · CA ${m.ac} · PG ${m.hp} (${m.hitDice})`,
-            rulesetVersion: SRD_VERSION,
-          },
+          item: lookupItem(
+            'monster',
+            m.index,
+            m.name,
+            m.nameEs,
+            described.summary,
+            described.details,
+            mode,
+          ),
         });
       }
     }
   }
 
-  return scored
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map((entry) => entry.item);
+  if (scored.length === 0) {
+    return { results: [], hintEs: buildLookupHint(input.query) };
+  }
+
+  return {
+    results: scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((entry) => entry.item),
+  };
+}
+
+/**
+ * Accent-insensitive Spanish + English lookup across SRD 5.2.1 rules
+ * and Aguas Quietas bestiary creatures.
+ */
+export function lookupRules(input: LookupRulesInput): SrdLookupResult[] {
+  return lookupRulesDetailed(input).results;
 }

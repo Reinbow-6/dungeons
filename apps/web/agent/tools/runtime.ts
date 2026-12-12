@@ -56,6 +56,8 @@ export interface DmToolRuntime {
   campaignId: string;
   sessionId: string;
   guestId: string;
+  /** Request id del turno, para logs estructurados de tools. */
+  requestId?: string;
   adventurePack?: AdventurePack;
   getState: () => GameState;
   getInitialState: () => GameState;

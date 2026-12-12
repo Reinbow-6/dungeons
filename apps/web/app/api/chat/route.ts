@@ -438,6 +438,7 @@ export async function POST(req: Request) {
     campaignId,
     sessionId,
     guestId: guest.guestId,
+    requestId,
     adventurePack: loaded.adventurePack,
     getState: () => currentState,
     getInitialState: () => loaded.initialState,

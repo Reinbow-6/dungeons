@@ -233,9 +233,12 @@ export interface RollbackToolOutput {
 }
 
 export interface LookupRulesToolInput {
-  query: string;
+  query?: string;
+  index?: string;
   category?: "condition" | "skill" | "equipment" | "spell" | "monster";
+  mode?: "summary" | "full";
   limit?: number;
+  reason?: string;
 }
 
 export interface LookupRulesToolOutput {
@@ -246,8 +249,11 @@ export interface LookupRulesToolOutput {
     name: string;
     nameEs: string;
     summaryEs: string;
+    detailsEs?: string;
     rulesetVersion: string;
   }>;
+  /** Sugerencia cuando no hubo resultados (typo o término desconocido). */
+  hintEs?: string;
 }
 
 export type AguasQuietasCreatureId =
