@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; **`LOOK-01` hecho** (`lookup_rules` con sinónimos ES, fuzzy `hintEs`, `index` determinista y `mode: full`); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
+Última actualización: **2026-12-12** — **Tanda 5:** `PACK-02` (fixtures + fix de `findAbilityTableInPage`) y `PACK-03` (bestiario único desde el pack) hechos; queda `PACK-01`, pendiente del PDF del usuario. Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; **`LOOK-01` hecho** (`lookup_rules` con sinónimos ES, fuzzy `hintEs`, `index` determinista y `mode: full`); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
 
 ---
 
@@ -288,16 +288,16 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** cada caja detectada en el rango queda en exactamente una escena y el texto es idéntico al extraído.
 - **Tamaño:** S. **Depende de:** nada.
 
-### PACK-02 · Tests de `pdf2pack` con fixtures · `nuevo`
-- **Evidencia:** `packages/pdf2pack` no tiene tests; tres bugs (página `markdown` vs `text`, `nameEs`, cajas duplicadas) los habría atrapado un fixture de 3 páginas.
-- **Qué hacer:** fixtures (dos columnas / tabla / escaneada) + snapshot de `statblock`, `abilityTable` y `readAloud`.
-- **Aceptación:** `pnpm --filter @dungeons/pdf2pack test` corre en CI y falla si cambia la salida.
+### PACK-02 · Tests de `pdf2pack` con fixtures · `hecho`
+- **Evidencia:** `packages/pdf2pack/tests/layout.test.mjs` (12 tests) y `tests/__snapshots__/layout.test.mjs.snap`; `package.json` con script `test` y `vitest` como devDependency, así que entra en `pnpm test` del workspace.
+- **Qué hacer:** fixtures sintéticos (statblock, dos columnas, tabla de características, cajas de lectura, página escaneada) + snapshots de `statblock`, `abilityTable`, `readAloud` y `markdownFromBlocks`.
+- **Cierre (2026-12-12):** los fixtures destaparon que `findAbilityTableInPage` iteraba `LABEL_TO_KEY.entries()` y comparaba la clave contra el par `[regex, key]`: la detección posicional a nivel página nunca encontraba la tabla. Corregido y cubierto. `pnpm --filter @dungeons/pdf2pack test` → 12/12.
 - **Tamaño:** S.
 
-### PACK-03 · Una sola fuente de bestiario · `nuevo`
-- **Evidencia:** `packages/srd/src/aguas-quietas-bestiary.ts` duplica las criaturas de `packages/rules/src/adventures/aguas-quietas.ts` (`explorador_espesura`, `necrofago_de_rio`, `comandante_mireia`).
+### PACK-03 · Una sola fuente de bestiario · `hecho`
+- **Evidencia:** `packages/srd/src/catalog.ts` (`LookupRulesOptions.campaignCreatures`, default `AGUAS_QUIETAS_PACK.bestiary`), `packages/srd/src/aguas-quietas-bestiary.ts` **eliminado**, `apps/web/lib/game/adventure-packs.ts` sin relleno desde `packages/srd`, `apps/web/agent/tools/combat-start.ts` (`bestiaryFor`) y `apps/web/agent/tools/lookup-rules.ts` (sin `matchBestiaryEntries` ni dedupe).
 - **Qué hacer:** el `AdventurePack` es la fuente; `packages/srd` recibe las criaturas de campaña del pack en vez de hardcodearlas.
-- **Aceptación:** `lookupRules` devuelve las criaturas de campaña sin hardcodeo y el dedupe del tool deja de ser necesario.
+- **Cierre (2026-12-12):** `lookupRules`/`lookupRulesDetailed` aceptan `campaignCreatures` (default: el pack built-in) y el tool pasa el pack activo, así que un pack importado reemplaza —no se mezcla con— el built-in. Test de inyección en `packages/srd/tests/srd.test.ts` (con el pack inyectado no aparece `necrofago_de_rio`; sin opciones sí). `listAguasQuietasCreatures`/`getAguasQuietasCreature` ahora leen del pack. Verificación: `pnpm typecheck`, `eslint --max-warnings 0`, `pnpm test` (pdf2pack 12, rules 132, srd 17, web 193) y `next build` verdes.
 - **Tamaño:** M.
 
 ### LOOK-01 · Endurecer `lookup_rules` · `hecho`

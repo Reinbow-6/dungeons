@@ -1,10 +1,10 @@
 import {
+  AGUAS_QUIETAS_PACK,
   getAbilityModifier,
   startCombat,
   type AdventureCreature,
   type CombatEnemyDefinition,
 } from "@dungeons/rules";
-import { AGUAS_QUIETAS_BESTIARY, getAguasQuietasCreature } from "@dungeons/srd";
 import { tool } from "ai";
 import { z } from "zod";
 
@@ -20,26 +20,24 @@ function slugifyAttackId(nameEs: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
+/**
+ * El bestiario de campaña sale del AdventurePack activo (PACK-03): el pack es la
+ * única fuente. Sin pack cargado se usa el built-in de Aguas Quietas, que también
+ * es un pack, no una lista paralela.
+ */
+function bestiaryFor(rt: DmToolRuntime): readonly AdventureCreature[] {
+  return rt.adventurePack?.bestiary ?? AGUAS_QUIETAS_PACK.bestiary;
+}
+
 function resolveCampaignCreature(
   rt: DmToolRuntime,
   creatureId: string,
 ): AdventureCreature | null {
-  const fromPack = rt.adventurePack?.bestiary.find((c) => c.id === creatureId);
-  if (fromPack) {
-    return fromPack;
-  }
-  if (!rt.adventurePack || rt.adventurePack.id === "aguas-quietas") {
-    return getAguasQuietasCreature(creatureId) ?? null;
-  }
-  return null;
+  return bestiaryFor(rt).find((c) => c.id === creatureId) ?? null;
 }
 
 export function createCombatStartTool(rt: DmToolRuntime) {
-  const allowedIds = (
-    rt.adventurePack
-      ? rt.adventurePack.bestiary
-      : AGUAS_QUIETAS_BESTIARY
-  ).map((c) => c.id);
+  const allowedIds = bestiaryFor(rt).map((c) => c.id);
   const creatureIdSchema =
     allowedIds.length > 0
       ? z.enum(allowedIds as [string, ...string[]])

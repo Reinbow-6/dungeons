@@ -1,10 +1,11 @@
 import {
+  AGUAS_QUIETAS_PACK,
   CORE_SPELLS_521,
   type Ability,
+  type AdventureCreature,
   type Condition5e,
   type Skill,
 } from '@dungeons/rules';
-import { AGUAS_QUIETAS_BESTIARY } from './aguas-quietas-bestiary.js';
 import conditionsRaw from './data/5e-SRD-Conditions.json' with { type: 'json' };
 import equipmentRaw from './data/5e-SRD-Equipment.json' with { type: 'json' };
 import manifestRaw from './data/manifest.json' with { type: 'json' };
@@ -18,7 +19,6 @@ import {
 } from './overrides-521.js';
 import {
   SrdManifestSchema,
-  type AguasQuietasCreatureStatBlock,
   type SrdCondition,
   type SrdEquipment,
   type SrdLookupResult,
@@ -1081,14 +1081,14 @@ export function getMonster(index: string): SrdMonster | undefined {
   return MONSTERS_BY_INDEX.get(index);
 }
 
-export function listAguasQuietasCreatures(): readonly AguasQuietasCreatureStatBlock[] {
-  return AGUAS_QUIETAS_BESTIARY;
+export function listAguasQuietasCreatures(): readonly AdventureCreature[] {
+  return AGUAS_QUIETAS_PACK.bestiary;
 }
 
 export function getAguasQuietasCreature(
   id: string,
-): AguasQuietasCreatureStatBlock | undefined {
-  return AGUAS_QUIETAS_BESTIARY.find((c) => c.id === id);
+): AdventureCreature | undefined {
+  return AGUAS_QUIETAS_PACK.bestiary.find((c) => c.id === id);
 }
 
 export type LookupRulesMode = 'summary' | 'full';
@@ -1107,6 +1107,15 @@ export interface LookupRulesOutcome {
   results: SrdLookupResult[];
   /** Sugerencia cuando no hubo resultados (typo o término desconocido). */
   hintEs?: string;
+}
+
+export interface LookupRulesOptions {
+  /**
+   * Bestiario de la campaña activa. Default: el del `AdventurePack` built-in de
+   * Aguas Quietas. El pack es la única fuente: `packages/srd` ya no hardcodea
+   * criaturas (PACK-03).
+   */
+  campaignCreatures?: readonly AdventureCreature[];
 }
 
 const SUMMARY_MAX_CHARS = 260;
@@ -1216,7 +1225,10 @@ function levenshtein(a: string, b: string): number {
   return prev[b.length] ?? 0;
 }
 
-function buildLookupHint(rawQuery: string): string {
+function buildLookupHint(
+  rawQuery: string,
+  campaignCreatures: readonly AdventureCreature[],
+): string {
   const q = normalizeSearchText(rawQuery);
   let best: { index: string; nameEs: string; dist: number } | null = null;
   const consider = (index: string, nameEs: string) => {
@@ -1232,7 +1244,7 @@ function buildLookupHint(rawQuery: string): string {
   for (const e of EQUIPMENT) consider(e.index, e.nameEs);
   for (const sp of SPELLS) consider(sp.index, sp.nameEs);
   for (const m of MONSTERS) consider(m.index, m.nameEs);
-  for (const c of AGUAS_QUIETAS_BESTIARY) consider(c.id, c.nameEs);
+  for (const c of campaignCreatures) consider(c.id, c.nameEs);
 
   const candidate = best as { index: string; nameEs: string; dist: number } | null;
   if (candidate && candidate.dist <= 3) {
@@ -1316,7 +1328,7 @@ function describeSrdMonster(m: SrdMonster): { summary: string; details: string }
 }
 
 function describeCampaignCreature(
-  c: AguasQuietasCreatureStatBlock,
+  c: AdventureCreature,
 ): { summary: string; details: string } {
   const attacks = c.attacks
     .map((a) => `${a.nameEs} (${a.kind === 'ranged' ? 'a distancia' : 'cuerpo a cuerpo'} +${a.attackBonus}, ${a.damageDice} ${a.damageType})`)
@@ -1334,6 +1346,7 @@ function describeCampaignCreature(
 function findLookupByIndex(
   index: string,
   mode: LookupRulesMode,
+  campaignCreatures: readonly AdventureCreature[],
 ): SrdLookupResult | null {
   const key = index.trim().toLowerCase();
   const condition = CONDITIONS.find((c) => c.index === key);
@@ -1370,13 +1383,13 @@ function findLookupByIndex(
     const base = `Nivel ${spell.level} · ${spell.castingTime} · ${spell.descriptionEs}`;
     return lookupItem('spell', spell.index, spell.name, spell.nameEs, base, base, mode);
   }
-  const campaignCreature = AGUAS_QUIETAS_BESTIARY.find((c) => c.id === key);
+  const campaignCreature = campaignCreatures.find((c) => c.id === key);
   if (campaignCreature) {
     const described = describeCampaignCreature(campaignCreature);
     return lookupItem(
       'monster',
       campaignCreature.id,
-      campaignCreature.srdBaseIndex,
+      campaignCreature.srdBaseIndex ?? campaignCreature.id,
       campaignCreature.nameEs,
       described.summary,
       described.details,
@@ -1403,16 +1416,21 @@ function findLookupByIndex(
  * Búsqueda con metadatos: resultados, `hintEs` cuando no hay matches y modo
  * `summary | full`. Usada por el tool `lookup_rules` (LOOK-01).
  */
-export function lookupRulesDetailed(input: LookupRulesInput): LookupRulesOutcome {
+export function lookupRulesDetailed(
+  input: LookupRulesInput,
+  options: LookupRulesOptions = {},
+): LookupRulesOutcome {
   const mode: LookupRulesMode = input.mode === 'full' ? 'full' : 'summary';
   const limit = Math.max(1, Math.min(50, input.limit ?? 10));
+  const campaignCreatures =
+    options.campaignCreatures ?? AGUAS_QUIETAS_PACK.bestiary;
 
   if (input.index && input.index.trim().length > 0) {
-    const found = findLookupByIndex(input.index, mode);
+    const found = findLookupByIndex(input.index, mode, campaignCreatures);
     if (!found) {
       return {
         results: [],
-        hintEs: buildLookupHint(input.index),
+        hintEs: buildLookupHint(input.index, campaignCreatures),
       };
     }
     if (input.category && input.category !== found.category) {
@@ -1518,7 +1536,7 @@ export function lookupRulesDetailed(input: LookupRulesInput): LookupRulesOutcome
   }
 
   if (allow('monster')) {
-    for (const creature of AGUAS_QUIETAS_BESTIARY) {
+    for (const creature of campaignCreatures) {
       const described = describeCampaignCreature(creature);
       const score = Math.max(
         aliasBoost(creature.id),
@@ -1526,7 +1544,7 @@ export function lookupRulesDetailed(input: LookupRulesInput): LookupRulesOutcome
           q,
           tokens,
           creature.id,
-          creature.srdBaseIndex,
+          creature.srdBaseIndex ?? creature.id,
           creature.nameEs,
           `${described.summary} ${creature.traitsEs.join(' ')}`,
           LOOKUP_SYNONYMS_ES[creature.id],
@@ -1538,7 +1556,7 @@ export function lookupRulesDetailed(input: LookupRulesInput): LookupRulesOutcome
           item: lookupItem(
             'monster',
             creature.id,
-            creature.srdBaseIndex,
+            creature.srdBaseIndex ?? creature.id,
             creature.nameEs,
             described.summary,
             described.details,
@@ -1580,7 +1598,7 @@ export function lookupRulesDetailed(input: LookupRulesInput): LookupRulesOutcome
   }
 
   if (scored.length === 0) {
-    return { results: [], hintEs: buildLookupHint(input.query) };
+    return { results: [], hintEs: buildLookupHint(input.query, campaignCreatures) };
   }
 
   return {
@@ -1595,6 +1613,9 @@ export function lookupRulesDetailed(input: LookupRulesInput): LookupRulesOutcome
  * Accent-insensitive Spanish + English lookup across SRD 5.2.1 rules
  * and Aguas Quietas bestiary creatures.
  */
-export function lookupRules(input: LookupRulesInput): SrdLookupResult[] {
-  return lookupRulesDetailed(input).results;
+export function lookupRules(
+  input: LookupRulesInput,
+  options: LookupRulesOptions = {},
+): SrdLookupResult[] {
+  return lookupRulesDetailed(input, options).results;
 }

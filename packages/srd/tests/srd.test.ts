@@ -90,7 +90,8 @@ describe('@dungeons/srd catalog & SRD 5.2.1 precedence', () => {
     const creatures = listAguasQuietasCreatures();
     expect(creatures.length).toBeGreaterThanOrEqual(3);
     for (const c of creatures) {
-      const base = getMonster(c.srdBaseIndex);
+      expect(c.srdBaseIndex, `Criatura sin srdBaseIndex: ${c.id}`).toBeDefined();
+      const base = getMonster(c.srdBaseIndex!);
       expect(base, `Missing SRD base monster: ${c.srdBaseIndex}`).toBeDefined();
       expect(c.rulesetVersion).toBe('5.2.1');
     }
@@ -308,5 +309,55 @@ describe('LOOK-01: lookup_rules endurecido', () => {
     expect(details).toContain('CR');
     // El resumen corto sigue disponible y acotado.
     expect((full.results[0]?.summaryEs ?? '').length).toBeLessThanOrEqual(261);
+  });
+
+  it('usa el bestiario inyectado del pack en vez de hardcodear criaturas (PACK-03)', () => {
+    const custom = [
+      {
+        id: 'sombra_de_prueba',
+        nameEs: 'Sombra de Prueba',
+        srdBaseIndex: 'shadow',
+        cr: 0.5,
+        ac: 12,
+        hp: 16,
+        speedTextEs: '30 pies',
+        abilities: { str: 10, dex: 14, con: 10, int: 10, wis: 10, cha: 10 },
+        skills: {},
+        vulnerabilities: [],
+        immunities: [],
+        traitsEs: [],
+        attacks: [
+          {
+            nameEs: 'Garra',
+            kind: 'melee' as const,
+            attackBonus: 4,
+            damageDice: '1d6+2',
+            damageType: 'slashing',
+            rangeText: '5 pies',
+          },
+        ],
+        rulesetVersion: '5.2.1',
+      },
+    ];
+
+    const res = lookupRules(
+      { query: 'sombra de prueba', category: 'monster' },
+      { campaignCreatures: custom },
+    );
+    expect(res[0]?.index).toBe('sombra_de_prueba');
+
+    // Con un pack inyectado, las criaturas de campaña del built-in no se mezclan
+    // (el ghoul del SRD, cuyo nameEs es "Necrófago", sí sigue existiendo).
+    const noCampaign = lookupRules(
+      { query: 'necrofago', category: 'monster' },
+      { campaignCreatures: custom },
+    ).map((r) => r.index);
+    expect(noCampaign).not.toContain('necrofago_de_rio');
+    expect(noCampaign).toContain('ghoul');
+
+    // Sin opciones, el default sale del AdventurePack built-in (una sola fuente).
+    expect(
+      lookupRules({ query: 'necrofago', category: 'monster' }).map((r) => r.index),
+    ).toContain('necrofago_de_rio');
   });
 });

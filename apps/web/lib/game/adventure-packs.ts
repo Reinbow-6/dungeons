@@ -4,7 +4,6 @@ import {
   type AdventurePack,
   type RulesetProfile,
 } from "@dungeons/rules";
-import { AGUAS_QUIETAS_BESTIARY } from "@dungeons/srd";
 
 export interface AdventurePackSummary {
   id: string;
@@ -19,20 +18,13 @@ export interface AdventurePackSummary {
   updatedAt?: string;
 }
 
-const RESOLVED_BUILTINS: Record<string, AdventurePack> = Object.fromEntries(
-  Object.entries(BUILTIN_ADVENTURE_PACKS).map(([id, pack]) => {
-    if (id === "aguas-quietas" && pack.bestiary.length === 0) {
-      return [
-        id,
-        {
-          ...pack,
-          bestiary: AGUAS_QUIETAS_BESTIARY.map((c) => ({ ...c })),
-        },
-      ];
-    }
-    return [id, pack];
-  }),
-);
+/**
+ * El `AdventurePack` es la única fuente del bestiario (PACK-03): el built-in de
+ * Aguas Quietas trae sus criaturas y no se rellenan desde `packages/srd`.
+ */
+const RESOLVED_BUILTINS: Record<string, AdventurePack> = {
+  ...BUILTIN_ADVENTURE_PACKS,
+};
 
 export function getBuiltinAdventurePack(id: string): AdventurePack | null {
   return RESOLVED_BUILTINS[id] ?? null;
