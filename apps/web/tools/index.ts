@@ -54,6 +54,7 @@ export type DmToolPart = Extract<
       | "tool-death_save"
       | "tool-heal"
       | "tool-award_xp"
-      | "tool-economy_transaction";
+      | "tool-economy_transaction"
+      | "tool-use_feature";
   }
 >;

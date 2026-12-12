@@ -98,8 +98,11 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
             ? ` [Mantiene concentración en ${res.concentrationCheck.spell}]`
             : ` [¡Pierde concentración en ${res.concentrationCheck.spell}!]`
           : "";
+        const sneakTag = res.sneakAttackApplied
+          ? ` [Ataque furtivo +${res.sneakAttackApplied.total} (${res.sneakAttackApplied.dice})]`
+          : "";
         const defeatedTag = res.targetDefeated ? " ¡Derrotado!" : "";
-        messageEs = `${res.attackerName} impacta con ${res.attackNameEs} (${res.attackTotal} vs CA ${res.targetAc})${critTag} e inflige ${res.damageApplied} de daño (${res.damageType})${relTag} a ${res.targetName} (${res.targetHpAfter} PG restantes).${defeatedTag}${concTag}`;
+        messageEs = `${res.attackerName} impacta con ${res.attackNameEs} (${res.attackTotal} vs CA ${res.targetAc})${critTag} e inflige ${res.damageApplied} de daño (${res.damageType})${relTag}${sneakTag} a ${res.targetName} (${res.targetHpAfter} PG restantes).${defeatedTag}${concTag}`;
       }
 
       let nextActiveCombatantName: string | undefined;

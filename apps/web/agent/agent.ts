@@ -50,6 +50,7 @@ import { createSuggestActionsTool } from "@/agent/tools/suggest-actions";
 import { createTakeRestTool } from "@/agent/tools/take-rest";
 import { createTransitionSceneTool } from "@/agent/tools/transition-scene";
 import { createUpdateNpcTool } from "@/agent/tools/update-npc";
+import { createUseFeatureTool } from "@/agent/tools/use-feature";
 import { sanitizeUntrustedText } from "@/lib/ai/prompt-safety";
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store";
 import { askUser } from "@/tools/ask_user";
@@ -307,6 +308,18 @@ export function buildDmDynamicTurnContext(
               .map((f) => sanitizeUntrustedText(f.nameEs, 60))
               .join(", ")
           : null;
+      const featureUsesEntries = Object.entries(char.featureUses ?? {}).map(
+        ([k, pool]) =>
+          `${k}: ${pool.current}/${pool.max} (${pool.recharge === "short" ? "descanso corto" : "descanso largo"})`,
+      );
+      const featureUsesLine =
+        featureUsesEntries.length > 0
+          ? `  - Usos de rasgos: ${featureUsesEntries.join(" | ")}`
+          : null;
+      const weaponMasteriesLine =
+        char.weaponMasteries && char.weaponMasteries.length > 0
+          ? `  - Maestrías con armas: ${char.weaponMasteries.join(", ")}`
+          : null;
 
       return [
         `- **${safeName}** (actorId: \`${char.id}\`, ${char.species}, ${char.className} Nv.${char.level} · ${xpSummary} · ${goldSummary}${safePlayer})`,
@@ -314,6 +327,8 @@ export function buildDmDynamicTurnContext(
         ...(deathSavesLine ? [deathSavesLine] : []),
         ...(spellLine ? [spellLine] : []),
         ...(featuresSummary ? [`  - Rasgos y dotes: ${featuresSummary}`] : []),
+        ...(featureUsesLine ? [featureUsesLine] : []),
+        ...(weaponMasteriesLine ? [weaponMasteriesLine] : []),
         `  - \`rollAuthority\`: \`${char.rollAuthority}\` (${char.rollAuthority === "player-declared" ? "MODO MANUAL: usá `declare_check` para TODA tirada física de este PJ" : "MODO AUTO: el motor tira los dados automáticamente"})`,
         `  - Competencias clave: ${mods}`,
         `  - Inventario: ${inv}`,
@@ -706,6 +721,7 @@ export function createDmTools(rt: DmToolRuntime) {
     heal: createHealTool(rt),
     award_xp: createAwardXpTool(rt),
     economy_transaction: createEconomyTransactionTool(rt),
+    use_feature: createUseFeatureTool(rt),
     suggest_actions: createSuggestActionsTool(),
     ask_user: askUser,
   };
@@ -777,6 +793,12 @@ export function selectActiveDmTools(
   }
   if (!hasTransitions) {
     excluded.add("transition_scene");
+  }
+  const hasFeatureUses = chars.some(
+    (c) => Object.keys(c.featureUses ?? {}).length > 0,
+  );
+  if (!hasFeatureUses) {
+    excluded.add("use_feature");
   }
   if (options?.isHost === false) {
     excluded.add("rollback_to_event");

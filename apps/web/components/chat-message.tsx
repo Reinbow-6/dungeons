@@ -70,7 +70,8 @@ type StepPart = Extract<
       | "tool-death_save"
       | "tool-heal"
       | "tool-award_xp"
-      | "tool-economy_transaction";
+      | "tool-economy_transaction"
+      | "tool-use_feature";
   }
 >;
 
@@ -98,7 +99,8 @@ function isDmToolPart(part: StepPart): part is DmToolPart {
     part.type === "tool-death_save" ||
     part.type === "tool-heal" ||
     part.type === "tool-award_xp" ||
-    part.type === "tool-economy_transaction"
+    part.type === "tool-economy_transaction" ||
+    part.type === "tool-use_feature"
   );
 }
 
@@ -714,7 +716,8 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
     part.type === "tool-death_save" ||
     part.type === "tool-heal" ||
     part.type === "tool-award_xp" ||
-    part.type === "tool-economy_transaction"
+    part.type === "tool-economy_transaction" ||
+    part.type === "tool-use_feature"
   );
 }
 

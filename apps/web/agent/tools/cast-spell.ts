@@ -26,6 +26,12 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         actionCost: z
           .enum(["action", "bonus_action", "reaction"])
           .optional(),
+        asRitual: z
+          .boolean()
+          .optional()
+          .describe(
+            "Si es true y el conjuro es Ritual fuera de combate, lo lanza sin gastar espacio de conjuro.",
+          ),
         mode: RollModeZod.optional(),
       })
       .strict(),
@@ -119,6 +125,7 @@ export function createCastSpellTool(rt: DmToolRuntime) {
                   attackType: srdFallback.attackType,
                   damageType: srdFallback.damageType,
                   damageDice: fallbackDamage ?? null,
+                  ritual: srdFallback.ritual,
                 },
               }
             : {}),
@@ -148,7 +155,7 @@ export function createCastSpellTool(rt: DmToolRuntime) {
       }
 
       const parts: string[] = [
-        `${res.spellNameEs}${res.slotLevelUsed > 0 ? ` (Nv.${res.slotLevelUsed})` : " (Truco)"}`,
+        `${res.spellNameEs}${res.castAsRitual ? " (Ritual)" : res.slotLevelUsed > 0 ? ` (Nv.${res.slotLevelUsed})` : " (Truco)"}`,
       ];
       if (res.attackRoll) {
         parts.push(

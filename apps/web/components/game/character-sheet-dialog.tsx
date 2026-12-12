@@ -493,24 +493,47 @@ export function CharacterSheetDialog({
                       <span>Rasgos y dotes ({features.length})</span>
                     </h3>
                     <div className="flex flex-col gap-2">
-                      {features.map((feat) => (
-                        <div
-                          key={`${feat.source}:${feat.id}:${feat.level}`}
-                          className="rounded-none border border-border/70 bg-background/60 p-2 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <span className="font-semibold text-foreground">
-                              {feat.nameEs}
-                            </span>
-                            <span className="rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
-                              {FEATURE_SOURCE_LABEL_ES[feat.source]} · Nv.{feat.level}
-                            </span>
+                      {features.map((feat) => {
+                        const poolKey = feat.id.split(":")[0] ?? feat.id;
+                        const pool =
+                          character.featureUses?.[feat.id] ??
+                          character.featureUses?.[poolKey];
+                        return (
+                          <div
+                            key={`${feat.source}:${feat.id}:${feat.level}`}
+                            className="rounded-none border border-border/70 bg-background/60 p-2 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="font-semibold text-foreground">
+                                {feat.nameEs}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                {pool && (
+                                  <span className="rounded-none border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-indigo-700 dark:text-indigo-300">
+                                    {pool.current}/{pool.max} ·{" "}
+                                    {pool.recharge === "short" ? "corto" : "largo"}
+                                  </span>
+                                )}
+                                <span className="rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
+                                  {FEATURE_SOURCE_LABEL_ES[feat.source]} · Nv.{feat.level}
+                                </span>
+                              </div>
+                            </div>
+                            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                              {feat.descriptionEs}
+                            </p>
                           </div>
-                          <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                            {feat.descriptionEs}
-                          </p>
-                        </div>
-                      ))}
+                        );
+                      })}
+                      {character.weaponMasteries &&
+                        character.weaponMasteries.length > 0 && (
+                          <div className="rounded-none border border-border/70 bg-background/60 px-2 py-1.5 text-[11px] text-muted-foreground">
+                            <span className="font-medium text-foreground">
+                              Maestrías con armas:
+                            </span>{" "}
+                            {character.weaponMasteries.join(", ")}
+                          </div>
+                        )}
                     </div>
                   </section>
                 )}

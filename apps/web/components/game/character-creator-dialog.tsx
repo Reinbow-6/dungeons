@@ -9,6 +9,8 @@ import {
   computeCharacterAc,
   CORE_CLASS_SPECS,
   CORE_SPELLS_521,
+  DIVINE_ORDER_SPECS,
+  FIGHTING_STYLE_SPECS,
   getAbilityModifier,
   POINT_BUY_BUDGET,
   POINT_BUY_COSTS,
@@ -21,13 +23,18 @@ import {
   validateBackgroundBonuses,
   validatePointBuy,
   validateStandardArray,
+  WEAPON_MASTERY_BY_WEAPON,
   CustomCharacterInputSchema,
   type AbilitiesBlock,
   type Ability,
   type AbilityGenerationMethod,
   type CharacterClassId,
   type CharacterSpeciesId,
+  type ClassComplexity,
   type CustomCharacterInput,
+  type DivineOrderId,
+  type FightingStyleId,
+  type HighElfCantripId,
   type Skill,
   type StandardWeaponId,
 } from "@dungeons/rules";
@@ -56,6 +63,27 @@ import { cn } from "@/lib/utils";
 type WizardStep = 1 | 2 | 3;
 type BonusPattern = "two-one" | "one-one-one";
 type EquipmentChoice = "kit" | "light-gold";
+
+const CLASS_COMPLEXITY_BADGE: Record<
+  ClassComplexity,
+  { label: string; className: string }
+> = {
+  low: {
+    label: "Baja",
+    className:
+      "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  },
+  medium: {
+    label: "Media",
+    className:
+      "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  },
+  high: {
+    label: "Alta",
+    className:
+      "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+  },
+};
 
 const ABILITY_ORDER: readonly Ability[] = [
   "str",
@@ -95,6 +123,16 @@ const SKILL_NAMES_ES: Record<Skill, string> = {
   stealth: "Sigilo",
   survival: "Supervivencia",
 };
+
+const HIGH_ELF_CANTRIP_OPTIONS: ReadonlyArray<{
+  id: HighElfCantripId;
+  label: string;
+}> = [
+  { id: "fire-bolt", label: "Descarga de fuego" },
+  { id: "ray-of-frost", label: "Rayo de escarcha" },
+  { id: "prestidigitation", label: "Prestidigitación" },
+  { id: "chill-touch", label: "Toque helado" },
+];
 
 const WEAPON_OPTIONS: readonly StandardWeaponId[] =
   StandardWeaponIdSchema.options.filter(
@@ -462,6 +500,23 @@ function CharacterCreatorContent({
       ? initialCustom.shieldEquipped
       : CLASS_STARTING_KITS[defaultClassId].shield,
   );
+  const [fightingStyleId, setFightingStyleId] = React.useState<FightingStyleId>(
+    initialCustom?.fightingStyleId ?? "defense",
+  );
+  const [weaponMasteries, setWeaponMasteries] = React.useState<
+    StandardWeaponId[]
+  >(
+    initialCustom?.weaponMasteries
+      ? [...initialCustom.weaponMasteries]
+      : ["longsword", "handaxe", "shortbow"],
+  );
+  const [divineOrder, setDivineOrder] = React.useState<DivineOrderId>(
+    initialCustom?.divineOrder ?? "protector",
+  );
+  const [highElfCantrip, setHighElfCantrip] =
+    React.useState<HighElfCantripId>(
+      initialCustom?.highElfCantrip ?? "fire-bolt",
+    );
 
   const [submitting, setSubmitting] = React.useState<boolean>(false);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
@@ -493,6 +548,19 @@ function CharacterCreatorContent({
     inventory: [],
     equippedArmorId: equipmentChoice === "kit" ? startingArmorId : null,
     shieldEquipped: equipmentChoice === "kit" ? shieldEquipped : false,
+    classId,
+    features:
+      classId === "fighter"
+        ? [
+            {
+              id: `fighting_style:${fightingStyleId}`,
+              nameEs: "Estilo",
+              source: "class",
+              level: 1,
+              descriptionEs: "",
+            },
+          ]
+        : [],
   });
   const startingGoldPo = backgroundSpec.startingGold + startingKit.bonusGold;
 
@@ -543,9 +611,15 @@ function CharacterCreatorContent({
     () => getStarterSpellOptions(classId),
     [classId],
   );
-  const level1SpellQuota = classSpec.spellLearnCountsByLevel[1] ?? {
+  const baseLevel1SpellQuota = classSpec.spellLearnCountsByLevel[1] ?? {
     cantrips: 0,
     spells: 0,
+  };
+  const level1SpellQuota = {
+    cantrips:
+      baseLevel1SpellQuota.cantrips +
+      (classId === "cleric" && divineOrder === "thaumaturge" ? 1 : 0),
+    spells: baseLevel1SpellQuota.spells,
   };
 
   const selectedCantripCount = knownSpells.filter(
@@ -557,14 +631,23 @@ function CharacterCreatorContent({
 
   const allowedArmors = React.useMemo(
     () =>
-      Object.values(STANDARD_ARMORS).filter(
-        (armor) =>
-          armor.category !== "shield" &&
-          classSpec.armorProficiencies.includes(armor.category),
-      ),
-    [classSpec.armorProficiencies],
+      Object.values(STANDARD_ARMORS).filter((armor) => {
+        if (armor.category === "shield") return false;
+        const hasHeavyCleric =
+          classId === "cleric" && divineOrder === "protector";
+        const profOk =
+          classSpec.armorProficiencies.includes(armor.category) ||
+          (hasHeavyCleric && armor.category === "heavy");
+        const kitOk =
+          startingKit.allowedStartingArmorIds.includes(armor.id) ||
+          (hasHeavyCleric && armor.id === "chain-mail");
+        return profOk && kitOk;
+      }),
+    [classId, classSpec.armorProficiencies, divineOrder, startingKit.allowedStartingArmorIds],
   );
-  const canUseShield = classSpec.armorProficiencies.includes("shield");
+  const canUseShield =
+    classSpec.armorProficiencies.includes("shield") &&
+    startingKit.allowsStartingShield;
 
   const candidateInput = React.useMemo((): CustomCharacterInput => {
     const trimmedName = name.trim();
@@ -604,6 +687,11 @@ function CharacterCreatorContent({
       ...(classSpec.spellcastingAbility
         ? { knownSpells: knownSpells.length > 0 ? knownSpells : undefined }
         : {}),
+      ...(classId === "fighter"
+        ? { fightingStyleId, weaponMasteries }
+        : {}),
+      ...(classId === "cleric" ? { divineOrder } : {}),
+      ...(speciesId === "high_elf" ? { highElfCantrip } : {}),
     };
     return base;
   }, [
@@ -626,6 +714,10 @@ function CharacterCreatorContent({
     shieldEquipped,
     classSpec.spellcastingAbility,
     knownSpells,
+    fightingStyleId,
+    weaponMasteries,
+    divineOrder,
+    highElfCantrip,
   ]);
 
   const dryRunResult = React.useMemo(() => {
@@ -660,10 +752,30 @@ function CharacterCreatorContent({
     setStartingWeaponId(nextKit.weaponId);
     setStartingArmorId(nextKit.armorId);
     setShieldEquipped(nextKit.shield);
+    if (nextClassId === "fighter") {
+      setWeaponMasteries([nextKit.weaponId, "handaxe", "shortbow"]);
+    }
     if (abilityMethod === "standard-array") {
       setBaseAbilities(buildRecommendedStandardArray(nextClassId));
     }
     setSubmitError(null);
+  }
+
+  function handleToggleWeaponMastery(wId: StandardWeaponId) {
+    setWeaponMasteries((prev) => {
+      if (prev.includes(wId)) {
+        return prev.length > 1 ? prev.filter((id) => id !== wId) : prev;
+      }
+      if (prev.length >= 3) return prev;
+      return [...prev, wId];
+    });
+  }
+
+  function handleSelectDivineOrder(nextOrder: DivineOrderId) {
+    setDivineOrder(nextOrder);
+    if (nextOrder === "thaumaturge" && startingArmorId === "chain-mail") {
+      setStartingArmorId("scale-mail");
+    }
   }
 
   function handleSelectSpecies(nextSpeciesId: CharacterSpeciesId) {
@@ -1041,11 +1153,11 @@ function CharacterCreatorContent({
                 </div>
               </section>
 
-              {/* Class Selector (6 core classes) */}
+              {/* Class Selector (12 SRD 5.2.1 classes) */}
               <section className="rounded-none border border-border bg-card/70 p-3.5">
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Clase inicial (6 clases base)
+                    Clase inicial (12 clases SRD 5.2.1)
                   </h3>
                   <span className="font-mono text-[10px] text-muted-foreground">
                     {classSpec.nameEs} · {classSpec.hitDie}
@@ -1054,6 +1166,7 @@ function CharacterCreatorContent({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {CORE_CLASS_SPECS.map((cls) => {
                     const selected = cls.id === classId;
+                    const complexity = CLASS_COMPLEXITY_BADGE[cls.complexity];
                     return (
                       <button
                         key={cls.id}
@@ -1071,6 +1184,15 @@ function CharacterCreatorContent({
                             {cls.nameEs}
                           </span>
                           <div className="flex items-center gap-1">
+                            <span
+                              className={cn(
+                                "rounded-none border px-1 py-0.5 font-mono text-[9.5px]",
+                                complexity.className,
+                              )}
+                              title={`Complejidad: ${complexity.label}`}
+                            >
+                              {complexity.label}
+                            </span>
                             {cls.spellcastingAbility && (
                               <span className="rounded-none border border-indigo-500/40 bg-indigo-500/10 px-1 py-0.5 font-mono text-[9.5px] text-indigo-700 dark:text-indigo-300">
                                 Conjuros
@@ -1089,7 +1211,8 @@ function CharacterCreatorContent({
                   })}
                 </div>
 
-                {/* Clear bordered notice card: NUEVAS CLASES PRÓXIMAMENTE */}
+                {/* Clear bordered notice card: NUEVAS CLASES PRÓXIMAMENTE (only if any) */}
+                {UPCOMING_CLASSES_ES.length > 0 && (
                 <div className="mt-3 rounded-none border border-amber-500/45 border-l-2 border-l-amber-500 bg-amber-500/[0.06] p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
@@ -1099,7 +1222,7 @@ function CharacterCreatorContent({
                       </h4>
                     </div>
                     <span className="rounded-none border border-amber-500/35 bg-background/60 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
-                      6 clases SRD en desarrollo
+                      {UPCOMING_CLASSES_ES.length} clases SRD en desarrollo
                     </span>
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -1123,15 +1246,26 @@ function CharacterCreatorContent({
                     ))}
                   </div>
                 </div>
+                )}
               </section>
             </div>
 
             {/* Live Stats Preview Column */}
             <aside className="flex flex-col gap-3 lg:col-span-4">
               <div className="rounded-none border border-border bg-card/85 p-3.5">
-                <h3 className="mb-2.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                  Vista previa de nivel 1
-                </h3>
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Vista previa de nivel 1
+                  </h3>
+                  <span
+                    className={cn(
+                      "rounded-none border px-1.5 py-0.5 font-mono text-[9.5px]",
+                      CLASS_COMPLEXITY_BADGE[classSpec.complexity].className,
+                    )}
+                  >
+                    Complejidad {CLASS_COMPLEXITY_BADGE[classSpec.complexity].label}
+                  </span>
+                </div>
                 <div className="mb-3 grid grid-cols-2 gap-2">
                   <div className="rounded-none border border-border bg-background/70 p-2">
                     <span className="text-[10px] uppercase text-muted-foreground">
@@ -1754,6 +1888,140 @@ function CharacterCreatorContent({
                           >
                             {isExp ? "◆ " : "○ "}
                             {SKILL_NAMES_ES[skill]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Fighter Level-1 Fighting Style & Weapon Mastery */}
+                {classId === "fighter" && (
+                  <div className="mt-3 flex flex-col gap-3 border-t border-border pt-3">
+                    <div>
+                      <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-wider text-primary">
+                        Estilo de combate (Guerrero Nv. 1)
+                      </span>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {Object.values(FIGHTING_STYLE_SPECS).map((st) => {
+                          const active = st.id === fightingStyleId;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => setFightingStyleId(st.id)}
+                              className={cn(
+                                "flex flex-col gap-0.5 rounded-none border p-2 text-left transition-colors",
+                                active
+                                  ? "border-primary bg-primary/[0.08]"
+                                  : "border-border bg-background/60 hover:border-foreground/35",
+                              )}
+                            >
+                              <span className="font-semibold text-foreground">
+                                {st.nameEs}
+                              </span>
+                              <span className="text-[10px] leading-snug text-muted-foreground">
+                                {st.descriptionEs}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                          Maestría con armas (elegí hasta 3)
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {weaponMasteries.length} / 3
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEAPON_OPTIONS.map((wId) => {
+                          const active = weaponMasteries.includes(wId);
+                          const disabled = !active && weaponMasteries.length >= 3;
+                          const weaponLabel =
+                            STANDARD_SHOP_ITEMS[wId]?.nameEs ?? wId;
+                          return (
+                            <button
+                              key={wId}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => handleToggleWeaponMastery(wId)}
+                              className={cn(
+                                "rounded-none border px-2 py-1 text-[10.5px] transition-colors disabled:opacity-45",
+                                active
+                                  ? "border-amber-500/60 bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300"
+                                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {weaponLabel} ({WEAPON_MASTERY_BY_WEAPON[wId]})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Cleric Level-1 Divine Order */}
+                {classId === "cleric" && (
+                  <div className="mt-3 border-t border-border pt-3">
+                    <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-wider text-primary">
+                      Orden divina (Clérigo Nv. 1)
+                    </span>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {Object.values(DIVINE_ORDER_SPECS).map((ord) => {
+                        const active = ord.id === divineOrder;
+                        return (
+                          <button
+                            key={ord.id}
+                            type="button"
+                            onClick={() => handleSelectDivineOrder(ord.id)}
+                            className={cn(
+                              "flex flex-col gap-0.5 rounded-none border p-2 text-left transition-colors",
+                              active
+                                ? "border-primary bg-primary/[0.08]"
+                                : "border-border bg-background/60 hover:border-foreground/35",
+                            )}
+                          >
+                            <span className="font-semibold text-foreground">
+                              {ord.nameEs}
+                            </span>
+                            <span className="text-[10px] leading-snug text-muted-foreground">
+                              {ord.descriptionEs}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* High Elf Racial Cantrip */}
+                {speciesId === "high_elf" && (
+                  <div className="mt-3 border-t border-border pt-3">
+                    <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      Magia élfica · Truco racial (INT)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HIGH_ELF_CANTRIP_OPTIONS.map((opt) => {
+                        const active = opt.id === highElfCantrip;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setHighElfCantrip(opt.id)}
+                            className={cn(
+                              "rounded-none border px-2.5 py-1 text-[11px] transition-colors",
+                              active
+                                ? "border-indigo-500/60 bg-indigo-500/15 font-semibold text-indigo-700 dark:text-indigo-300"
+                                : "border-border bg-background text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {opt.label}
                           </button>
                         );
                       })}

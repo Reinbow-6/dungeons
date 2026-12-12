@@ -684,6 +684,53 @@ export interface SuggestActionsToolOutput {
   actions: SuggestedActionItem[];
 }
 
+export interface UseFeatureToolInput {
+  sceneId: string;
+  actorId: string;
+  featureId:
+    | "second_wind"
+    | "bardic_inspiration"
+    | "arcane_recovery"
+    | "breath_weapon"
+    | "rage"
+    | "lay_on_hands"
+    | "innate_sorcery";
+  targetId?: string;
+  slotLevels?: number[];
+  amount?: number;
+  damageType?: string;
+  actionCost?: "action" | "bonus_action" | "reaction" | "free";
+}
+
+export interface UseFeatureToolOutput {
+  ok: boolean;
+  code?: string;
+  messageEs: string;
+  featureId?: string;
+  featureNameEs?: string;
+  actorId?: string;
+  actorName?: string;
+  targetId?: string;
+  targetName?: string;
+  usesBefore?: number;
+  usesAfter?: number;
+  usesMax?: number;
+  hpHealed?: number;
+  hpBefore?: number;
+  hpAfter?: number;
+  recoveredSlots?: Record<string, number>;
+  appliedEffectLabelEs?: string;
+  breathSave?: {
+    dc: number;
+    total: number;
+    saved: boolean;
+    damageApplied: number;
+    damageType: string;
+    damageRelation: "normal" | "vulnerable" | "resistant" | "immune";
+  };
+  seq?: number;
+}
+
 export interface MoveCombatantToolInput {
   combatantId: string;
   coord: string;
@@ -794,6 +841,10 @@ export type DmToolSetTypes = {
   economy_transaction: {
     input: EconomyTransactionToolInput;
     output: EconomyTransactionToolOutput;
+  };
+  use_feature: {
+    input: UseFeatureToolInput;
+    output: UseFeatureToolOutput;
   };
   suggest_actions: {
     input: SuggestActionsToolInput;

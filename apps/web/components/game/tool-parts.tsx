@@ -68,6 +68,7 @@ const LABELS: Record<DmToolPart["type"], string> = {
   "tool-heal": "Curación / Estabilizar",
   "tool-award_xp": "Experiencia (PX)",
   "tool-economy_transaction": "Economía y equipo",
+  "tool-use_feature": "Rasgo de clase / especie",
 };
 
 function ToolCategoryIcon({
@@ -130,6 +131,8 @@ function ToolCategoryIcon({
       return <AwardIcon className={cls} />;
     case "tool-economy_transaction":
       return <CoinsIcon className={cls} />;
+    case "tool-use_feature":
+      return <SparklesIcon className={cls} />;
   }
 }
 
@@ -643,6 +646,31 @@ function summarizeTool(part: DmToolPart): {
         details: out,
       };
     }
+    case "tool-use_feature": {
+      const out = part.output;
+      const featName = out.featureNameEs ?? part.input?.featureId ?? "Rasgo";
+      const badgeLabel = !out.ok
+        ? (out.code ?? "Error")
+        : out.hpHealed !== undefined && out.hpHealed > 0
+          ? `+${out.hpHealed} PG`
+          : out.breathSave
+            ? `${out.breathSave.damageApplied} daño`
+            : out.recoveredSlots
+              ? "Slots recuperados"
+              : out.usesAfter !== undefined && out.usesMax !== undefined
+                ? `${out.usesAfter}/${out.usesMax}`
+                : "Activado";
+      return {
+        title: `${label} · ${featName}`,
+        description: out.messageEs,
+        badge: {
+          label: badgeLabel,
+          tone: !out.ok ? "rose" : "emerald",
+        },
+        isError: !out.ok,
+        details: out,
+      };
+    }
   }
 }
 
@@ -855,6 +883,20 @@ export function extractTurnOutcomeSummary(
           part.output.stabilized || (part.output.hpHealed ?? 0) > 0
             ? "emerald"
             : "rose",
+      };
+    }
+    if (part.type === "tool-use_feature" && part.state === "output-available" && part.output.ok) {
+      return {
+        skillLabel: part.output.featureNameEs ?? "Rasgo",
+        outcomeLabel:
+          part.output.hpHealed && part.output.hpHealed > 0
+            ? `+${part.output.hpHealed} PG`
+            : part.output.breathSave
+              ? `${part.output.breathSave.damageApplied} daño`
+              : part.output.usesAfter !== undefined && part.output.usesMax !== undefined
+                ? `${part.output.usesAfter}/${part.output.usesMax}`
+                : "Activado",
+        tone: "emerald",
       };
     }
   }

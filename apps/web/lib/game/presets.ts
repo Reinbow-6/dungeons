@@ -248,6 +248,9 @@ function buildPresetCharacterBase(
       hitDice: { die: "d10", current: 1, max: 1 },
       concentratingOn: null,
       features: buildPresetFeatures("fighter", "hill_dwarf"),
+      featureUses: {
+        second_wind: { current: 2, max: 2, recharge: "short" },
+      },
       authority,
       rollAuthority,
     };
@@ -417,6 +420,9 @@ function buildPresetCharacterBase(
       hitDice: { die: "d6", current: 1, max: 1 },
       concentratingOn: null,
       features: buildPresetFeatures("wizard", "high_elf"),
+      featureUses: {
+        arcane_recovery: { current: 1, max: 1, recharge: "long" },
+      },
       authority,
       rollAuthority,
     };
@@ -478,6 +484,9 @@ function buildPresetCharacterBase(
       hitDice: { die: "d8", current: 1, max: 1 },
       concentratingOn: null,
       features: buildPresetFeatures("bard", "half_elf"),
+      featureUses: {
+        bardic_inspiration: { current: 3, max: 3, recharge: "long" },
+      },
       authority,
       rollAuthority,
     };
@@ -522,10 +531,17 @@ function buildPresetCharacterBase(
     ],
     equippedArmorId: "leather",
     shieldEquipped: false,
-    spellSlots: {},
+    spellSlots: {
+      "1": { current: 2, max: 2 },
+    },
+    spellcastingAbility: "wis",
+    knownSpells: ["hunters-mark", "cure-wounds"],
     hitDice: { die: "d10", current: 1, max: 1 },
     concentratingOn: null,
     features: buildPresetFeatures("ranger", "wood_elf"),
+    featureUses: {
+      favored_enemy: { current: 2, max: 2, recharge: "long" },
+    },
     authority,
     rollAuthority,
   };

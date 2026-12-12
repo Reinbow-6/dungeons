@@ -3,8 +3,10 @@ import {
   computeCharacterAc,
   createRng,
   reduceEvents,
+  resolveNpcUpdate,
   startCombat,
   type CustomCharacterInput,
+  type GameEvent,
 } from "@dungeons/rules";
 import type { ToolExecutionOptions } from "ai";
 import { describe, expect, it } from "vitest";
@@ -24,6 +26,7 @@ import {
   createGuestSessionToken,
   GUEST_COOKIE_NAME,
 } from "@/lib/auth/guest-session";
+import { describeGameEvent } from "@/lib/game/event-description";
 import { formatGameEventToast } from "@/lib/game/event-toast";
 import { performRollback } from "@/lib/game/operations";
 import {
@@ -393,6 +396,50 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
       expect(transferJson.state.characters.pc_kael?.gold).toBe(5);
       expect(transferJson.state.characters.pc_brenna?.gold).toBe(25);
 
+      // Buy fails with 422 NO_MERCHANT_PRESENT when no merchant is in the scene
+      const noMerchantBuy = await economyPost(
+        new Request("http://localhost/api/game/economy", {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie },
+          body: JSON.stringify({
+            campaignId: loaded.campaignId,
+            action: "buy",
+            actorId: "pc_brenna",
+            itemId: "crowbar",
+            quantity: 1,
+          }),
+        }),
+      );
+      expect(noMerchantBuy.status).toBe(422);
+      expect(await noMerchantBuy.json()).toMatchObject({
+        ok: false,
+        code: "NO_MERCHANT_PRESENT",
+      });
+
+      // Introduce a friendly merchant NPC in the current scene for shop operations
+      const preNpcLoaded = await store.loadCampaign(loaded.campaignId, guestId);
+      if (!preNpcLoaded) throw new Error("Expected loaded campaign");
+      const npcAdded = resolveNpcUpdate(
+        preNpcLoaded.state,
+        {
+          name: "Bram el Mercader",
+          roleEs: "Mercader fluvial",
+        },
+        {
+          rng: createRng("econ-merchant"),
+          createId: () => randomUUID(),
+          now: () => new Date().toISOString(),
+        },
+      );
+      if (!npcAdded.ok) throw new Error(npcAdded.messageEs);
+      await store.appendEvent(
+        preNpcLoaded.campaignId,
+        preNpcLoaded.sessionId,
+        npcAdded.event,
+        npcAdded.state,
+        preNpcLoaded.logHeadSeq,
+      );
+
       // Client price-tampering on catalog item (plate = 1500 po, NOT 1 po) fails INSUFFICIENT_GOLD
       const tamperRes = await economyPost(
         new Request("http://localhost/api/game/economy", {
@@ -751,5 +798,129 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
     expect(reduceEvents(loaded.initialState, events).characters.pc_kael?.ac).toBe(
       15,
     );
+  });
+
+  it("supports new SRD 5.2.1 classes in POST /api/game/campaigns, use_feature tool, ritual cast_spell, and FEATURE_USED description", async () => {
+    await withMemoryEnv(async () => {
+      const guestId = randomUUID();
+      const cookie = makeCookieHeader(guestId);
+
+      // 1. Create a campaign with Barbarian + Warlock + Dragonborn Fighter via HTTP boundary
+      const createRes = await campaignsPost(
+        new Request("http://localhost/api/game/campaigns", {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie },
+          body: JSON.stringify({
+            ruleset: "5e-full",
+            mode: "digital",
+            party: [
+              {
+                custom: {
+                  id: "pc_barb",
+                  name: "Kragg",
+                  speciesId: "human",
+                  classId: "barbarian",
+                  abilityMethod: "standard-array",
+                  baseAbilities: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
+                  backgroundBonuses: { str: 2, con: 1 },
+                  chosenSkills: ["athletics", "intimidation"],
+                },
+              },
+              {
+                custom: {
+                  id: "pc_warlock",
+                  name: "Vesper",
+                  speciesId: "tiefling",
+                  classId: "warlock",
+                  abilityMethod: "standard-array",
+                  baseAbilities: { str: 8, dex: 14, con: 13, int: 10, wis: 12, cha: 15 },
+                  backgroundBonuses: { cha: 2, con: 1 },
+                  chosenSkills: ["arcana", "deception"],
+                },
+              },
+              {
+                presetId: "pc_theron",
+              },
+            ],
+          }),
+        }),
+      );
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as {
+        campaignId: string;
+        state: Awaited<ReturnType<InMemoryGameStore["createCampaign"]>>["state"];
+      };
+      expect(created.state.characters.pc_barb?.ac).toBe(13);
+      expect(created.state.characters.pc_warlock?.spellSlots).toEqual({
+        "1": { current: 1, max: 1 },
+      });
+
+      // 2. Test use_feature and ritual cast_spell via createDmTools / selectActiveDmTools
+      let liveState = created.state;
+      liveState = {
+        ...liveState,
+        characters: {
+          ...liveState.characters,
+          pc_theron: {
+            ...liveState.characters.pc_theron!,
+            knownSpells: [
+              ...(liveState.characters.pc_theron?.knownSpells ?? []),
+              "detect-magic",
+            ],
+            spellSlots: { "1": { current: 0, max: 2 } },
+          },
+        },
+      };
+
+      const capturedEvents: GameEvent[] = [];
+      const initialSnapshot = structuredClone(liveState);
+      const rt: DmToolRuntime = {
+        campaignId: created.campaignId,
+        sessionId: liveState.sessionId,
+        guestId,
+        getState: () => liveState,
+        getInitialState: () => initialSnapshot,
+        getEvents: () => capturedEvents,
+        getLogHeadSeq: () => liveState.lastSeq,
+        commitEvent: async (ev, nextState) => {
+          capturedEvents.push(ev);
+          liveState = nextState;
+        },
+        commitRollback: async () => ({
+          ok: false,
+          code: "INVALID_TARGET_SEQ",
+          messageEs: "No usado en este test.",
+        }),
+        rng: createRng("web-features"),
+        createId: () => randomUUID(),
+        now: () => "2026-12-12T12:00:00.000Z",
+      };
+      const allTools = createDmTools(rt);
+      const activeTools = selectActiveDmTools(allTools, liveState);
+      expect(Object.keys(activeTools)).toContain("use_feature");
+
+      const ritualOut = await execTool(allTools.cast_spell, {
+        sceneId: liveState.sceneId,
+        casterId: "pc_theron",
+        spellId: "detect-magic",
+        asRitual: true,
+      });
+      expect(ritualOut.ok).toBe(true);
+      expect(ritualOut.messageEs).toContain("Ritual");
+      expect(liveState.characters.pc_theron?.spellSlots["1"]?.current).toBe(0);
+
+      const recOut = await execTool(allTools.use_feature, {
+        sceneId: liveState.sceneId,
+        actorId: "pc_theron",
+        featureId: "arcane_recovery",
+      });
+      expect(recOut.ok).toBe(true);
+      expect(liveState.characters.pc_theron?.spellSlots["1"]?.current).toBe(1);
+
+      const featureEv = capturedEvents.find((e) => e.type === "FEATURE_USED");
+      expect(featureEv).toBeDefined();
+      const desc = describeGameEvent(featureEv!);
+      expect(desc.title).toContain("Recuperación arcana");
+    });
   });
 });

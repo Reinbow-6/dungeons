@@ -788,6 +788,46 @@ export function describeGameEvent(
       };
     }
 
+    case "FEATURE_USED": {
+      const featureName =
+        readString(payload, "featureNameEs", "featureId") ?? "Rasgo";
+      const targetName = readString(payload, "targetName");
+      const hpHealed = readNumber(payload, "hpHealed");
+      const usesAfter = readNumber(payload, "usesAfter");
+      const usesMax = readNumber(payload, "usesMax");
+      const breathSave =
+        payload.breathSave && typeof payload.breathSave === "object"
+          ? (payload.breathSave as { damageApplied?: unknown; saved?: unknown })
+          : undefined;
+      const breathDmg =
+        typeof breathSave?.damageApplied === "number"
+          ? breathSave.damageApplied
+          : undefined;
+      const rollText =
+        hpHealed !== undefined && hpHealed > 0
+          ? `+${hpHealed} PG`
+          : breathDmg !== undefined
+            ? `${breathDmg} daño`
+            : usesAfter !== undefined && usesMax !== undefined
+              ? `${usesAfter}/${usesMax}`
+              : undefined;
+      return {
+        seq: event.seq,
+        text: targetName
+          ? `${actor} usó ${featureName} sobre ${targetName}`
+          : `${actor} activó ${featureName}`,
+        title: `Rasgo: ${featureName}`,
+        detail:
+          usesAfter !== undefined && usesMax !== undefined
+            ? `Usos restantes: ${usesAfter}/${usesMax}`
+            : undefined,
+        rollText,
+        tone: breathDmg !== undefined ? "damage" : "success",
+        toastTone: breathDmg !== undefined ? "amber" : "emerald",
+        round,
+      };
+    }
+
     case "ROLLBACK": {
       const targetSeq = readNumber(payload, "targetSeq");
       return {
