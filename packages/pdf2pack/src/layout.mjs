@@ -249,7 +249,7 @@ export function findAbilityTableInPage(items) {
 
     // Los seis rótulos, en orden de categoría.
     const ordered = [];
-    for (const [, expected] of LABEL_TO_KEY.entries()) {
+    for (const [, expected] of LABEL_TO_KEY) {
       const entry = found.find((candidate) => candidate.key === expected);
       if (!entry) break;
       ordered.push(entry);

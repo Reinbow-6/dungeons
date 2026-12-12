@@ -129,6 +129,10 @@ importers:
       '@llamaindex/liteparse':
         specifier: ^2.23.3
         version: 2.23.3
+    devDependencies:
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(tsx@4.23.15)
 
   packages/rules:
     dependencies:

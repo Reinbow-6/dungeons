@@ -10,9 +10,13 @@
   },
   "scripts": {
     "extract": "node src/cli.mjs extract",
-    "check": "node --check src/cli.mjs && node --check src/extract.mjs && node --check src/layout.mjs"
+    "check": "node --check src/cli.mjs && node --check src/extract.mjs && node --check src/layout.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
     "@llamaindex/liteparse": "^2.23.3"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.7"
   }
 }

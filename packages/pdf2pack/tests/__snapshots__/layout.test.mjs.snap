@@ -1,0 +1,89 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`pdf2pack · markdown desde bloques > sustituye la tabla del detector por la reconstruida posicionalmente 1`] = `
+"## Explorador de la Espesura
+
+Humanoide mediano, neutral
+
+Clase de Armadura 13 (armadura de cuero)
+
+| FUE | DES | CON | INT | SAB | CAR |
+| --- | --- | --- | --- | --- | --- |
+| 11 (+0) | 14 (+2) | 12 (+1) | 11 (+0) | 13 (+1) | 11 (+0) |"
+`;
+
+exports[`pdf2pack · statblock posicional > extrae CA, PG, velocidad, habilidades, desafío y tabla de características 1`] = `
+{
+  "abilities": {
+    "car": {
+      "mod": 0,
+      "score": 11,
+    },
+    "con": {
+      "mod": 1,
+      "score": 12,
+    },
+    "des": {
+      "mod": 2,
+      "score": 14,
+    },
+    "fue": {
+      "mod": 0,
+      "score": 11,
+    },
+    "int": {
+      "mod": 0,
+      "score": 11,
+    },
+    "sab": {
+      "mod": 1,
+      "score": 13,
+    },
+  },
+  "ac": 13,
+  "cr": "1/2",
+  "crXp": "100 PX",
+  "hitDice": "3d8+3",
+  "hp": 16,
+  "name": "Explorador de la Espesura",
+  "saves": null,
+  "skills": "Percepción +5, Sigilo +5",
+  "speed": "30 pies",
+  "typeLine": "Humanoide mediano, neutral",
+}
+`;
+
+exports[`pdf2pack · tabla de características en página completa > encuentra los seis rótulos aunque el encabezado esté mezclado 1`] = `
+{
+  "car": {
+    "mod": 0,
+    "score": 11,
+  },
+  "con": {
+    "mod": 1,
+    "score": 12,
+  },
+  "des": {
+    "mod": 2,
+    "score": 14,
+  },
+  "fue": {
+    "mod": 0,
+    "score": 11,
+  },
+  "int": {
+    "mod": 0,
+    "score": 11,
+  },
+  "sab": {
+    "mod": 1,
+    "score": 13,
+  },
+}
+`;
+
+exports[`pdf2pack · textos de lectura en voz alta > extrae la caja que sigue al disparador y corta antes de la mecánica 1`] = `
+[
+  "El río Brumoso se extiende como una lámina de estaño bajo un cielo sin sol. Los juncos crujen a tu espalda y, del otro lado del agua, la niebla se traga cualquier sonido que no sea tu propia respiración.",
+]
+`;
