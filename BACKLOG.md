@@ -364,6 +364,13 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 
 ---
 
+### FEA-05 · Nota de mesa (Author's Note) y registro narrativo · `nuevo`
+- **Evidencia:** `apps/web/agent/instructions.md:1,65` — el prompt declara "español rioplatense/neutro" y exige voseo fijo; `tonePromptEs` del `AdventurePack` ya se inyecta en `apps/web/agent/agent.ts:171` y `apps/web/agent/dice-engine.ts:151`, pero no existe una nota editable por mesa. Los módulos importados traen cajas en otro registro (neutro de España) y el modelo mezcla *vos/tú/vosotros*.
+- **Qué hacer:** campo `tableNoteEs` (≤500 chars, solo host) en el estado de campaña, editable desde ajustes; se inyecta como capa propia con prioridad **reglas de oro > módulo (`tonePromptEs`) > nota**, encuadrada como preferencia de estilo que **nunca** altera reglas, tiradas ni estado, y tratada como dato no confiable (mismo marco que `<player_action>`). Vacía = no se inyecta. Con eso el registro deja de estar hardcodeado: **neutro por defecto** y la nota pide voseo u otro tono si la mesa lo quiere.
+- **Aceptación:** la nota aparece en el prompt del turno (v1 y Dice v2) y sobrevive recarga/sync; no puede forzar tiradas, revelar pistas ni saltar escenas; vacía no cuesta tokens; solo el host la edita y los demás la ven en lectura.
+- **Estado parcial (2026-12-12):** el registro ya quedó neutro y prohibido el voseo en v1 y Dice v2; falta la nota de mesa para que cada mesa pueda pedir otro registro sin editar el prompt.
+- **Tamaño:** S–M.
+
 ## Tanda 7 — Rediseño de HUD RPG, iconografía y deuda técnica menor
 
 ### UI-07 · Rediseño de Ficha lateral, Diario, Ribbon de combate y Game HUD RPG · `nuevo`
@@ -411,6 +418,7 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 4. **PACK:** `readAloudEs` se toma **solo** de los párrafos que el módulo marca como lectura. Si una escena no tiene caja, el campo se omite; no se deriva del resumen (decisión de producto, 2026-12-10).
 5. **PACK:** el pack se compila por capítulo (M2), no en un monolito con destilado: el destilado comprimía dos veces y perdía las cajas y las compuertas.
 6. **Verificación con Postgres:** `apps/web/tests/supabase-store-contract.test.ts` resuelve `DATABASE_URL` **solo desde `apps/web/.env.local`** (no hace falta exportarla) y se corre antes de cerrar una tanda — **sólo ese archivo**: el resto de la suite asume `InMemoryGameStore` y, si `DATABASE_URL` está exportada en el entorno, falla en masa. Sin `.env.local` el bloque de contrato se saltea en silencio — así se ocultaron dos fallos reales de `SupabaseGameStore` (AUD-05 y BUG-07).
+7. **Registro narrativo:** español **neutro por defecto** (sin `vos`, sin `vosotros`, sin mezclar conjugaciones). Aplicado el 2026-12-12 en los cuatro lugares donde se declaraba el idioma (`instructions.md`, `dice-engine.ts` Pass 2, el bloque de estado en `agent.ts` y el prompt de `tts-script.ts`); las instrucciones internas siguen en voseo y el prompt aclara que ese registro no se imita. El voseo u otro registro se pedirá por campaña con la nota de mesa (FEA-05), no editando el prompt.
 
 ## Descartado / no hacer (para no volver a discutirlo)
 

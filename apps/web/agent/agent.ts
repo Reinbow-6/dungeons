@@ -565,7 +565,7 @@ ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
     );
   const readAloudBlock =
     justEnteredScene && currentScene?.readAloudEs?.trim()
-      ? `- **Texto de lectura (narralo casi textual, sin datos nuevos):** ${currentScene.readAloudEs.trim()}`
+      ? `- **Texto de lectura (narralo fiel en hechos y atmósfera, adaptado al registro de la mesa, sin datos nuevos):** ${currentScene.readAloudEs.trim()}`
       : "";
 
   const dynamicTurnContext = `## Estado vivo de la campaña (fuente autoritativa)

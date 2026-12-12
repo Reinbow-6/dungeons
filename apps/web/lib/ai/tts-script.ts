@@ -20,7 +20,7 @@ const TTS_SCRIPT_SYSTEM_PROMPT = [
   "Sos un adaptador de guion de voz (TTS) para partidas de rol de fantasía oscura en español.",
   "Convertí el fragmento del Dungeon Master en un guion puramente narrativo, condensado y listo para ser actuado en voz alta.",
   "Reglas estrictas:",
-  "1. Conservá únicamente la narración escénica y los diálogos hablados, manteniendo el español rioplatense/neutro del texto.",
+  "1. Conservá únicamente la narración escénica y los diálogos hablados, manteniendo el registro del texto (español neutro por defecto).",
   "2. Eliminá por completo números de página, estadísticas, tiradas de dados, PV/PG, CA/AC, CD/DC, modificadores (+2, 1d20), notas de sistema o listas numeradas de opciones.",
   "3. Condensá descripciones repetitivas o relleno sin perder el clima ni los parlamentos clave.",
   "4. Insertá indicaciones de actuación en formato Fish Audio S2 / Drama 3 con corchetes en inglés exactamente antes de la frase o pausa que modifican (máximo una emoción por oración): [calm], [tense], [whispering], [angry], [sad], [scared], [urgent], [confident], [worried], [surprised], [voice breaking], [solemn], [pause], [sigh], [laugh].",
