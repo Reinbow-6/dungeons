@@ -12,6 +12,7 @@ import {
   getCheckModifier,
   getEffectiveAc,
   getEffectiveSpeed,
+  getMerchantContext,
   getNpcAffinityLabelEs,
   getSpellcastingStats,
   getXpForNextLevel,
@@ -266,6 +267,16 @@ export function GameSidebar({
   const [levelUpOpen, setLevelUpOpen] = React.useState(false)
   const [levelUpBusy, setLevelUpBusy] = React.useState(false)
   const [shopOpen, setShopOpen] = React.useState(false)
+  const merchantContext = React.useMemo(
+    () =>
+      state
+        ? getMerchantContext(state)
+        : {
+            available: false,
+            reasonEs: "No hay ningún mercader presente en esta escena.",
+          },
+    [state],
+  )
   const [economyBusy, setEconomyBusy] = React.useState(false)
   const [showNewMemoryForm, setShowNewMemoryForm] = React.useState(false)
   const [newMemoryCategory, setNewMemoryCategory] = React.useState<
@@ -1474,7 +1485,11 @@ export function GameSidebar({
                                 type="button"
                                 size="xs"
                                 variant="outline"
+                                disabled={!merchantContext.available}
+                                aria-disabled={!merchantContext.available}
+                                title={merchantContext.reasonEs}
                                 onClick={() => {
+                                  if (!merchantContext.available) return
                                   playSound("overlay.open")
                                   setShopOpen(true)
                                 }}
@@ -2984,7 +2999,7 @@ export function GameSidebar({
         }}
       />
       <ShopDialog
-        open={shopOpen}
+        open={shopOpen && merchantContext.available}
         onOpenChange={setShopOpen}
         character={activeChar ?? null}
         inCombat={combatActive}

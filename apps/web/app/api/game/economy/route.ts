@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   createRng,
+  getMerchantContext,
   resolveCurrencyChange,
   resolveCurrencyTransfer,
   resolveEquipItem,
@@ -191,6 +192,18 @@ export async function POST(req: Request) {
               "Solo el anfitrión puede fijar precios para objetos fuera del catálogo.",
           },
           { status: 403, headers },
+        );
+      }
+
+      const merchantContext = getMerchantContext(loaded.state);
+      if (!merchantContext.available) {
+        return Response.json(
+          {
+            ok: false,
+            code: "NO_MERCHANT_PRESENT",
+            messageEs: merchantContext.reasonEs,
+          },
+          { status: 422, headers },
         );
       }
       const authoritativeUnitPrice = catalog
