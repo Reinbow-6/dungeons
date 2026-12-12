@@ -544,6 +544,7 @@ export const ResolveCastSpellInputSchema = z
     actionCost: CombatActionCostSchema.optional(),
     asRitual: z.boolean().optional(),
     mode: RollModeSchema.optional(),
+    reason: z.string().trim().max(500).optional(),
     declared: z
       .object({
         attackDieResults: z.array(z.number().int().min(1).max(20)).min(1).max(2).optional(),

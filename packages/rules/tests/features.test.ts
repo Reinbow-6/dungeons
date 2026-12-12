@@ -9,6 +9,8 @@ import {
   resolveCastSpell,
   resolveCheck,
   resolveCombatAttack,
+  ResolveCastSpellInputSchema,
+  ResolveCombatAttackInputSchema,
   resolveHeal,
   resolveTakeRest,
   resolveUseFeature,
@@ -444,5 +446,38 @@ describe('FEA-04 Class Features & Racial Magic', () => {
     if (!innate.ok) return;
     expect(innate.usesAfter).toBe(1);
     expect(innate.nextState.characters.pc_sorc?.activeEffects?.some((e) => e.slug === 'feature:innate_sorcery')).toBe(true);
+  });
+
+  it('tolera el campo `reason` que agrega el modelo en use_feature, cast_spell y combat_attack', () => {
+    const base = makeBasePartyState();
+    const withReason = resolveUseFeature(
+      base,
+      {
+        sceneId: base.sceneId,
+        actorId: 'pc_fighter',
+        featureId: 'second_wind',
+        declaredRoll: 4,
+        reason: 'Cubre la retaguardia',
+      },
+      makeCtx('reason-tolerance'),
+    );
+    expect(withReason.ok).toBe(true);
+
+    expect(
+      ResolveCastSpellInputSchema.safeParse({
+        sceneId: base.sceneId,
+        casterId: 'pc_wizard',
+        spellId: 'fire-bolt',
+        reason: 'Ataca a distancia',
+      }).success,
+    ).toBe(true);
+    expect(
+      ResolveCombatAttackInputSchema.safeParse({
+        sceneId: base.sceneId,
+        attackerId: 'pc_fighter',
+        targetId: 'enemigo',
+        reason: 'Cubre a Kael',
+      }).success,
+    ).toBe(true);
   });
 });

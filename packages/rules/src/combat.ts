@@ -959,6 +959,7 @@ export const ResolveCombatAttackInputSchema = z
     actionCost: CombatActionCostSchema.optional(),
     mode: RollModeSchema.optional(),
     sneakAttackEligible: z.boolean().optional(),
+    reason: z.string().trim().max(500).optional(),
     declared: z
       .object({
         attackDieResults: z.array(z.number()),

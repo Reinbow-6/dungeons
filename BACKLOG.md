@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` resuelto** (el store Postgres ignoraba el id del mensaje: la edición de narración devolvía 404); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
+Última actualización: **2026-12-12** — Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** (id de mensaje en Postgres y `reason` rechazado por los tools) y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
 
 ---
 
@@ -101,6 +101,23 @@ Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
   `supabase-store-contract.test.ts` (`message.id === msgId`). Verificado en `main`: contrato **2/2 con
   Postgres real** vía `.env.local`, `pnpm test` **193/193**, `pnpm typecheck`,
   `eslint --max-warnings 0` y `next build` en verde.
+
+### BUG-08 · Los tools del motor rechazan el campo `reason` que agrega el modelo · `hecho`
+- **Evidencia:** smoke real del 2026-12-12 en `localhost:3000` con usuario whitelisted — la primera
+  llamada del modelo a `use_feature` trajo `{"sceneId","actorId","featureId","reason"}` y el schema
+  `.strict()` la rechazó (`AI_InvalidToolInputError: Unrecognized key: "reason"`,
+  `packages/rules/src/features.ts:75`). La UI mostró una tarjeta «Rasgo de clase / especie (error)» en
+  el hilo y se perdió una llamada de tool; el modelo reintentó y recién ahí aplicó el rasgo
+  (`FEATURE_USED` seq 2).
+- **Qué hacer:** aceptar y descartar `reason` (texto libre que el modelo agrega para justificar la
+  acción) en `ResolveUseFeatureInputSchema`, `ResolveCastSpellInputSchema` y
+  `ResolveCombatAttackInputSchema`.
+- **Aceptación:** un input con `reason` resuelve igual (`features.test.ts`) y ningún turno real
+  registra `InvalidToolInputError`.
+- **Tamaño:** S.
+- **Cierre (2026-12-12):** `reason: z.string().trim().max(500).optional()` en los tres schemas.
+  Verificado en vivo: segundo `Tomar aliento` → `FEATURE_USED` seq 4 sin tarjeta de error y sin
+  `InvalidToolInputError` en el log del server; `packages/rules` 132 tests en verde.
 
 ---
 
@@ -327,7 +344,10 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
      listaba las maestrías; el registro de eventos muestra el detalle de la propiedad aplicada.
 - **Verificación:** `packages/rules/tests/weapon-mastery.test.ts` (10 tests: catálogo, competencia,
   las ocho propiedades), más `pnpm typecheck`, `pnpm test` (193/193, contrato Postgres incluido),
-  `eslint --max-warnings 0` y `next build` en verde.
+  `eslint --max-warnings 0` y `next build` en verde. **Smoke real** (localhost:3000, usuario
+  whitelisted): `use_feature` → `FEATURE_USED` con el pool 2→1→0 y tarjeta «Rasgo de clase / especie ·
+  Tomar aliento 1/2»; `cast_spell` → `SPELL_CAST` de Bendición con slot 1: 2→1, efecto `spell:bless`
+  y concentración activa.
 
 ### ECO-01 · Mercado únicamente contextual (mercader presente) · `hecho`
 - **Evidencia:** `packages/rules/src/economy.ts` (`getMerchantContext`), `apps/web/app/api/game/economy/route.ts` (`422 NO_MERCHANT_PRESENT`) y `apps/web/components/game/game-sidebar.tsx` (botón `Mercado` + `ShopDialog` condicionados a `merchantContext.available`).

@@ -70,6 +70,7 @@ export const ResolveUseFeatureInputSchema = z
     damageType: z.string().min(1).optional(),
     declaredRoll: z.number().int().min(1).max(20).optional(),
     actionCost: CombatActionCostSchema.optional(),
+    reason: z.string().trim().max(500).optional(),
     visibility: VisibilitySchema.optional(),
   })
   .strict();
