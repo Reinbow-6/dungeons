@@ -421,6 +421,21 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
         'Conseguís hospedaje modesto y oídos dispuestos en cualquier asentamiento.',
     },
   },
+  haunted_one: {
+    id: 'haunted_one',
+    nameEs: 'Atormentado',
+    descriptionEs:
+      'Marcado por un horror indecible que nadie más comprende; cargas con cicatrices ocultas.',
+    recommendedAbilities: ['int', 'wis', 'cha'],
+    skills: ['investigation', 'religion'],
+    startingGold: 10,
+    feature: {
+      id: 'bg_haunted_one',
+      nameEs: 'Corazón de las tinieblas',
+      descriptionEs:
+        'Quienes te miran a los ojos perciben el horror que enfrentaste: los plebeyos te ofrecen refugio o ayuda básica salvo que pongas en riesgo sus vidas.',
+    },
+  },
   guard: {
     id: 'guard',
     nameEs: 'Guardia',
