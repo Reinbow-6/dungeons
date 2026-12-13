@@ -6,7 +6,7 @@ import {
 } from "@dungeons/rules";
 import { tool } from "ai";
 
-import type { DmToolRuntime } from "@/agent/tools/runtime";
+import { commitToolEvent, type DmToolRuntime } from "@/agent/tools/runtime";
 import type { UpdateNpcToolOutput } from "@/agent/types";
 
 export function createUpdateNpcTool(rt: DmToolRuntime) {
@@ -48,15 +48,18 @@ export function createUpdateNpcTool(rt: DmToolRuntime) {
         };
       }
 
-      await rt.commitEvent(result.event, result.state);
+      const staleErr = await commitToolEvent(rt, result.event, result.state);
+      if (staleErr) return staleErr;
+      const affinityLabelEs = getNpcAffinityLabelEs(result.npc.affinity);
       return {
         ok: true,
+        messageEs: `${result.npc.name} (${result.created ? "registrado" : "actualizado"}): afinidad ${result.npc.affinity} (${affinityLabelEs}), disposición ${result.npc.disposition}.`,
         npcId: result.npc.id,
         name: result.npc.name,
         created: result.created,
         previousAffinity: result.previousAffinity,
         affinity: result.npc.affinity,
-        affinityLabelEs: getNpcAffinityLabelEs(result.npc.affinity),
+        affinityLabelEs,
         disposition: result.npc.disposition,
         memories: result.npc.memories,
         seq: result.event.seq,

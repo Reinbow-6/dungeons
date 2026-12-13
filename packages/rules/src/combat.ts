@@ -2154,14 +2154,43 @@ export function advanceCombatTurn(
   const currentIdx = state.combat.turnIndex;
   const previousCombatant = state.combat.combatants[currentIdx]!;
 
+  const isStableUnconsciousPc = (candidate: Combatant): boolean => {
+    if (state.ruleset !== '5e-full' || candidate.kind !== 'pc') return false;
+    const pc = state.characters[candidate.actorId ?? candidate.id];
+    if (!pc) return false;
+    return (
+      pc.hp.current <= 0 &&
+      Boolean(pc.deathSaves?.stable) &&
+      (pc.deathSaves?.failures ?? 0) < 3
+    );
+  };
+
   let nextIdx = -1;
   for (let step = 1; step <= count; step += 1) {
     const candidateIdx = (currentIdx + step) % count;
     const candidate = state.combat.combatants[candidateIdx];
-    if (candidate && !candidate.defeated && candidate.kind !== 'neutral') {
+    if (
+      candidate &&
+      !candidate.defeated &&
+      candidate.kind !== 'neutral' &&
+      !isStableUnconsciousPc(candidate)
+    ) {
       nextIdx = candidateIdx;
       break;
     }
+  }
+
+  const pcsInCombat = state.combat.combatants.filter((c) => c.kind === 'pc');
+  if (
+    pcsInCombat.length > 0 &&
+    pcsInCombat.every((c) => c.defeated || isStableUnconsciousPc(c))
+  ) {
+    return {
+      ok: false,
+      code: 'ALL_PCS_DEFEATED',
+      messageEs:
+        'Todos los personajes jugadores están derrotados. Finalizá el combate con combat_end y narrá el desenlace.',
+    };
   }
 
   if (nextIdx < 0) {
@@ -2169,16 +2198,6 @@ export function advanceCombatTurn(
       ok: false,
       code: 'NO_ACTIVE_COMBATANTS',
       messageEs: 'Todos los combatientes están derrotados. Finalizá el combate con combat_end.',
-    };
-  }
-
-  const pcsInCombat = state.combat.combatants.filter((c) => c.kind === 'pc');
-  if (pcsInCombat.length > 0 && pcsInCombat.every((c) => c.defeated)) {
-    return {
-      ok: false,
-      code: 'ALL_PCS_DEFEATED',
-      messageEs:
-        'Todos los personajes jugadores están derrotados. Finalizá el combate con combat_end y narrá el desenlace.',
     };
   }
 

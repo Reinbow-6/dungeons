@@ -3,7 +3,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { InvestigateToolOutput } from "@/agent/types";
-import { RollModeZod, type DmToolRuntime } from "./runtime";
+import { commitToolEvent, RollModeZod, type DmToolRuntime } from "./runtime";
 
 export function createInvestigateTool(rt: DmToolRuntime) {
   return tool({
@@ -29,7 +29,8 @@ export function createInvestigateTool(rt: DmToolRuntime) {
         return { ok: false, code: res.code, messageEs: res.messageEs };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
       return {
         ok: true,
         messageEs:

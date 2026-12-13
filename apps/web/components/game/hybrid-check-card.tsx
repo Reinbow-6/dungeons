@@ -51,6 +51,7 @@ export interface HybridCheckCardProps {
   diceExpression?: string
   damageType?: string
   actionCost?: "action" | "bonus_action" | "reaction" | "free"
+  keepTurn?: boolean
   targetName?: string
   targetAc?: number
   damageDice?: string
@@ -165,6 +166,7 @@ export function HybridCheckCard({
   diceExpression,
   damageType,
   actionCost,
+  keepTurn,
   targetName,
   targetAc,
   damageDice,
@@ -340,6 +342,7 @@ export function HybridCheckCard({
           ...(diceExpression ? { diceExpression } : {}),
           ...(damageType ? { damageType } : {}),
           ...(actionCost ? { actionCost } : {}),
+          ...(keepTurn ? { keepTurn: true } : {}),
           ...(dc !== undefined ? { dc } : {}),
           ...(dcRef ? { dcRef } : {}),
           ...(isSecondStepAttack

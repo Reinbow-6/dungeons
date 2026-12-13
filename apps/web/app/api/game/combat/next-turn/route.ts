@@ -182,6 +182,9 @@ export async function POST(req: Request) {
         activeCombatant: res.activeCombatant,
         round: res.round,
         expiredEffects: res.expiredEffects,
+        ...(loaded.room
+          ? { stateVersion: loaded.room.stateVersion + 1 }
+          : {}),
       },
       { status: 200, headers },
     );

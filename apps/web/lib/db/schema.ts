@@ -156,6 +156,7 @@ export const campaignMembers = pgTable(
       .on(table.campaignId, table.actorId)
       .where(sql`${table.actorId} IS NOT NULL`),
     index("campaign_members_guest_idx").on(table.guestId),
+    index("campaign_members_character_idx").on(table.characterId),
   ],
 );
 
@@ -212,6 +213,7 @@ export const eventLog = pgTable(
   },
   (table) => [
     uniqueIndex("event_log_campaign_seq_idx").on(table.campaignId, table.seq),
+    index("event_log_session_idx").on(table.sessionId),
   ],
 );
 
@@ -259,6 +261,7 @@ export const memoryFacts = pgTable(
       table.campaignId,
       table.eventSeq,
     ),
+    index("memory_facts_session_idx").on(table.sessionId),
   ],
 );
 
@@ -285,6 +288,7 @@ export const messages = pgTable(
       table.campaignId,
       table.createdAt,
     ),
+    index("messages_session_idx").on(table.sessionId),
   ],
 );
 

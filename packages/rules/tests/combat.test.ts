@@ -15,6 +15,7 @@ import {
   type Character,
   type CombatEnemyDefinition,
   type GameEvent,
+  type GameState,
   type Rng,
 } from '../src/index.js';
 
@@ -744,5 +745,85 @@ describe('5e-lite combat engine', () => {
     );
     expect(badDmg.ok).toBe(false);
     if (!badDmg.ok) expect(badDmg.code).toBe('IMPOSSIBLE_DIE');
+  });
+
+  it('skips stable 0-HP PCs in advanceCombatTurn and reports ALL_PCS_DEFEATED when none can fight', () => {
+    const base = createAguasQuietasInitialState();
+    const first = base.characters.pc_kael!;
+    const state: GameState = {
+      ...base,
+      ruleset: '5e-full',
+      characters: {
+        pc_kael: {
+          ...first,
+          id: 'pc_kael',
+          name: 'Kael',
+          hp: { current: 0, max: 11, temp: 0 },
+          conditions: ['unconscious'],
+          deathSaves: { successes: 3, failures: 0, stable: true },
+        },
+        pc_brenna: {
+          ...first,
+          id: 'pc_brenna',
+          name: 'Brenna',
+          hp: { current: 12, max: 12, temp: 0 },
+          conditions: [],
+          deathSaves: { successes: 0, failures: 0, stable: false },
+        },
+      },
+    };
+
+    const started = startCombat(
+      state,
+      { sceneId: 'escena_01_orilla', enemies: [EXPLORADOR_ENEMY] },
+      makeFixedContext([15, 5, 10]),
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    // Order by initiative: pc_kael (15+dex), pc_brenna (5+dex), scout_1 (10+dex) ->
+    // From Brenna, advancing skips stable pc_kael and lands on scout_1 (or vice versa)
+    const afterFirst = advanceCombatTurn(
+      started.nextState,
+      { sceneId: 'escena_01_orilla' },
+      makeFixedContext([]),
+    );
+    expect(afterFirst.ok).toBe(true);
+    if (!afterFirst.ok) return;
+    expect(afterFirst.activeCombatant.id).not.toBe('pc_kael');
+
+    const afterSecond = advanceCombatTurn(
+      afterFirst.nextState,
+      { sceneId: 'escena_01_orilla' },
+      makeFixedContext([]),
+    );
+    expect(afterSecond.ok).toBe(true);
+    if (!afterSecond.ok) return;
+    expect(afterSecond.activeCombatant.id).not.toBe('pc_kael');
+
+    // If all PCs are stable at 0 HP or dead, advanceCombatTurn returns ALL_PCS_DEFEATED
+    const allDownState: GameState = {
+      ...started.nextState,
+      characters: {
+        ...started.nextState.characters,
+        pc_brenna: {
+          ...started.nextState.characters.pc_brenna!,
+          hp: { current: 0, max: 12, temp: 0 },
+          conditions: ['unconscious'],
+          deathSaves: { successes: 0, failures: 3, stable: false },
+        },
+      },
+    };
+    const allDownCombatant = allDownState.combat!.combatants.find((c) => c.id === 'pc_brenna');
+    if (allDownCombatant) {
+      allDownCombatant.defeated = true;
+    }
+    const allDownRes = advanceCombatTurn(
+      allDownState,
+      { sceneId: 'escena_01_orilla' },
+      makeFixedContext([]),
+    );
+    expect(allDownRes.ok).toBe(false);
+    if (!allDownRes.ok) expect(allDownRes.code).toBe('ALL_PCS_DEFEATED');
   });
 });

@@ -8,6 +8,7 @@ export interface RateLimitConfig {
   windowMs: number;
   maxRequestsPerGuest: number;
   maxRequestsPerIp: number;
+  scope?: string;
 }
 
 export interface RateLimitCheckResult {
@@ -62,10 +63,28 @@ export function extractClientIp(req: Request): string {
   return "local";
 }
 
+const MAX_IN_MEMORY_BUCKETS = 5_000;
+
 export function createRateLimiter(
   config: RateLimitConfig = getRateLimitConfigFromEnv(),
 ) {
   const buckets = new Map<string, number[]>();
+  const scopePrefix = config.scope ? `${config.scope}:` : "";
+
+  const ensureCapacity = (key: string, now: number) => {
+    if (buckets.has(key) || buckets.size < MAX_IN_MEMORY_BUCKETS) return;
+    const cutoff = now - config.windowMs;
+    for (const [k, ts] of buckets) {
+      if (!ts.some((t) => t > cutoff)) {
+        buckets.delete(k);
+      }
+    }
+    while (buckets.size >= MAX_IN_MEMORY_BUCKETS) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
+    }
+  };
 
   const prune = (key: string, now: number): number[] => {
     const cutoff = now - config.windowMs;
@@ -84,8 +103,8 @@ export function createRateLimiter(
     ip: string,
     now: number = Date.now(),
   ): RateLimitCheckResult => {
-    const guestKey = `guest:${guestId}`;
-    const ipKey = `ip:${ip}`;
+    const guestKey = `${scopePrefix}guest:${guestId}`;
+    const ipKey = `${scopePrefix}ip:${ip}`;
 
     const guestHits = prune(guestKey, now);
     const ipHits = prune(ipKey, now);
@@ -111,6 +130,8 @@ export function createRateLimiter(
       };
     }
 
+    ensureCapacity(guestKey, now);
+    ensureCapacity(ipKey, now);
     guestHits.push(now);
     ipHits.push(now);
     buckets.set(guestKey, guestHits);
@@ -142,9 +163,13 @@ function getInMemoryLimiterForConfig(config: RateLimitConfig) {
   if (config === chatRateLimiter.config) {
     return chatRateLimiter;
   }
-  const key = `${config.windowMs}:${config.maxRequestsPerGuest}:${config.maxRequestsPerIp}`;
+  const key = `${config.scope ?? "default"}:${config.windowMs}:${config.maxRequestsPerGuest}:${config.maxRequestsPerIp}`;
   let existing = scopedInMemoryLimiters.get(key);
   if (!existing) {
+    if (scopedInMemoryLimiters.size >= 64) {
+      const oldest = scopedInMemoryLimiters.keys().next().value;
+      if (oldest !== undefined) scopedInMemoryLimiters.delete(oldest);
+    }
     existing = createRateLimiter(config);
     scopedInMemoryLimiters.set(key, existing);
   }
@@ -201,9 +226,10 @@ export async function checkRateLimitPersistent(
       }
     });
   }
+  const scopePrefix = config.scope ? `${config.scope}:` : "";
   const [guestCount, ipCount] = await Promise.all([
-    incrementBucket(`guest:${guestId}`, windowStart),
-    incrementBucket(`ip:${ip}`, windowStart),
+    incrementBucket(`${scopePrefix}guest:${guestId}`, windowStart),
+    incrementBucket(`${scopePrefix}ip:${ip}`, windowStart),
   ]);
 
   const remainingGuest = config.maxRequestsPerGuest - guestCount;

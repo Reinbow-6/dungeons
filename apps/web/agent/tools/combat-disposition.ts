@@ -3,7 +3,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { CombatDispositionToolOutput } from "@/agent/types";
-import type { DmToolRuntime } from "./runtime";
+import { commitToolEvent, type DmToolRuntime } from "./runtime";
 
 export function createCombatDispositionTool(rt: DmToolRuntime) {
   return tool({
@@ -29,7 +29,8 @@ export function createCombatDispositionTool(rt: DmToolRuntime) {
         return { ok: false, messageEs: res.messageEs };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
 
       const labelEs =
         res.disposition === "ally"

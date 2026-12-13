@@ -172,7 +172,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
       );
       expect(invalidCustomRes.status).toBe(400);
 
-      // Rejects > 5 party members
+      // Rejects > 6 party members
       const tooManyRes = await campaignsPost(
         new Request("http://localhost/api/game/campaigns", {
           method: "POST",
@@ -185,6 +185,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
               { presetId: "pc_seraphina" },
               { presetId: "pc_theron" },
               { presetId: "pc_orfeo" },
+              { custom: makeSampleCustomHero({ id: "pc_seventh" }) },
             ],
           }),
         }),

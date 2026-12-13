@@ -1,3 +1,4 @@
+import { MAX_LOCAL_PARTY_SIZE } from "@dungeons/rules";
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
@@ -160,7 +161,7 @@ const PartyMemberBodySchema = z.union([
 const CreateCampaignBodySchema = z.object({
   adventureId: z.string().trim().min(1).max(80).optional(),
   presetId: PresetIdSchema.default("pc_kael"),
-  party: z.array(PartyMemberBodySchema).min(1).max(5).optional(),
+  party: z.array(PartyMemberBodySchema).min(1).max(MAX_LOCAL_PARTY_SIZE).optional(),
   mode: z.enum(["digital", "hybrid"]).default("digital"),
   ruleset: z.enum(["5e-lite", "5e-full"]).optional(),
   engine: z.enum(["v1", "v2"]).optional(),

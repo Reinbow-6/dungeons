@@ -410,4 +410,49 @@ describe("Dice v2 two-pass engine & cache stickiness", () => {
     };
     expect(syncJson.campaign?.engine).toBe("v2");
   });
+
+  it("Pass 1.5 extracts damageApplied/titleEs, strips dc/dcRef on pending checks, and marks manual check resumes", () => {
+    const withRealKeys = buildPass15Validation([
+      {
+        toolCalls: [
+          {
+            toolCallId: "tc-atk",
+            toolName: "combat_attack",
+            input: { attackerId: "pc_kael", targetId: "goblin" },
+          },
+          {
+            toolCallId: "tc-scene",
+            toolName: "transition_scene",
+            input: { targetSceneId: "escena_03_parlamento", reason: "Avanzar" },
+          },
+          {
+            toolCallId: "tc-decl",
+            toolName: "declare_check",
+            input: { actorId: "pc_kael", skill: "stealth", dc: 15, dcRef: "pista_1", promptEs: "Tirá sigilo" },
+          },
+        ],
+        toolResults: [
+          {
+            toolCallId: "tc-atk",
+            toolName: "combat_attack",
+            output: { ok: true, hit: true, damageApplied: 9, damageType: "slashing", targetHpAfter: 0, targetDefeated: true },
+          },
+          {
+            toolCallId: "tc-scene",
+            toolName: "transition_scene",
+            output: { ok: true, toSceneId: "escena_03_parlamento", titleEs: "Parlamento de juncos" },
+          },
+        ],
+      },
+    ]);
+
+    expect(withRealKeys.turnResolutionBlock).toContain('"damageApplied":9');
+    expect(withRealKeys.turnResolutionBlock).toContain('"titleEs":"Parlamento de juncos"');
+    expect(withRealKeys.turnResolutionBlock).not.toContain('"dc":15');
+    expect(withRealKeys.turnResolutionBlock).not.toContain('"dcRef":"pista_1"');
+
+    const manualResume = buildPass15Validation([], { isManualCheckResume: true });
+    expect(manualResume.turnResolutionBlock).toContain("[CONTINUACIÓN]");
+    expect(manualResume.turnResolutionBlock).toContain("tirada física pendiente");
+  });
 });

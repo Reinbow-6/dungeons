@@ -1,7 +1,7 @@
 import type { AdventurePack, GameEvent, GameState, Rng } from "@dungeons/rules";
 import { z } from "zod";
 
-import type { StoreRollbackResult } from "@/lib/game/store";
+import { isStaleSeqError, type StoreRollbackResult } from "@/lib/game/store";
 
 export const AbilityZod = z.enum(["str", "dex", "con", "int", "wis", "cha"]);
 
@@ -81,4 +81,24 @@ export interface DmToolRuntime {
   rng: Rng;
   createId: () => string;
   now: () => string;
+}
+
+/**
+ * Commits a deterministic event using the latest `logHeadSeq` and converts
+ * optimistic concurrency conflicts into a uniform `STALE_SEQ` tool failure.
+ */
+export async function commitToolEvent(
+  rt: DmToolRuntime,
+  event: GameEvent,
+  nextState: GameState,
+): Promise<{ ok: false; code: "STALE_SEQ"; messageEs: string } | null> {
+  try {
+    await rt.commitEvent(event, nextState, rt.getLogHeadSeq?.());
+    return null;
+  } catch (err) {
+    if (isStaleSeqError(err)) {
+      return { ok: false, code: "STALE_SEQ", messageEs: err.message };
+    }
+    throw err;
+  }
 }

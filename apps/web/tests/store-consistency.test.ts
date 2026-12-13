@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  addPartyMember,
   createRng,
   resolveCheck,
   transitionScene,
@@ -816,5 +817,44 @@ describe("API DELETE /api/game/campaigns", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("updateTableMode actualiza rollAuthority en PJs agregados mid-campaign con PARTY_MEMBER_ADDED", async () => {
+    const store = new InMemoryGameStore();
+    const loaded = await store.createCampaign({
+      guestId: GUEST,
+      presetId: "pc_kael",
+      mode: "digital",
+    });
+
+    const addedChar = {
+      ...structuredClone(loaded.state.characters.pc_kael!),
+      id: "pc_brenna",
+      name: "Brenna",
+    };
+    const added = addPartyMember(
+      loaded.state,
+      { character: addedChar },
+      {
+        rng: createRng("mid-party"),
+        createId: () => randomUUID(),
+        now: () => "2026-12-13T20:00:00.000Z",
+      },
+    );
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    await store.appendEvent(
+      loaded.campaignId,
+      loaded.sessionId,
+      added.event,
+      added.nextState,
+      0,
+    );
+
+    const updated = await store.updateTableMode(loaded.campaignId, GUEST, "hybrid");
+    expect(updated).not.toBeNull();
+    expect(updated?.state.characters.pc_kael?.rollAuthority).toBe("player-declared");
+    expect(updated?.state.characters.pc_brenna?.rollAuthority).toBe("player-declared");
   });
 });

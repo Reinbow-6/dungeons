@@ -56,6 +56,23 @@ function inferHitDie(character: Character): { die: HitDieType; current: number; 
   return { die, current: max, max };
 }
 
+function computeShortRestHitDiceToSpend(
+  actor: Character,
+  requestedHitDice: number | undefined,
+): { poolBefore: { die: HitDieType; current: number; max: number }; toSpend: number } {
+  const poolBefore = inferHitDie(actor);
+  const desired =
+    requestedHitDice !== undefined
+      ? requestedHitDice
+      : actor.hp.current < actor.hp.max
+        ? 1
+        : 0;
+  return {
+    poolBefore,
+    toSpend: Math.max(0, Math.min(desired, poolBefore.current)),
+  };
+}
+
 // ---------- take_rest ----------
 
 export const ResolveTakeRestInputSchema = z
@@ -445,14 +462,10 @@ export function resolveTakeRest(
   }
 
   if (input.restType === 'short') {
-    const poolBefore = inferHitDie(actor);
-    const desired =
-      input.hitDiceToSpend !== undefined
-        ? input.hitDiceToSpend
-        : actor.hp.current < actor.hp.max
-          ? 1
-          : 0;
-    const toSpend = Math.max(0, Math.min(desired, poolBefore.current));
+    const { poolBefore, toSpend } = computeShortRestHitDiceToSpend(
+      actor,
+      input.hitDiceToSpend,
+    );
     if (toSpend > 0 && actor.rollAuthority === 'player-declared' && !input.declared) {
       return {
         ok: false,
@@ -632,6 +645,26 @@ export function resolvePartyRest(
       code: 'UNKNOWN_ACTOR',
       messageEs: 'No hay personajes activos en la campaña.',
     };
+  }
+
+  if (input.restType === 'short') {
+    const manualPending = pcs.filter((pc) => {
+      if (isCharacterDead(pc) || pc.rollAuthority !== 'player-declared') {
+        return false;
+      }
+      return (
+        computeShortRestHitDiceToSpend(pc, input.hitDiceToSpendPerPc).toSpend >
+        0
+      );
+    });
+    if (manualPending.length > 0) {
+      const names = manualPending.map((pc) => `${pc.name} (${pc.id})`).join(', ');
+      return {
+        ok: false,
+        code: 'WRONG_MODE',
+        messageEs: `Descanso corto en modo Manual pendiente para: ${names}. Pediles sus Dados de Golpe físicos usando declare_check con purpose: "short_rest" para cada uno.`,
+      };
+    }
   }
 
   const stateDelta: GameStateDelta = {};
@@ -1067,6 +1100,14 @@ export function resolveHeal(
       ok: false,
       code: 'UNKNOWN_ACTOR',
       messageEs: `No existe el personaje "${input.actorId}".`,
+    };
+  }
+
+  if (isCharacterDead(actor)) {
+    return {
+      ok: false,
+      code: 'ALREADY_DEAD',
+      messageEs: `${actor.name} ya murió (3 fallos de salvación contra la muerte) y no puede realizar acciones ni curar.`,
     };
   }
 

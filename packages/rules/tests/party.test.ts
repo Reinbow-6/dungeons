@@ -74,7 +74,7 @@ describe('Local Multiplayer Party & Group Rules', () => {
     expect(dup.ok).toBe(false);
     if (!dup.ok) expect(dup.code).toBe('DUPLICATE_ACTOR');
 
-    // Add 3rd, 4th, and 5th PCs (max = 5)
+    // Add 3rd, 4th, 5th, and 6th PCs (max = 6)
     const r2 = addPartyMember(
       r1.nextState,
       { character: makeExtraPc('pc_seraphina', 'Seraphina Voss', 'Sofi') },
@@ -99,14 +99,22 @@ describe('Local Multiplayer Party & Group Rules', () => {
     expect(r4.ok).toBe(true);
     if (!r4.ok) return;
 
-    // 6th PC rejected cleanly
-    const sixth = addPartyMember(
+    const r5 = addPartyMember(
       r4.nextState,
       { character: makeExtraPc('pc_orfeo', 'Orfeo de Valen') },
       ctx,
     );
-    expect(sixth.ok).toBe(false);
-    if (!sixth.ok) expect(sixth.code).toBe('PARTY_FULL');
+    expect(r5.ok).toBe(true);
+    if (!r5.ok) return;
+
+    // 7th PC rejected cleanly
+    const seventh = addPartyMember(
+      r5.nextState,
+      { character: makeExtraPc('pc_nyx', 'Nyx Sombraluna') },
+      ctx,
+    );
+    expect(seventh.ok).toBe(false);
+    if (!seventh.ok) expect(seventh.code).toBe('PARTY_FULL');
 
     // Rollback to seq 1 removes pc_seraphina & pc_theron while keeping pc_brenna
     const events: GameEvent[] = [r1.event, r2.event, r3.event];

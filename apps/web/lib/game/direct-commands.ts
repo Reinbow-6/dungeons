@@ -84,9 +84,41 @@ function normalizeToken(value: string): string {
     .trim();
 }
 
+function normalizeMentionLookup(value: string): string {
+  return normalizeToken(value)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 function makeHandle(name: string): string {
   const first = name.trim().split(/\s+/)[0] ?? name.trim();
   return first.replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]/g, "");
+}
+
+function claimUniqueHandle(base: string, seenHandles?: Set<string>): string {
+  if (!seenHandles) return base;
+  let candidate = base;
+  let suffix = 2;
+  while (seenHandles.has(normalizeToken(candidate))) {
+    candidate = `${base}_${suffix}`;
+    suffix += 1;
+  }
+  seenHandles.add(normalizeToken(candidate));
+  return candidate;
+}
+
+export function buildCombatantHandle(
+  name: string,
+  fallbackId: string,
+  seenHandles?: Set<string>,
+): string {
+  const cleaned = name
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]/g, "")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return claimUniqueHandle(cleaned || fallbackId, seenHandles);
 }
 
 const SCENE_NPCS: Record<
@@ -147,8 +179,10 @@ export function getMentionCandidates(state: GameState | null): MentionCandidate[
   const seenHandles = new Set<string>();
 
   for (const char of Object.values(state.characters)) {
-    const handle = makeHandle(char.name) || char.id;
-    seenHandles.add(normalizeToken(handle));
+    const handle = claimUniqueHandle(
+      makeHandle(char.name) || char.id,
+      seenHandles,
+    );
     out.push({
       id: char.id,
       handle,
@@ -161,11 +195,7 @@ export function getMentionCandidates(state: GameState | null): MentionCandidate[
   if (state.combat?.active) {
     for (const c of state.combat.combatants) {
       if (c.kind === "pc" || c.defeated) continue;
-      const baseHandle = c.name
-        .replace(/\s+/g, "_")
-        .replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]/g, "");
-      const handle = baseHandle || c.id;
-      seenHandles.add(normalizeToken(handle));
+      const handle = buildCombatantHandle(c.name, c.id, seenHandles);
       out.push({
         id: c.id,
         handle,
@@ -271,15 +301,16 @@ export function resolveMentionToTargetId(
   state: GameState,
 ): string | undefined {
   if (!mention) return undefined;
-  const norm = normalizeToken(mention).replace(/_/g, " ");
+  const norm = normalizeMentionLookup(mention);
   if (!norm) return undefined;
 
   for (const char of Object.values(state.characters)) {
+    const charNameNorm = normalizeMentionLookup(char.name);
     if (
-      normalizeToken(char.id) === norm ||
-      normalizeToken(char.name) === norm ||
-      normalizeToken(makeHandle(char.name)) === norm ||
-      normalizeToken(char.name).includes(norm)
+      normalizeMentionLookup(char.id) === norm ||
+      charNameNorm === norm ||
+      normalizeMentionLookup(makeHandle(char.name)) === norm ||
+      charNameNorm.includes(norm)
     ) {
       return char.id;
     }
@@ -288,10 +319,12 @@ export function resolveMentionToTargetId(
   if (state.combat?.active) {
     for (const c of state.combat.combatants) {
       if (c.defeated) continue;
+      const combatantNameNorm = normalizeMentionLookup(c.name);
       if (
-        normalizeToken(c.id) === norm ||
-        normalizeToken(c.name) === norm ||
-        normalizeToken(c.name).includes(norm)
+        normalizeMentionLookup(c.id) === norm ||
+        combatantNameNorm === norm ||
+        normalizeMentionLookup(buildCombatantHandle(c.name, c.id)) === norm ||
+        combatantNameNorm.includes(norm)
       ) {
         return c.id;
       }

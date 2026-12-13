@@ -91,4 +91,14 @@ describe("sanitize-output · marcado DSML filtrado por el proveedor", () => {
     const chunks = ["El agua ", "sube ", "sin ruido."];
     await expect(collectText(chunks)).resolves.toBe("El agua sube sin ruido.");
   });
+
+  it("el transform detecta el cierre </|DSML|invoke> aunque llegue partido entre chunks", async () => {
+    const chunks = [
+      "Antes ",
+      '<|DSML|invoke name="update_npc">\n<|DSML|parameter name="x">',
+      "contenido largo dentro del bloque DSML </|DS",
+      "ML|invoke> Después.",
+    ];
+    await expect(collectText(chunks)).resolves.toBe("Antes  Después.");
+  });
 });

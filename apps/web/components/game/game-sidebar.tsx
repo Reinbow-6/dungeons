@@ -3,6 +3,7 @@
 import {
   AGUAS_QUIETAS_PACK,
   CORE_SPELLS_521,
+  MAX_LOCAL_PARTY_SIZE,
   STANDARD_ARMORS,
   XP_THRESHOLDS_BY_LEVEL,
   buildCustomCharacter,
@@ -95,6 +96,7 @@ import {
   RIGHT_SIDEBAR_MIN_WIDTH,
   type WorkspaceSurface,
 } from "@/lib/game/chat-helpers"
+import { buildCombatantHandle } from "@/lib/game/direct-commands"
 import { VOICE_ARCHETYPES } from "@/lib/tts-models"
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
@@ -874,10 +876,10 @@ export function GameSidebar({
                   <span className="inline-flex items-center gap-1 text-[10px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">
                     <UsersIcon className="size-3 text-primary" />
                     {isRemoteRoom ? "Mesa remota" : "Mesa local"} (
-                    {partyChars.length}/5)
+                    {partyChars.length}/{MAX_LOCAL_PARTY_SIZE})
                   </span>
                   {(onAddPartyMember || onAddCustomPartyMember) &&
-                    partyChars.length < 5 &&
+                    partyChars.length < MAX_LOCAL_PARTY_SIZE &&
                     !combatActive && (
                       <button
                         type="button"
@@ -1216,7 +1218,7 @@ export function GameSidebar({
               </div>
 
               {/* SALVACIONES DE MUERTE cuando el PJ esta en 0 PG (bloque existente) */}
-              {activeChar.hp.current === 0 && (
+              {activeChar.hp.current <= 0 && (
                 <div className="px-2.5 py-2">
                 {(() => {
                   const isDead = (activeChar.deathSaves?.failures ?? 0) >= 3
@@ -1483,7 +1485,10 @@ export function GameSidebar({
                               )
                             : undefined
                           const enemyHandle = firstEnemy
-                            ? firstEnemy.name.replace(/\s+/g, "_")
+                            ? buildCombatantHandle(
+                                firstEnemy.name,
+                                firstEnemy.id,
+                              )
                             : undefined
                           const targetSuffix =
                             spec?.kind === "heal"
@@ -1495,13 +1500,18 @@ export function GameSidebar({
                             <button
                               key={slug}
                               type="button"
+                              disabled={activeChar.hp.current <= 0}
                               onClick={() =>
                                 onQuickAction?.(
                                   `/hechizo ${slug}${targetSuffix}`
                                 )
                               }
-                              title={`${label} (${iconMeta.schoolLabelEs}) · ${spec?.summaryEs ?? `Lanzar ${label}`} · /hechizo ${slug}`}
-                              className="relative flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-none border border-dice/30 bg-background/85 p-2 pt-3 text-center transition-colors hover:border-dice"
+                              title={
+                                activeChar.hp.current <= 0
+                                  ? `${activeChar.name} está inconsciente o muerto y no puede lanzar conjuros.`
+                                  : `${label} (${iconMeta.schoolLabelEs}) · ${spec?.summaryEs ?? `Lanzar ${label}`} · /hechizo ${slug}`
+                              }
+                              className="relative flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-none border border-dice/30 bg-background/85 p-2 pt-3 text-center transition-colors hover:border-dice disabled:cursor-not-allowed disabled:opacity-45"
                             >
                               <span className="absolute right-0 top-0 border-l border-b border-dice/30 bg-dice/10 px-1 font-mono text-[10px] tabular-nums text-dice">
                                 {isCantrip ? "T" : `N${spellLvl}`}
@@ -1804,6 +1814,10 @@ export function GameSidebar({
                     type="button"
                     size="sm"
                     variant="outline"
+                    disabled={
+                      activeChar.hp.current <= 0 &&
+                      (activeChar.deathSaves?.failures ?? 0) >= 3
+                    }
                     className="min-h-8 rounded-none text-[11px]"
                     onClick={() => onQuickAction("/descanso corto")}
                     title="Escribe /descanso corto en el chat"
@@ -1817,6 +1831,10 @@ export function GameSidebar({
                     type="button"
                     size="sm"
                     variant="outline"
+                    disabled={
+                      activeChar.hp.current <= 0 &&
+                      (activeChar.deathSaves?.failures ?? 0) >= 3
+                    }
                     className="min-h-8 rounded-none text-[11px]"
                     onClick={() => onQuickAction("/descanso largo")}
                     title="Escribe /descanso largo en el chat"

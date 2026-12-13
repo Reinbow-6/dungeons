@@ -104,7 +104,11 @@ export interface UseCampaignActionsParams {
   }) => void;
   fetchCampaignsList: () => Promise<void>;
   fetchAdventurePacks: () => Promise<void>;
-  notifyNewEvents: (nextEvents: readonly GameEvent[], silent?: boolean) => void;
+  notifyNewEvents: (
+    nextEvents: readonly GameEvent[],
+    silent?: boolean,
+    resetWatermark?: boolean,
+  ) => void;
   applyCampaignPayload: (
     data: CampaignApiPayload,
     restoreMessages?: boolean,
@@ -273,7 +277,7 @@ export function useCampaignActions({
         setHostOverrideActive(false);
         setGameState(data.state);
         setEvents(data.events);
-        notifyNewEvents(data.events, true);
+        notifyNewEvents(data.events, true, true);
         setSessionSummaries(data.sessionSummaries ?? []);
         setMemoryFacts(data.memoryFacts ?? []);
         if (Array.isArray(data.presets)) {
@@ -381,7 +385,7 @@ export function useCampaignActions({
     }
     setGameState(data.state);
     setEvents(data.events);
-    notifyNewEvents(data.events, true);
+    notifyNewEvents(data.events, true, true);
     setSessionSummaries(data.sessionSummaries ?? []);
     setMemoryFacts(data.memoryFacts ?? []);
     if (Array.isArray(data.presets)) {
@@ -918,7 +922,7 @@ export function useCampaignActions({
     if (data.ok) {
       setGameState(data.state);
       setEvents(data.events);
-      notifyNewEvents(data.events, true);
+      notifyNewEvents(data.events, true, true);
       setPausedQueue([]);
       if (Array.isArray(data.memoryFacts)) {
         setMemoryFacts(data.memoryFacts);

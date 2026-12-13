@@ -6,7 +6,11 @@ import {
   createGuestSessionToken,
   GUEST_COOKIE_NAME,
 } from "@/lib/auth/guest-session";
-import { hasFailedResolutionInParts } from "@/lib/game/chat-helpers";
+import {
+  hasFailedResolutionInParts,
+  shouldAutoSendInteractiveTurn,
+} from "@/lib/game/chat-helpers";
+import type { ChatUIMessage } from "@/tools";
 import { resolveCanonicalConversationMessages } from "@/lib/game/conversation";
 import { getDefaultGameStore } from "@/lib/game/store";
 
@@ -184,5 +188,159 @@ describe("BUG-06: declare_check deadlock prevention, cancel, timeout & stale dis
         },
       ]),
     ).toBe(false);
+  });
+
+  it("shouldAutoSendInteractiveTurn only triggers on resolved interactive tool in the last step without suggest_actions", () => {
+    const makeMsg = (parts: ChatUIMessage["parts"]): ChatUIMessage[] => [
+      { id: "a-1", role: "assistant", parts },
+    ];
+
+    // Step 1 with prose + resolved declare_check -> true
+    expect(
+      shouldAutoSendInteractiveTurn(
+        makeMsg([
+          { type: "step-start" },
+          { type: "text", text: "Salvación contra la muerte: tirá tu d20." },
+          {
+            type: "tool-declare_check",
+            toolCallId: "tc-1",
+            state: "output-available",
+            input: {
+              sceneId: "s1",
+              actorId: "pc_kael",
+              purpose: "death_save",
+              mode: "normal",
+              promptEs: "Tirá",
+            },
+            output: {
+              ok: true,
+              code: "OK",
+              checkId: "tc-1",
+              skill: "death_save",
+              dc: 10,
+              declaredTotal: 16,
+              dieResults: [16],
+              naturalRoll: 16,
+              expectedModifier: 0,
+              success: true,
+              margin: 6,
+            },
+          },
+        ]),
+      ),
+    ).toBe(true);
+
+    // Step 2 completed with narration + suggest_actions -> false (must not re-trigger!)
+    expect(
+      shouldAutoSendInteractiveTurn(
+        makeMsg([
+          { type: "step-start" },
+          {
+            type: "tool-declare_check",
+            toolCallId: "tc-1",
+            state: "output-available",
+            input: {
+              sceneId: "s1",
+              actorId: "pc_kael",
+              purpose: "death_save",
+              mode: "normal",
+              promptEs: "Tirá",
+            },
+            output: {
+              ok: true,
+              code: "OK",
+              checkId: "tc-1",
+              skill: "death_save",
+              dc: 10,
+              declaredTotal: 16,
+              dieResults: [16],
+              naturalRoll: 16,
+              expectedModifier: 0,
+              success: true,
+              margin: 6,
+            },
+          },
+          { type: "step-start" },
+          { type: "text", text: "Sigues respirando." },
+          {
+            type: "tool-suggest_actions",
+            toolCallId: "sa-1",
+            state: "output-available",
+            input: { actions: [] },
+            output: { ok: true, actions: [] },
+          },
+        ]),
+      ),
+    ).toBe(false);
+
+    // Pending declare_check -> false
+    expect(
+      shouldAutoSendInteractiveTurn(
+        makeMsg([
+          { type: "step-start" },
+          {
+            type: "tool-declare_check",
+            toolCallId: "tc-pending",
+            state: "input-available",
+            input: {
+              sceneId: "s1",
+              actorId: "pc_kael",
+              mode: "normal",
+              promptEs: "Tirá",
+            },
+          },
+        ]),
+      ),
+    ).toBe(false);
+
+    // Cancelled declare_check -> false
+    expect(
+      shouldAutoSendInteractiveTurn(
+        makeMsg([
+          { type: "step-start" },
+          {
+            type: "tool-declare_check",
+            toolCallId: "tc-cancel",
+            state: "output-available",
+            input: {
+              sceneId: "s1",
+              actorId: "pc_kael",
+              mode: "normal",
+              promptEs: "Tirá",
+            },
+            output: {
+              ok: false,
+              code: "CANCELLED",
+              cancelled: true,
+              checkId: "tc-cancel",
+              skill: "check",
+              dc: 10,
+              declaredTotal: 0,
+              dieResults: [],
+              naturalRoll: 0,
+              expectedModifier: 0,
+              success: false,
+              margin: 0,
+            },
+          },
+        ]),
+      ),
+    ).toBe(false);
+
+    // Resolved ask_user in last step -> true
+    expect(
+      shouldAutoSendInteractiveTurn(
+        makeMsg([
+          { type: "step-start" },
+          {
+            type: "tool-ask_user",
+            toolCallId: "q-1",
+            state: "output-available",
+            input: { questions: [] },
+            output: [{ question: "¿Qué hacés?", answer: "Entro." }],
+          },
+        ]),
+      ),
+    ).toBe(true);
   });
 });

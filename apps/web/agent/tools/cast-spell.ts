@@ -175,6 +175,20 @@ export function createCastSpellTool(rt: DmToolRuntime) {
       if (res.healingApplied !== undefined && res.healingApplied > 0) {
         parts.push(`+${res.healingApplied} PG`);
       }
+      const targetDefeated =
+        res.targetHpAfter !== undefined ? res.targetHpAfter <= 0 : undefined;
+      if (targetDefeated) {
+        parts.push("¡Derrotado!");
+      }
+      const combatAfter = res.nextState.combat;
+      const allEnemiesDefeated = combatAfter?.active
+        ? combatAfter.combatants
+            .filter((c) => c.kind === "enemy")
+            .every((c) => c.defeated || c.hp.current <= 0)
+        : undefined;
+      if (allEnemiesDefeated) {
+        parts.push("Todos los enemigos han caído.");
+      }
       if (res.slotPoolAfter) {
         parts.push(
           `slots Nv.${res.slotLevelUsed}: ${res.slotPoolAfter.current}/${res.slotPoolAfter.max}`,
@@ -208,6 +222,8 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         damageType: res.damageType,
         healingApplied: res.healingApplied,
         targetHpAfter: res.targetHpAfter,
+        ...(targetDefeated !== undefined ? { targetDefeated } : {}),
+        ...(allEnemiesDefeated !== undefined ? { allEnemiesDefeated } : {}),
         slotPoolAfter: res.slotPoolAfter,
         seq: res.event.seq,
       };

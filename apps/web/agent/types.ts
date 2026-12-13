@@ -98,6 +98,7 @@ export interface DeclareCheckToolInput {
   diceExpression?: string;
   damageType?: string;
   actionCost?: "action" | "bonus_action" | "reaction" | "free";
+  keepTurn?: boolean;
   dc?: number;
   dcRef?: string;
   mode?: "normal" | "advantage" | "disadvantage";
@@ -189,12 +190,14 @@ export interface TransitionSceneToolInput {
 
 export interface TransitionSceneToolOutput {
   ok: boolean;
+  code?: string;
   messageEs: string;
   fromSceneId?: string;
   toSceneId?: string;
   titleEs?: string;
   summaryEs?: string;
   narrativeHookEs?: string;
+  readAloudEs?: string;
   allowedTransitions?: string[];
   seq?: number;
 }
@@ -210,6 +213,7 @@ export interface InventoryToolInput {
 
 export interface InventoryToolOutput {
   ok: boolean;
+  code?: string;
   messageEs: string;
   itemId?: string;
   itemName?: string;
@@ -271,6 +275,7 @@ export interface CombatStartToolInput {
 
 export interface CombatStartToolOutput {
   ok: boolean;
+  code?: string;
   messageEs: string;
   round?: number;
   activeCombatant?: {
@@ -360,6 +365,7 @@ export interface CombatDispositionToolInput {
 
 export interface CombatDispositionToolOutput {
   ok: boolean;
+  code?: string;
   messageEs: string;
   combatantId?: string;
   combatantName?: string;
@@ -445,6 +451,7 @@ export interface CombatNextTurnToolInput {
 
 export interface CombatNextTurnToolOutput {
   ok: boolean;
+  code?: string;
   messageEs: string;
   round?: number;
   roundAdvanced?: boolean;
@@ -588,6 +595,8 @@ export interface CastSpellToolOutput {
   damageType?: string;
   healingApplied?: number;
   targetHpAfter?: number;
+  targetDefeated?: boolean;
+  allEnemiesDefeated?: boolean;
   slotPoolAfter?: { current: number; max: number };
   seq?: number;
 }

@@ -158,4 +158,55 @@ describe("Direct mechanics: /commands as LLM tool guides & @mentions", () => {
     expect(notKnown.messageEs).toContain("Fuego feérico");
     expect(notKnown.messageEs).toContain("Curar heridas");
   });
+
+  it("builds clean handles and resolves parenthesized/numbered enemies and shared PC prefixes", () => {
+    const base = createAguasQuietasInitialState();
+    const firstPc = Object.values(base.characters)[0]!;
+    const state = {
+      ...base,
+      characters: {
+        pc_sir_a: { ...firstPc, id: "pc_sir_a", name: "Sir Kael" },
+        pc_sir_b: { ...firstPc, id: "pc_sir_b", name: "Sir Brenna" },
+      },
+      combat: {
+        active: true,
+        round: 1,
+        turnIndex: 0,
+        combatants: [
+          {
+            id: "necrofago_cultista_2",
+            name: "Necrófago (antiguo cultista) #2",
+            kind: "enemy" as const,
+            initiative: 15,
+            hp: { current: 22, max: 22, temp: 0 },
+            ac: 12,
+            attacks: [],
+            vulnerabilities: [],
+            immunities: [],
+            defeated: false,
+            actionUsed: false,
+            bonusActionUsed: false,
+            reactionUsed: false,
+          },
+        ],
+      },
+    };
+
+    const candidates = getMentionCandidates(state);
+    const pcHandles = candidates
+      .filter((c) => c.kind === "pc")
+      .map((c) => c.handle);
+    expect(pcHandles).toEqual(["Sir", "Sir_2"]);
+
+    const ghoulCandidate = candidates.find(
+      (c) => c.id === "necrofago_cultista_2",
+    );
+    expect(ghoulCandidate?.handle).toBe("Necrófago_antiguo_cultista_2");
+    expect(resolveMentionToTargetId(ghoulCandidate?.handle, state)).toBe(
+      "necrofago_cultista_2",
+    );
+    expect(
+      resolveMentionToTargetId("Necrófago_(antiguo_cultista)_#2", state),
+    ).toBe("necrofago_cultista_2");
+  });
 });

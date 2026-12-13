@@ -3,7 +3,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { CombatAttackToolOutput } from "@/agent/types";
-import { RollModeZod, type DmToolRuntime } from "./runtime";
+import { commitToolEvent, RollModeZod, type DmToolRuntime } from "./runtime";
 
 export function createCombatAttackTool(rt: DmToolRuntime) {
   return tool({
@@ -76,7 +76,8 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         return { ok: false, messageEs: res.messageEs };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
 
       let messageEs: string;
       if (!res.hit) {
@@ -125,11 +126,16 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
           },
         );
         if (turnRes.ok) {
-          const expectedSeq = rt.getLogHeadSeq?.();
-          await rt.commitEvent(turnRes.event, turnRes.nextState, expectedSeq);
-          nextActiveCombatantName = turnRes.activeCombatant.name;
-          turnAutoAdvanced = true;
-          messageEs += ` · Siguiente turno: ${turnRes.activeCombatant.name} (Ronda ${turnRes.round}).${turnRes.activeCombatant.kind !== "pc" ? " Es turno de un NPC/enemigo: resolvelo AHORA antes de cerrar tu respuesta." : ""}`;
+          const turnStale = await commitToolEvent(
+            rt,
+            turnRes.event,
+            turnRes.nextState,
+          );
+          if (!turnStale) {
+            nextActiveCombatantName = turnRes.activeCombatant.name;
+            turnAutoAdvanced = true;
+            messageEs += ` · Siguiente turno: ${turnRes.activeCombatant.name} (Ronda ${turnRes.round}).${turnRes.activeCombatant.kind !== "pc" ? " Es turno de un NPC/enemigo: resolvelo AHORA antes de cerrar tu respuesta." : ""}`;
+          }
         }
       }
 

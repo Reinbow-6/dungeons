@@ -63,8 +63,10 @@ export function createControlTokenTransform<
           if (dropping) {
             const close = CLOSE_MARKER.exec(buffer);
             if (!close || close.index === undefined) {
-              // El bloque sigue abierto: descartamos lo acumulado y esperamos.
-              buffer = "";
+              // Conservamos la cola del buffer por si `</|DSML|invoke>` llega partido entre chunks.
+              if (buffer.length > 40) {
+                buffer = buffer.slice(-40);
+              }
               break;
             }
             buffer = buffer.slice(close.index + close[0].length);
@@ -82,7 +84,7 @@ export function createControlTokenTransform<
               continue;
             }
             dropping = true;
-            buffer = "";
+            buffer = rest.length > 40 ? rest.slice(-40) : rest;
             break;
           }
 

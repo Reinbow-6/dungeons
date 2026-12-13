@@ -3,7 +3,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { InventoryToolOutput } from "@/agent/types";
-import type { DmToolRuntime } from "./runtime";
+import { commitToolEvent, type DmToolRuntime } from "./runtime";
 
 export function createInventoryTool(rt: DmToolRuntime) {
   return tool({
@@ -36,7 +36,8 @@ export function createInventoryTool(rt: DmToolRuntime) {
         return { ok: false, messageEs: res.messageEs };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
       return {
         ok: true,
         messageEs: `Inventario actualizado (${res.itemName}: ${res.quantityBefore} → ${res.quantityAfter}).`,

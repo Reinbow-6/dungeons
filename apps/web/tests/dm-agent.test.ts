@@ -7,6 +7,7 @@ import type { z } from "zod";
 import {
   buildDmSystemPrompt,
   createDmTools,
+  selectActiveDmToolNames,
   selectActiveDmTools,
   type DmToolRuntime,
 } from "@/agent/agent";
@@ -745,5 +746,27 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
     expect(blockedRes.ok).toBe(false);
     expect(blockedRes.code).toBe("WRONG_MODE");
     expect(hybridRun.rt.getState().lastSeq).toBe(0);
+  });
+
+  it("selectActiveDmToolNames updates active combat tools dynamically after combat_start", async () => {
+    const digital = await setupRuntime({ mode: "digital", presetId: "pc_kael" });
+    const tools = createDmTools(digital.rt);
+
+    const beforeCombat = selectActiveDmToolNames(tools, digital.rt.getState());
+    expect(beforeCombat).toContain("combat_start");
+    expect(beforeCombat).toContain("transition_scene");
+    expect(beforeCombat).not.toContain("combat_attack");
+
+    const started = (await execTool(tools.combat_start, {
+      sceneId: "escena_01_orilla",
+      enemies: [{ creatureId: "explorador_espesura", count: 1 }],
+    })) as { ok: boolean };
+    expect(started.ok).toBe(true);
+
+    const duringCombat = selectActiveDmToolNames(tools, digital.rt.getState());
+    expect(duringCombat).toContain("combat_attack");
+    expect(duringCombat).toContain("combat_end");
+    expect(duringCombat).not.toContain("combat_start");
+    expect(duringCombat).not.toContain("transition_scene");
   });
 });

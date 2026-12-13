@@ -3,6 +3,7 @@
 import {
   buildCustomCharacter,
   CLASS_PROGRESSION_SPECS,
+  MAX_LOCAL_PARTY_SIZE,
   SPECIES_SPECS,
   type CustomCharacterInput,
   type RulesetProfile,
@@ -44,7 +45,7 @@ import { cn } from "@/lib/utils";
 
 type WelcomeStep = 1 | 2 | 3 | 4;
 
-const MAX_PARTY_MEMBERS = 5;
+const MAX_PARTY_MEMBERS = MAX_LOCAL_PARTY_SIZE;
 
 const STEP_META: ReadonlyArray<{
   step: WelcomeStep;

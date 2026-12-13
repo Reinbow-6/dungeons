@@ -15,9 +15,12 @@ import {
   buildDmPromptLayers,
   createDmTools,
   injectDynamicContextIntoMessages,
+  selectActiveDmToolNames,
   selectActiveDmTools,
   type DmChatUIMessage,
+  type DmToolName,
   type DmToolRuntime,
+  type DmToolSet,
 } from "@/agent/agent";
 import {
   buildDicePass1SystemPrompt,
@@ -67,12 +70,13 @@ import {
 } from "@/lib/game/permissions";
 import { getDefaultGameStore } from "@/lib/game/store";
 import {
+  chatRateLimiter,
   checkRateLimitPersistent,
   extractClientIp,
 } from "@/lib/guardrails/rate-limit";
 import {
   chatSpendCap,
-  checkSpendCapPersistent,
+  checkAndReserveSpendCapPersistent,
   recordSpendUsagePersistent,
 } from "@/lib/guardrails/spend-cap";
 import {
@@ -144,7 +148,10 @@ export async function POST(req: Request) {
 
   let rateCheck;
   try {
-    rateCheck = await checkRateLimitPersistent(guest.guestId, clientIp);
+    rateCheck = await checkRateLimitPersistent(guest.guestId, clientIp, {
+      ...chatRateLimiter.config,
+      scope: "chat",
+    });
   } catch (err) {
     return serverErrorResponse({
       route: "/api/chat",
@@ -182,7 +189,7 @@ export async function POST(req: Request) {
   if (access.tier !== "whitelisted") {
     let capCheck;
     try {
-      capCheck = await checkSpendCapPersistent(
+      capCheck = await checkAndReserveSpendCapPersistent(
         guest.guestId,
         undefined,
         undefined,
@@ -732,6 +739,34 @@ export async function POST(req: Request) {
           guest.setCookieHeader,
         );
       }
+    } else if (lastIncoming?.role === "assistant") {
+      if (
+        clientStateVersion !== undefined &&
+        clientStateVersion < loaded.room.stateVersion
+      ) {
+        return jsonWithGuestCookie(
+          {
+            error:
+              "La sala recibió cambios recientes. Sincronizando antes de continuar…",
+            code: "STALE_ROOM_STATE",
+            stateVersion: loaded.room.stateVersion,
+          },
+          409,
+          guest.setCookieHeader,
+        );
+      }
+
+      if (!isCampaignHost(loaded.room) && !loaded.room.myActorId) {
+        return jsonWithGuestCookie(
+          {
+            error:
+              "Reclamá un personaje libre en el menú «Sala» para continuar la partida.",
+            code: "ACTOR_NOT_OWNED",
+          },
+          403,
+          guest.setCookieHeader,
+        );
+      }
     }
 
     const lock = await store.acquireTurnLock(
@@ -752,13 +787,6 @@ export async function POST(req: Request) {
       );
     }
     lockHeld = true;
-    req.signal.addEventListener(
-      "abort",
-      () => {
-        void releaseLockOnce();
-      },
-      { once: true },
-    );
   }
 
   try {
@@ -823,6 +851,8 @@ export async function POST(req: Request) {
       effectiveLastIncoming?.role === "assistant"
         ? effectiveLastIncoming.id
         : undefined;
+    const assistantMessageId =
+      continuingAssistantId ?? canonical.replaceAssistantId ?? randomUUID();
     if (effectiveLastIncoming?.role === "user") {
       const rawUserText = effectiveLastIncoming.parts
         .filter(
@@ -850,26 +880,17 @@ export async function POST(req: Request) {
             [{ role: "user", parts: effectiveLastIncoming.parts }],
             currentState.lastSeq,
           );
-        } catch {
-          // Do not fail turn if message history logging hiccups
+        } catch (err) {
+          logServerEvent({
+            level: "warn",
+            requestId,
+            route: "/api/chat",
+            event: "save_messages_failed",
+            errorCode: "MESSAGE_PERSIST_FAILED",
+            guestIdHash,
+            detail: err instanceof Error ? err.message : String(err),
+          });
         }
-      }
-    }
-
-    if (access.tier !== "whitelisted") {
-      try {
-        await recordSpendUsagePersistent(
-          guest.guestId,
-          {
-            requests: 1,
-            totalTokens: 0,
-          },
-          undefined,
-          undefined,
-          clientIp,
-        );
-      } catch {
-        // Non-fatal usage counter hiccup; do not abort turn
       }
     }
 
@@ -971,14 +992,28 @@ export async function POST(req: Request) {
     const effectiveSystemPrompt = hasUserMessage
       ? promptLayers.staticSystemPrompt
       : `${promptLayers.staticSystemPrompt}\n\n---\n\n${v1DynamicContext}`;
-    const activeTools = selectActiveDmTools(tools, currentState, {
-      isHost: isCampaignHost(loaded.room),
-    });
-    const v1Tools: typeof activeTools = continueNarration
-      ? activeTools.suggest_actions
-        ? ({ suggest_actions: activeTools.suggest_actions } as typeof activeTools)
-        : ({} as typeof activeTools)
-      : activeTools;
+    const isHost = isCampaignHost(loaded.room);
+    const hasFailedNonDeclareResolution = (
+      steps: ReadonlyArray<{
+        toolResults: ReadonlyArray<{ toolName: string; output: unknown }>;
+      }>,
+    ) =>
+      steps.some((step) =>
+        step.toolResults.some((tr) => {
+          if (tr.toolName === "declare_check") return false;
+          const out = tr.output;
+          if (!out || typeof out !== "object") return false;
+          const rec = out as { ok?: unknown; code?: unknown };
+          // WRONG_MODE intentionally redirects the model to call `declare_check` in Manual mode.
+          if (rec.code === "WRONG_MODE") return false;
+          return rec.ok === false;
+        }),
+      );
+    const v1Tools: Record<string, DmToolSet[DmToolName]> = continueNarration
+      ? tools.suggest_actions
+        ? { suggest_actions: tools.suggest_actions }
+        : {}
+      : tools;
 
     const createMetadataCallback = (params: {
       systemPromptTokensEst: number;
@@ -1138,13 +1173,14 @@ export async function POST(req: Request) {
         currentState,
         loaded.adventurePack,
       );
-      const dicePass1Tools = selectDicePass1Tools(activeTools);
+      const dicePass1AllTools = selectDicePass1Tools(tools);
       const dicePass1EffectiveSystem = hasUserMessage
         ? dicePass1System
         : `${dicePass1System}\n\n---\n\n${promptLayers.dynamicTurnContext}`;
 
       const diceStream = createUIMessageStream<DmChatUIMessage>({
         originalMessages: messages,
+        generateId: () => assistantMessageId,
         execute: async ({ writer }) => {
           // Pass 1: Mechanics Arbiter (skipped in narration-only continuations)
           let pass1Usage = {
@@ -1167,21 +1203,35 @@ export async function POST(req: Request) {
               model: diceModels.pass1.model,
               system: dicePass1EffectiveSystem,
               messages: modelMessages,
-              tools: dicePass1Tools,
+              tools: dicePass1AllTools,
+              prepareStep: ({ steps }) => {
+                const nextActive = selectActiveDmToolNames(
+                  tools,
+                  currentState,
+                  { isHost },
+                ).filter((name) => name !== "suggest_actions");
+                return {
+                  activeTools: hasFailedNonDeclareResolution(steps)
+                    ? nextActive.filter((name) => name !== "declare_check")
+                    : nextActive,
+                };
+              },
               stopWhen: isStepCount(
                 Math.min(chatSpendCap.config.maxAgentSteps, 6),
               ),
               maxOutputTokens: 1024,
               abortSignal: req.signal,
             });
-            pass15 = buildPass15Validation(pass1Result.steps);
+            pass15 = buildPass15Validation(pass1Result.steps, {
+              isManualCheckResume: Boolean(continuingAssistantId),
+            });
             pass1Usage = extractTurnUsageTelemetry(
               pass1Result.totalUsage,
               pass1Result.steps.map((s) => s.usage),
             );
           }
 
-          writer.write({ type: "start" });
+          writer.write({ type: "start", messageId: assistantMessageId });
           if (pass15.executedTools.length > 0) {
             writer.write({ type: "start-step" });
             for (const executed of pass15.executedTools) {
@@ -1232,8 +1282,13 @@ export async function POST(req: Request) {
           const pass2EffectiveSystem = hasUserMessage
             ? pass2StaticSystem
             : `${pass2StaticSystem}\n\n---\n\n${pass2DynamicBlock}`;
+          const postPass1ActiveTools = selectActiveDmTools(
+            tools,
+            currentState,
+            { isHost },
+          );
           const pass2Tools = selectDicePass2Tools(
-            activeTools,
+            postPass1ActiveTools,
             pass15.hasBlockingInteraction,
           );
 
@@ -1371,7 +1426,9 @@ export async function POST(req: Request) {
                 cacheHitRate,
                 lorebookEntriesCount: postPass1Context.lorebook.entries.length,
                 lorebookTokensEst: postPass1Context.lorebook.usedTokens,
-                activeToolsCount: Object.keys(dicePass1Tools).length,
+                activeToolsCount: selectActiveDmToolNames(tools, currentState, {
+                  isHost,
+                }).filter((name) => name !== "suggest_actions").length,
                 toolCalls,
                 lastSeq: currentState.lastSeq,
                 latencyMs,
@@ -1430,17 +1487,24 @@ export async function POST(req: Request) {
                   sessionId,
                   [
                     {
-                      ...(continuingAssistantId
-                        ? { id: continuingAssistantId }
-                        : {}),
+                      id: assistantMessageId,
                       role: "assistant",
                       parts: finalParts,
                     },
                   ],
                   currentState.lastSeq,
                 );
-              } catch {
-                // Non-fatal
+              } catch (err) {
+                logServerEvent({
+                  level: "warn",
+                  requestId,
+                  route: "/api/chat",
+                  event: "save_messages_failed",
+                  engine: "v2",
+                  errorCode: "MESSAGE_PERSIST_FAILED",
+                  guestIdHash,
+                  detail: err instanceof Error ? err.message : String(err),
+                });
               }
             }
           } finally {
@@ -1472,22 +1536,18 @@ export async function POST(req: Request) {
           // Paso final reservado exclusivamente para redactar la narración sin nuevas tools (BUG-02).
           return { activeTools: [] };
         }
-        const hadFailedResolution = steps.some((step) =>
-          step.toolResults.some((tr) => {
-            if (tr.toolName === "declare_check") return false;
-            const out = tr.output;
-            if (!out || typeof out !== "object") return false;
-            const rec = out as { ok?: unknown; code?: unknown };
-            // WRONG_MODE intentionally redirects the model to call `declare_check` in Manual mode.
-            if (rec.code === "WRONG_MODE") return false;
-            return rec.ok === false;
-          }),
-        );
-        if (!hadFailedResolution) return undefined;
+        if (continueNarration) {
+          return {
+            activeTools: tools.suggest_actions ? ["suggest_actions"] : [],
+          };
+        }
+        const nextActive = selectActiveDmToolNames(tools, currentState, {
+          isHost,
+        });
         return {
-          activeTools: Object.keys(activeTools).filter(
-            (name) => name !== "declare_check",
-          ) as Array<keyof typeof activeTools>,
+          activeTools: hasFailedNonDeclareResolution(steps)
+            ? nextActive.filter((name) => name !== "declare_check")
+            : nextActive,
         };
       },
       ...(resolved.providerOptions
@@ -1512,7 +1572,7 @@ export async function POST(req: Request) {
       timeout: { firstChunkMs: 20_000 },
       // Algunos modelos filtran su tool-calling como texto (<|DSML|...>):
       // se descarta en el stream para que nunca llegue al jugador.
-      experimental_transform: createControlTokenTransform<typeof activeTools>(),
+      experimental_transform: createControlTokenTransform<typeof v1Tools>(),
       onStepError: (event) => {
         const stepError = event.error;
         const detail =
@@ -1602,7 +1662,9 @@ export async function POST(req: Request) {
           cacheHitRate,
           lorebookEntriesCount: promptLayers.lorebook.entries.length,
           lorebookTokensEst: promptLayers.lorebook.usedTokens,
-          activeToolsCount: Object.keys(activeTools).length,
+          activeToolsCount: selectActiveDmToolNames(tools, currentState, {
+            isHost,
+          }).length,
           toolCalls,
           lastSeq: currentState.lastSeq,
           latencyMs,
@@ -1628,6 +1690,7 @@ export async function POST(req: Request) {
       stream: toUIMessageStream({
         stream: result.stream,
         originalMessages: messages,
+        generateMessageId: () => assistantMessageId,
         sendSources: true,
         messageMetadata: createMetadataCallback({
           systemPromptTokensEst,
@@ -1704,17 +1767,23 @@ export async function POST(req: Request) {
                   sessionId,
                   [
                     {
-                      ...(continuingAssistantId
-                        ? { id: continuingAssistantId }
-                        : {}),
+                      id: assistantMessageId,
                       role: "assistant",
                       parts: finalParts,
                     },
                   ],
                   currentState.lastSeq,
                 );
-              } catch {
-                // Non-fatal
+              } catch (err) {
+                logServerEvent({
+                  level: "warn",
+                  requestId,
+                  route: "/api/chat",
+                  event: "save_messages_failed",
+                  errorCode: "MESSAGE_PERSIST_FAILED",
+                  guestIdHash,
+                  detail: err instanceof Error ? err.message : String(err),
+                });
               }
             }
           } finally {

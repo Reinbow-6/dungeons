@@ -129,7 +129,7 @@ export function compactConversationContext(params: {
 
   const digestLines: string[] = [];
   let digestLen = 0;
-  for (let i = 0; i < trimmed.length; i += 1) {
+  for (let i = trimmed.length - 1; i >= 0; i -= 1) {
     const m = trimmed[i]!;
     const speaker =
       m.role === "user" ? "Jugador" : m.role === "assistant" ? "DM" : "Sistema";
@@ -142,6 +142,7 @@ export function compactConversationContext(params: {
     digestLines.push(line);
     digestLen += line.length + 1;
   }
+  digestLines.reverse();
 
   const header = `Resumen de ${trimmed.length} turno(s) anteriores recortados de la ventana activa:`;
   const olderTurnsDigest =

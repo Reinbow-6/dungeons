@@ -5,6 +5,7 @@ import { generateNarrativeTtsScriptWithTurns } from "@/lib/ai/tts-script";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
 import {
+  chatRateLimiter,
   checkRateLimitPersistent,
   extractClientIp,
 } from "@/lib/guardrails/rate-limit";
@@ -110,7 +111,10 @@ export async function POST(req: Request) {
 
   let rateCheck;
   try {
-    rateCheck = await checkRateLimitPersistent(guest.guestId, clientIp);
+    rateCheck = await checkRateLimitPersistent(guest.guestId, clientIp, {
+      ...chatRateLimiter.config,
+      scope: "tts",
+    });
   } catch (err) {
     return serverErrorResponse({
       route: "/api/tts",

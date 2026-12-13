@@ -3,7 +3,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { TransitionSceneToolOutput } from "@/agent/types";
-import type { DmToolRuntime } from "./runtime";
+import { commitToolEvent, type DmToolRuntime } from "./runtime";
 
 export function createTransitionSceneTool(rt: DmToolRuntime) {
   return tool({
@@ -28,7 +28,8 @@ export function createTransitionSceneTool(rt: DmToolRuntime) {
         return { ok: false, messageEs: res.messageEs };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
       const nextScene = res.nextState.scenes[res.toSceneId];
       return {
         ok: true,
@@ -38,6 +39,7 @@ export function createTransitionSceneTool(rt: DmToolRuntime) {
         titleEs: nextScene?.titleEs,
         summaryEs: nextScene?.summaryEs,
         narrativeHookEs: nextScene?.narrativeHookEs,
+        ...(nextScene?.readAloudEs ? { readAloudEs: nextScene.readAloudEs } : {}),
         allowedTransitions: nextScene?.allowedTransitions ?? [],
         seq: res.event.seq,
       };

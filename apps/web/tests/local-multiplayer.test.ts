@@ -179,6 +179,7 @@ describe("Local Multiplayer Integration (apps/web)", () => {
     expect(prompt).toContain("Mesa multijugador local (3 jugadores)");
     expect(prompt).toContain("Brenna de Piedrafría");
     expect(prompt).toContain("Jugador: Mati");
-    expect(prompt).toContain("3–4 enemigos");
+    expect(prompt).toContain("Escalado dinámico de encuentros");
+    expect(prompt).toContain("Nivel promedio 1 (3 PJs)");
   });
 });

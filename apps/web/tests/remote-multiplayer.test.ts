@@ -824,4 +824,213 @@ describe("P4 HTTP route permissions, sync & hybrid check enforcement", () => {
       }
     }
   });
+
+  it("enforces non-reentrant turnLock, rotates room secrets on kick, and blocks declare-check IDOR/tampering/replay", async () => {
+    const createRes = await createCampaignRoute(
+      makeAuthedRequest("http://localhost/api/game/campaigns", HOST_ID, {
+        body: {
+          party: [{ presetId: "pc_kael" }, { presetId: "pc_brenna" }],
+          mode: "hybrid",
+        },
+      }),
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      campaignId: string;
+      sessionId: string;
+      state: { sceneId: string; lastSeq: number };
+    };
+
+    const openRes = await roomAdminRoute(
+      makeAuthedRequest("http://localhost/api/game/rooms", HOST_ID, {
+        body: { action: "open", campaignId: created.campaignId },
+      }),
+    );
+    const opened = (await openRes.json()) as {
+      room: { roomCode: string; roomChannelSecret: string };
+    };
+
+    await joinRoomRoute(
+      makeAuthedRequest("http://localhost/api/game/rooms/join", PLAYER_A_ID, {
+        body: { roomCode: opened.room.roomCode, displayName: "Sofía" },
+      }),
+    );
+    await claimPostRoute(
+      makeAuthedRequest("http://localhost/api/game/rooms/claim", PLAYER_A_ID, {
+        body: { campaignId: created.campaignId, actorId: "pc_brenna" },
+      }),
+    );
+
+    const store = getDefaultGameStore();
+
+    // #7: same-guest turnLock is non-reentrant
+    const lock1 = await store.acquireTurnLock(created.campaignId, HOST_ID, "pc_kael");
+    expect(lock1.acquired).toBe(true);
+    const lock2 = await store.acquireTurnLock(created.campaignId, HOST_ID, "pc_kael");
+    expect(lock2.acquired).toBe(false);
+    await store.releaseTurnLock(created.campaignId, HOST_ID);
+
+    // #6: save pending declare_check for Host's pc_kael & test cancel IDOR + tampering + replay
+    await store.saveMessages(
+      created.campaignId,
+      created.sessionId,
+      [
+        {
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-declare_check",
+              toolCallId: "chk-host-1",
+              state: "input-available",
+              input: {
+                sceneId: created.state.sceneId,
+                actorId: "pc_kael",
+                purpose: "check",
+                skill: "perception",
+                dc: 15,
+                mode: "normal",
+                promptEs: "Tirá Percepción",
+              },
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-declare_check",
+              toolCallId: "chk-guest-1",
+              state: "input-available",
+              input: {
+                sceneId: created.state.sceneId,
+                actorId: "pc_brenna",
+                purpose: "check",
+                skill: "athletics",
+                dc: 15,
+                mode: "normal",
+                promptEs: "Tirá Atletismo",
+              },
+            },
+          ],
+        },
+      ],
+      created.state.lastSeq,
+    );
+
+    const cancelIdor = await declareCheckRoute(
+      makeAuthedRequest("http://localhost/api/game/declare-check", PLAYER_A_ID, {
+        body: {
+          action: "cancel",
+          campaignId: created.campaignId,
+          checkId: "chk-host-1",
+          actorId: "pc_brenna",
+          reason: "cancelled",
+        },
+      }),
+    );
+    expect(cancelIdor.status).toBe(403);
+    expect((await cancelIdor.json()).code).toBe("ACTOR_NOT_OWNED");
+
+    const tamperRes = await declareCheckRoute(
+      makeAuthedRequest("http://localhost/api/game/declare-check", PLAYER_A_ID, {
+        body: {
+          campaignId: created.campaignId,
+          sceneId: created.state.sceneId,
+          actorId: "pc_brenna",
+          purpose: "check",
+          skill: "athletics",
+          dc: 5,
+          mode: "normal",
+          dieResults: [10],
+          checkId: "chk-guest-1",
+        },
+      }),
+    );
+    expect(tamperRes.status).toBe(400);
+
+    const validGuestRes = await declareCheckRoute(
+      makeAuthedRequest("http://localhost/api/game/declare-check", PLAYER_A_ID, {
+        body: {
+          campaignId: created.campaignId,
+          sceneId: created.state.sceneId,
+          actorId: "pc_brenna",
+          purpose: "check",
+          skill: "athletics",
+          dc: 15,
+          mode: "normal",
+          dieResults: [14],
+          checkId: "chk-guest-1",
+        },
+      }),
+    );
+    expect(validGuestRes.status).toBe(200);
+
+    const replayRes = await declareCheckRoute(
+      makeAuthedRequest("http://localhost/api/game/declare-check", PLAYER_A_ID, {
+        body: {
+          campaignId: created.campaignId,
+          sceneId: created.state.sceneId,
+          actorId: "pc_brenna",
+          purpose: "check",
+          skill: "athletics",
+          dc: 15,
+          mode: "normal",
+          dieResults: [14],
+          checkId: "chk-guest-1",
+        },
+      }),
+    );
+    expect(replayRes.status).toBe(409);
+    expect((await replayRes.json()).code).toBe("CHECK_EXPIRED");
+
+    // #7: kicking a member rotates roomChannelSecret and roomCode
+    const loadedBeforeKick = await store.loadCampaign(created.campaignId, HOST_ID);
+    const guestMember = loadedBeforeKick?.room.members.find((m) => !m.isSelf);
+    expect(guestMember).toBeTruthy();
+
+    const kickRes = await roomAdminRoute(
+      makeAuthedRequest("http://localhost/api/game/rooms", HOST_ID, {
+        body: {
+          action: "kick",
+          campaignId: created.campaignId,
+          memberId: guestMember!.memberId,
+        },
+      }),
+    );
+    expect(kickRes.status).toBe(200);
+    const kickedJson = (await kickRes.json()) as {
+      room: { roomCode: string; roomChannelSecret: string };
+    };
+    expect(kickedJson.room.roomChannelSecret).not.toBe(opened.room.roomChannelSecret);
+    expect(kickedJson.room.roomCode).not.toBe(opened.room.roomCode);
+
+    // #6: purpose: "save" with autoRoll: true populates dieResults
+    const digRes = await createCampaignRoute(
+      makeAuthedRequest("http://localhost/api/game/campaigns", HOST_ID, {
+        body: { presetId: "pc_kael", mode: "digital" },
+      }),
+    );
+    const dig = (await digRes.json()) as {
+      campaignId: string;
+      state: { sceneId: string };
+    };
+    const saveAutoRes = await declareCheckRoute(
+      makeAuthedRequest("http://localhost/api/game/declare-check", HOST_ID, {
+        body: {
+          campaignId: dig.campaignId,
+          sceneId: dig.state.sceneId,
+          actorId: "pc_kael",
+          purpose: "save",
+          skill: "dex",
+          dc: 12,
+          autoRoll: true,
+        },
+      }),
+    );
+    expect(saveAutoRes.status).toBe(200);
+    const saveJson = (await saveAutoRes.json()) as {
+      result: { dieResults: number[] };
+    };
+    expect(saveJson.result.dieResults.length).toBeGreaterThan(0);
+  });
 });

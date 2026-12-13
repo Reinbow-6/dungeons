@@ -136,24 +136,17 @@ export function buildDmStaticSystemPrompt(
     return `- **${safeName}** (\`${char.id}\`, ${char.species}, ${char.className}${safePlayer}) — Atributos base: ${abilitiesText}`;
   });
 
+  const staticScalingRule = `Ajustar encuentros según nivel promedio y PG actuales del grupo: en nivel 1–2 tope ${Math.min(partySize + 1, 4)} enemigos simultáneos CR ≤ 1/2 (o 1 jefe CR 1 con 1–2 esbirros CR ≤ 1/4) y PROHIBIDO inflar PG de jefes; en nivel 3–4 oleadas CR ≤ 1; en nivel 5+ economía de acciones sin superar 2× el grupo vivo. Si el grupo está bajo 50% PG o con caídos, moderá enemigos o abrí retirada/negociación.`;
+
   const multiplayerGuidance =
     partySize > 1
-      ? (() => {
-          const scalingGuide =
-            partySize === 2
-              ? "2 PJs: agregá +1 enemigo menor o subí a 2–3 enemigos básicos en encuentros armados."
-              : partySize === 3
-                ? "3 PJs: usá 3–4 enemigos o tácticas de flanqueo y cobertura en encuentros armados."
-                : partySize === 4
-                  ? "4 PJs: usá 4–5 enemigos o doble frente (arqueros + cuerpo a cuerpo) para sostener el desafío."
-                  : "5 PJs: grupo amplio — +2 enemigos o +50% PG en jefes, añade refuerzos tácticos.";
-          return `\n### Mesa multijugador local (${partySize} jugadores)
+      ? `\n### Mesa multijugador local (${partySize} jugadores)
 - **Acciones individuales y escenas en pausa (\`[Escena grupal]\`):** si el mensaje del jugador contiene \`[Acción de <PJ> (actorId: ...)]\` o \`[Escena grupal — acciones acumuladas en mesa]\`, resolvé **todas** las acciones declaradas en una respuesta cohesiva usando exactamente el \`actorId\` correspondiente de cada personaje.
 - **Tiradas grupales:** cuando intente algo todo el grupo (p. ej. Sigilo o Percepción grupal), en D&D 5e hay éxito grupal si al menos la mitad supera la CD; en modo Digital llamá \`resolve_check\` para cada PJ vivo participante y en modo Híbrido llamá a TODOS los \`declare_check\` necesarios en el mismo paso (uno por PJ participante con su \`actorId\`) y esperá todos los resultados antes de narrar.
 - **Descansos en grupo:** si el grupo descansa junto, llamá a \`take_rest\` con \`applyToParty: true\`.
-- **Escalado de encuentros:** ${scalingGuide}`;
-        })()
-      : "";
+- **Escalado dinámico de encuentros:** ${staticScalingRule}`
+      : `\n### Escalado dinámico de encuentros
+- ${staticScalingRule}`;
 
   const bestiaryLines =
     pack.bestiary.length > 0
@@ -409,6 +402,7 @@ export function buildDmDynamicTurnContext(
         const boardSummary = summarizeBoardForPrompt(activeCombat);
         return `\n### Combate activo (Ronda ${activeCombat.round})
 - **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)${npcTurnHint}` : "ninguno"}${econLine}
+- **Regla de ritmo y táctica:** narrá este turno en **1 a 2 oraciones breves**; los enemigos priorizan PJs de pie y amenazantes antes que PJs inconscientes a 0 PG (salvo crueldad explícita y telegrafiada).
 ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
 `;
       })()
@@ -568,9 +562,33 @@ ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
       ? `- **Texto de lectura (narralo fiel en hechos y atmósfera, adaptado al registro de la mesa, sin datos nuevos):** ${currentScene.readAloudEs.trim()}`
       : "";
 
+  const partyChars = Object.values(state.characters);
+  const partyCount = Math.max(1, partyChars.length);
+  const avgLevel = Math.max(
+    1,
+    Math.round(
+      partyChars.reduce((sum, c) => sum + (c.level ?? 1), 0) / partyCount,
+    ),
+  );
+  const woundedCount = partyChars.filter(
+    (c) => c.hp.max > 0 && c.hp.current > 0 && c.hp.current * 2 < c.hp.max,
+  ).length;
+  const downedCount = partyChars.filter((c) => c.hp.current <= 0).length;
+  const wearNote =
+    downedCount > 0 || woundedCount >= Math.ceil(partyCount / 2)
+      ? ` Grupo desgastado (${downedCount} caído(s), ${woundedCount} bajo 50% PG): reducí enemigos iniciales o abrí retirada.`
+      : "";
+  const liveScalingLine =
+    avgLevel <= 2
+      ? `Nivel promedio ${avgLevel} (${partyChars.length} PJs): tope ${Math.min(partyChars.length + 1, 4)} enemigos CR ≤ 1/2 (o 1 jefe CR 1 + 1–2 CR ≤ 1/4), sin inflar PG.${wearNote}`
+      : avgLevel <= 4
+        ? `Nivel promedio ${avgLevel} (${partyChars.length} PJs): 1 enemigo/PJ CR ≤ 1 o líder CR 2 + 1–2 escoltas por oleadas.${wearNote}`
+        : `Nivel promedio ${avgLevel} (${partyChars.length} PJs): flanqueo/cobertura, tope ${partyChars.length * 2} enemigos.${wearNote}`;
+
   const dynamicTurnContext = `## Estado vivo de la campaña (fuente autoritativa)
 - **Ruleset:** \`${state.ruleset}\` | **Sesión actual:** #${memoryContext?.sessionNumber ?? 1} | **Última secuencia (\`lastSeq\`):** ${state.lastSeq} | **Fase de turno (\`turnPhase\`):** \`${turnCtx.phase}\`${turnCtx.activeActorName ? ` (${turnCtx.activeActorName})` : ""}
 - **Misión principal (${progress.quest.titleEs}):** ${progress.quest.objectiveEs}
+- **Escalado actual:** ${liveScalingLine}
 - **Arco narrativo macro:** ${storyArc.summaryLineEs}${storyArc.stagnationWarningEs ? ` | AVISO DE RITMO: ${storyArc.stagnationWarningEs}` : ""}
 - **Termómetro de tensión:** ${tension.score}/100 (${tension.labelEs}) — ${tension.pacingDirectiveEs}
 - **Progreso de pistas:** ${progress.discoveredCount}/${progress.totalClues} totales | **Finales alternativos desbloqueados:** ${unlockedEndingsStr}
@@ -731,15 +749,14 @@ export type DmToolSet = ReturnType<typeof createDmTools>;
 export type DmToolName = keyof DmToolSet;
 
 /**
- * Filters the DM toolset sent to the LLM based on live game state (Phase 3),
- * reducing schema token overhead and preventing invalid tool selections.
- * Note: `validateUIMessages` must still receive the full `createDmTools()` set.
+ * Computes the list of active DM tool names for the current game state.
+ * Used both for initial filtering and dynamic per-step `prepareStep` updates.
  */
-export function selectActiveDmTools(
+export function selectActiveDmToolNames(
   allTools: DmToolSet,
   state: GameState,
   options?: { isHost?: boolean },
-): Record<string, DmToolSet[DmToolName]> {
+): DmToolName[] {
   const inCombat = Boolean(state.combat?.active);
   const chars = Object.values(state.characters);
   const is5eFull = state.ruleset === "5e-full";
@@ -804,13 +821,24 @@ export function selectActiveDmTools(
     excluded.add("rollback_to_event");
   }
 
+  return (Object.keys(allTools) as DmToolName[]).filter(
+    (name) => !excluded.has(name),
+  );
+}
+
+/**
+ * Filters the DM toolset sent to the LLM based on live game state (Phase 3),
+ * reducing schema token overhead and preventing invalid tool selections.
+ * Note: `validateUIMessages` must still receive the full `createDmTools()` set.
+ */
+export function selectActiveDmTools(
+  allTools: DmToolSet,
+  state: GameState,
+  options?: { isHost?: boolean },
+): Record<string, DmToolSet[DmToolName]> {
   const active: Record<string, DmToolSet[DmToolName]> = {};
-  for (const [name, toolDef] of Object.entries(allTools) as Array<
-    [DmToolName, DmToolSet[DmToolName]]
-  >) {
-    if (!excluded.has(name)) {
-      active[name] = toolDef;
-    }
+  for (const name of selectActiveDmToolNames(allTools, state, options)) {
+    active[name] = allTools[name];
   }
   return active;
 }

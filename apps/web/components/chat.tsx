@@ -64,6 +64,7 @@ import {
   getSidebarServerSnapshot,
   getSidebarSnapshot,
   hasFailedResolutionInParts,
+  shouldAutoSendInteractiveTurn,
   subscribeSidebarPrefs,
   writeSidebarPrefs,
   type CampaignApiPayload,
@@ -426,6 +427,19 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     return gameState.characters[pcId] ? pcId : null
   }, [gameState])
 
+  const isPcDead = React.useCallback(
+    (char: GameState["characters"][string]) =>
+      char.hp.current <= 0 && (char.deathSaves?.failures ?? 0) >= 3,
+    []
+  )
+  const isPcStableUnconscious = React.useCallback(
+    (char: GameState["characters"][string]) =>
+      char.hp.current <= 0 &&
+      !isPcDead(char) &&
+      Boolean(char.deathSaves?.stable),
+    [isPcDead]
+  )
+
   const activeChar = React.useMemo(() => {
     if (!gameState || partyChars.length === 0) return undefined
     if (selectedActorId && gameState.characters[selectedActorId]) {
@@ -434,8 +448,12 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     if (combatActivePcId && gameState.characters[combatActivePcId]) {
       return gameState.characters[combatActivePcId]
     }
-    return partyChars[0]
-  }, [combatActivePcId, gameState, partyChars, selectedActorId])
+    return (
+      partyChars.find((c) => !isPcDead(c) && c.hp.current > 0) ??
+      partyChars.find((c) => !isPcDead(c)) ??
+      partyChars[0]
+    )
+  }, [combatActivePcId, gameState, isPcDead, partyChars, selectedActorId])
 
   const activeActorId = activeChar?.id ?? null
   const actionActorId =
@@ -508,44 +526,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     addToolOutput,
   } = useChat<ChatUIMessage>({
     transport: transportBundle.transport,
-    sendAutomaticallyWhen: ({ messages: currentMessages }) => {
-      const last = currentMessages.at(-1)
-      if (!last || last.role !== "assistant") {
-        return false
-      }
-      const hasPendingInteractiveTool = last.parts.some(
-        (part) =>
-          (part.type === "tool-declare_check" ||
-            part.type === "tool-ask_user") &&
-          (part.state === "input-streaming" ||
-            part.state === "input-available")
-      )
-      if (hasPendingInteractiveTool) {
-        return false
-      }
-      const hasCancelledDeclareCheck = last.parts.some(
-        (part) =>
-          part.type === "tool-declare_check" &&
-          part.state === "output-available" &&
-          Boolean(part.output?.cancelled)
-      )
-      if (hasCancelledDeclareCheck) {
-        return false
-      }
-      const hasResolvedInteractiveTool = last.parts.some(
-        (part) =>
-          (part.type === "tool-declare_check" &&
-            part.state === "output-available" &&
-            !part.output?.cancelled) ||
-          (part.type === "tool-ask_user" && part.state === "output-available")
-      )
-      if (!hasResolvedInteractiveTool) {
-        return false
-      }
-      return lastAssistantMessageIsCompleteWithToolCalls({
+    sendAutomaticallyWhen: ({ messages: currentMessages }) =>
+      shouldAutoSendInteractiveTurn(currentMessages) &&
+      lastAssistantMessageIsCompleteWithToolCalls({
         messages: currentMessages,
-      })
-    },
+      }),
   })
 
   const lastToastedSeqRef = React.useRef<number | null>(null)
@@ -573,13 +558,24 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   }, [messages, status])
 
   const notifyNewEvents = React.useCallback(
-    (nextEvents: readonly GameEvent[], silent = false) => {
+    (
+      nextEvents: readonly GameEvent[],
+      silent = false,
+      resetWatermark = false
+    ) => {
       const maxSeq = nextEvents.reduce(
         (max, ev) => (ev.seq > max ? ev.seq : max),
         0
       )
-      if (silent || lastToastedSeqRef.current === null) {
+      if (resetWatermark) {
         lastToastedSeqRef.current = maxSeq
+        return
+      }
+      if (silent || lastToastedSeqRef.current === null) {
+        lastToastedSeqRef.current =
+          lastToastedSeqRef.current === null
+            ? maxSeq
+            : Math.max(lastToastedSeqRef.current, maxSeq)
         return
       }
       const prevSeq = lastToastedSeqRef.current
@@ -695,6 +691,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       restoreMessages = false,
       silentEvents = restoreMessages
     ) => {
+      const campaignChanged = campaignIdRef.current !== data.campaignId
       campaignIdRef.current = data.campaignId
       setCampaignId(data.campaignId)
       setSessionNumber(data.sessionNumber ?? 1)
@@ -706,7 +703,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       }
       setGameState(data.state)
       setEvents(data.events)
-      notifyNewEvents(data.events, silentEvents)
+      notifyNewEvents(data.events, silentEvents, campaignChanged)
       setSessionSummaries(data.sessionSummaries ?? [])
       setMemoryFacts(data.memoryFacts ?? [])
       if (Array.isArray(data.presets)) {
@@ -745,6 +742,29 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       } else {
         const current = messagesRef.current
         if (current.length > 0 && current.length === data.messages.length) {
+          const allRolesMatch = current.every(
+            (clientMsg, i) => clientMsg.role === data.messages[i]?.role
+          )
+          const hasIdMismatch =
+            allRolesMatch &&
+            current.some(
+              (clientMsg, i) => clientMsg.id !== data.messages[i]?.id
+            )
+          if (hasIdMismatch) {
+            setMessages((prev) => {
+              if (prev.length !== data.messages.length) return prev
+              const rolesMatch = prev.every(
+                (msg, i) => msg.role === data.messages[i]?.role
+              )
+              if (!rolesMatch) return prev
+              return prev.map((msg, i) => {
+                const serverId = data.messages[i]?.id
+                return serverId && msg.id !== serverId
+                  ? { ...msg, id: serverId }
+                  : msg
+              })
+            })
+          }
           setMessageSeqMap((prev) => {
             const next = { ...prev }
             for (let i = 0; i < current.length; i += 1) {
@@ -756,7 +776,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                 clientMsg.role === serverMsg.role &&
                 typeof serverMsg.eventSeq === "number"
               ) {
-                next[clientMsg.id] = serverMsg.eventSeq
+                next[serverMsg.id] = serverMsg.eventSeq
+                if (clientMsg.id !== serverMsg.id) {
+                  next[clientMsg.id] = serverMsg.eventSeq
+                }
               }
             }
             return next
@@ -776,7 +799,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const resetToEmptyCampaign = React.useCallback(() => {
     campaignIdRef.current = null
     lastCombatTurnKeyRef.current = null
-    lastToastedSeqRef.current = 0
+    lastToastedSeqRef.current = null
     lastSubmittedPromptRef.current = null
     clearError()
     setCampaignId(null)
@@ -1423,9 +1446,15 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             text: prompt.trim(),
           },
         ])
-        const currentIdx = partyChars.findIndex((c) => c.id === actionActorId)
-        if (currentIdx >= 0) {
-          const nextChar = partyChars[(currentIdx + 1) % partyChars.length]
+        const livingChars = partyChars.filter((c) => !isPcDead(c))
+        if (livingChars.length > 0) {
+          const currentIdx = livingChars.findIndex(
+            (c) => c.id === actionActorId
+          )
+          const nextChar =
+            currentIdx >= 0
+              ? livingChars[(currentIdx + 1) % livingChars.length]
+              : livingChars[0]
           if (nextChar) setSelectedActorId(nextChar.id)
         }
         return
@@ -1474,6 +1503,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       gameState?.combat?.active,
       hostOverrideActive,
       isBusy,
+      isPcDead,
       isRemote,
       notifyPeers,
       partyChars,
@@ -1675,6 +1705,14 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         messageEs?: string
         state?: GameState
         event?: GameEvent
+        activeCombatant?: {
+          id: string
+          actorId?: string
+          name: string
+          kind: "pc" | "enemy" | "ally"
+        }
+        round?: number
+        stateVersion?: number
       }
       if (!res.ok || !data.ok || !data.state || !data.event) {
         pushToast({
@@ -1684,11 +1722,61 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         })
         return
       }
+      const nextRoomVersion =
+        typeof data.stateVersion === "number"
+          ? data.stateVersion
+          : roomState
+            ? roomState.stateVersion + 1
+            : undefined
+      if (roomState && typeof nextRoomVersion === "number") {
+        setRoomState((prev) =>
+          prev ? { ...prev, stateVersion: nextRoomVersion } : prev
+        )
+      }
       setGameState(data.state)
       setEvents((prev) => [...prev, data.event!])
       notifyNewEvents([data.event], false)
-      notifyPeers({ reason: "combat_turn_advanced" })
+      notifyPeers({
+        reason: "combat_turn_advanced",
+        ...(typeof nextRoomVersion === "number"
+          ? { version: nextRoomVersion }
+          : {}),
+      })
       playSound("interaction.tap")
+
+      const nextCombatant = data.activeCombatant
+      if (nextCombatant?.kind === "pc") {
+        lastCombatTurnKeyRef.current = data.state.combat
+          ? `${data.state.combat.round}:${data.state.combat.turnIndex}`
+          : null
+        if (!isRemote || isHost) {
+          const pcId = nextCombatant.actorId ?? nextCombatant.id
+          if (data.state.characters[pcId]) {
+            setSelectedActorId(pcId)
+          }
+        }
+      } else if (nextCombatant && !isBusy && !remoteDmBusy) {
+        const nextPcFallback =
+          Object.values(data.state.characters).find((c) => !isPcDead(c))?.id ??
+          actionActorId
+        void sendMessage(
+          {
+            text: `Es el turno de ${nextCombatant.name}. Resolvé los turnos de los enemigos/aliados activos hasta el próximo personaje jugador.`,
+          },
+          {
+            body: {
+              model: effectiveModel,
+              campaignId,
+              reasoningEffort: effectiveReasoningEffort,
+              activeActorId: actionActorId ?? nextPcFallback,
+              ...(typeof nextRoomVersion === "number"
+                ? { clientStateVersion: nextRoomVersion }
+                : {}),
+              ...(hostOverrideActive ? { hostOverride: true } : {}),
+            },
+          }
+        )
+      }
     } catch {
       pushToast({
         title: "Error de red",
@@ -1699,12 +1787,23 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       setAdvancingCombatTurn(false)
     }
   }, [
+    actionActorId,
     advancingCombatTurn,
     campaignId,
     canAdvanceCombatTurn,
+    effectiveModel,
+    effectiveReasoningEffort,
+    hostOverrideActive,
+    isBusy,
+    isHost,
+    isPcDead,
+    isRemote,
     notifyNewEvents,
     notifyPeers,
     playSound,
+    remoteDmBusy,
+    roomState,
+    sendMessage,
   ])
 
   const handleBoardAction = React.useCallback(
@@ -1763,29 +1862,50 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   })()
 
   const promptDisabledReason: string | null = (() => {
-    if (!isRemote || !roomState) return null
-    if (remoteDmBusy) {
-      const busyName = remoteDmBusyActorId
-        ? gameState?.characters[remoteDmBusyActorId]?.name
-        : undefined
-      return busyName
-        ? `El DM está respondiendo el turno de ${busyName}…`
-        : "El DM está respondiendo otro turno en la sala…"
+    if (isRemote && roomState) {
+      if (remoteDmBusy) {
+        const busyName = remoteDmBusyActorId
+          ? gameState?.characters[remoteDmBusyActorId]?.name
+          : undefined
+        return busyName
+          ? `El DM está respondiendo el turno de ${busyName}…`
+          : "El DM está respondiendo otro turno en la sala…"
+      }
+      if (!isHost && !actionActorId) {
+        return "Reclamá un personaje libre en el menú «Sala» para poder actuar."
+      }
+      if (effectivePausedMode && !gameState?.combat?.active) {
+        return null
+      }
+      if (pendingDeclareReadOnlyReason) {
+        return pendingDeclareReadOnlyReason
+      }
+      const perm = canActInCombat(gameState, roomState, actionActorId, {
+        allowHostOverride: hostOverrideActive,
+      })
+      if (!perm.allowed) {
+        return perm.messageEs ?? "Esperando tu turno en la sala."
+      }
     }
-    if (!isHost && !actionActorId) {
-      return "Reclamá un personaje libre en el menú «Sala» para poder actuar."
-    }
-    if (effectivePausedMode && !gameState?.combat?.active) {
-      return null
-    }
-    if (pendingDeclareReadOnlyReason) {
-      return pendingDeclareReadOnlyReason
-    }
-    const perm = canActInCombat(gameState, roomState, actionActorId, {
-      allowHostOverride: hostOverrideActive,
-    })
-    if (!perm.allowed) {
-      return perm.messageEs ?? "Esperando tu turno en la sala."
+    if (!effectivePausedMode || gameState?.combat?.active) {
+      const targetChar = actionActorId
+        ? gameState?.characters[actionActorId]
+        : activeChar
+      if (
+        targetChar &&
+        isPcDead(targetChar) &&
+        partyChars.some((c) => !isPcDead(c))
+      ) {
+        return `${targetChar.name} está muerto y no puede actuar. Elegí otro personaje vivo para continuar.`
+      }
+      if (
+        targetChar &&
+        isPcStableUnconscious(targetChar) &&
+        gameState?.combat?.active &&
+        partyChars.some((c) => !isPcDead(c) && !isPcStableUnconscious(c))
+      ) {
+        return `${targetChar.name} está inconsciente (estable a 0 PG) y no puede actuar en combate.`
+      }
     }
     return null
   })()
@@ -2286,6 +2406,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                               pendingDeclareCheck.input.hitDiceToSpend
                             }
                             actionCost={pendingDeclareCheck.input.actionCost}
+                            keepTurn={pendingDeclareCheck.input.keepTurn}
                             targetName={pendingDeclareTarget?.name}
                             targetAc={pendingDeclareTarget?.ac}
                             damageDice={pendingDeclareAttack?.damageDice}

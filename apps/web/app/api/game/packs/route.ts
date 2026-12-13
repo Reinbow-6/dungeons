@@ -72,15 +72,12 @@ export async function POST(req: Request) {
   const guestIdHash = hashGuestId(guest.guestId);
   const clientIp = extractClientIp(req);
   try {
-    const rate = await checkRateLimitPersistent(
-      `pack-upload:${guest.guestId}`,
-      clientIp,
-      {
-        windowMs: 60_000,
-        maxRequestsPerGuest: 10,
-        maxRequestsPerIp: 20,
-      },
-    );
+    const rate = await checkRateLimitPersistent(guest.guestId, clientIp, {
+      windowMs: 60_000,
+      maxRequestsPerGuest: 10,
+      maxRequestsPerIp: 20,
+      scope: "pack-upload",
+    });
     if (!rate.allowed) {
       return jsonWithGuestCookie(
         {

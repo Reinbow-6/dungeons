@@ -3,6 +3,7 @@ import {
   createDefaultAuthority,
   reduceEvents,
   rollbackToSeq,
+  seedNpcsFromAdventurePack,
   type AdventurePack,
   type Character,
   type GameEvent,
@@ -153,6 +154,8 @@ function buildInitialFromRows(params: {
     charRecord[row.actorId] = row.sheet
   }
 
+  const npcs = seedNpcsFromAdventurePack(pack)
+
   return {
     campaignId: params.campaign.id,
     sessionId: params.session.id,
@@ -164,6 +167,7 @@ function buildInitialFromRows(params: {
     flags: {},
     unlockedClues: {},
     scenes: pack.scenes,
+    ...(npcs && Object.keys(npcs).length > 0 ? { npcs } : {}),
   }
 }
 
@@ -1303,7 +1307,19 @@ export class SupabaseGameStore implements GameStore {
       ...loaded.initialState,
       characters: updatedCharsRecord,
     }
-    const nextState = reduceEvents(updatedInitial, loaded.events)
+    const reducedState = reduceEvents(updatedInitial, loaded.events)
+    const nextCharacters: Record<string, Character> = {}
+    for (const [id, char] of Object.entries(reducedState.characters)) {
+      nextCharacters[id] = {
+        ...char,
+        authority: auth,
+        rollAuthority: rollAuth,
+      }
+    }
+    const nextState: GameState = {
+      ...reducedState,
+      characters: nextCharacters,
+    }
 
     const db = getDb()
     await db.transaction(async (tx) => {
@@ -2179,7 +2195,11 @@ export class SupabaseGameStore implements GameStore {
     }
     const db = getDb()
     const [campaign] = await db
-      .select({ id: campaigns.id, ownerGuestId: campaigns.ownerGuestId })
+      .select({
+        id: campaigns.id,
+        ownerGuestId: campaigns.ownerGuestId,
+        roomCode: campaigns.roomCode,
+      })
       .from(campaigns)
       .where(eq(campaigns.id, campaignId))
       .limit(1)
@@ -2233,11 +2253,18 @@ export class SupabaseGameStore implements GameStore {
           )
         )
       await tx.delete(campaignMembers).where(eq(campaignMembers.id, target.id))
+      const shouldRotateSecret = isHost && target.guestId !== guestId
       await tx
         .update(campaigns)
         .set({
           stateVersion: sql`${campaigns.stateVersion} + 1`,
           updatedAt: new Date(),
+          ...(shouldRotateSecret
+            ? {
+                roomChannelSecret: generateRoomChannelSecret(),
+                ...(campaign.roomCode ? { roomCode: generateRoomCode() } : {}),
+              }
+            : {}),
         })
         .where(eq(campaigns.id, campaignId))
     })
@@ -2529,8 +2556,7 @@ export class SupabaseGameStore implements GameStore {
           eq(campaigns.id, campaignId),
           or(
             isNull(campaigns.turnLockOwnerGuestId),
-            lt(campaigns.turnLockExpiresAt, now),
-            eq(campaigns.turnLockOwnerGuestId, guestId)
+            lt(campaigns.turnLockExpiresAt, now)
           )
         )
       )
@@ -2644,7 +2670,7 @@ export class SupabaseGameStore implements GameStore {
         )
       )
       .orderBy(desc(messages.createdAt))
-      .limit(5)
+      .limit(25)
 
     for (const msg of recent) {
       const patched = patchToolOutputInParts(

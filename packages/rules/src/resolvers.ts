@@ -56,12 +56,17 @@ export type ResolverErrorCode =
   | 'INVALID_INPUT'
   | 'INVALID_SCENE'
   | 'UNKNOWN_ACTOR'
+  | 'ALREADY_DEAD'
   | 'WRONG_MODE'
   | 'DC_REQUIRED'
   | 'FORBIDDEN_TRANSITION'
   | 'IMPOSSIBLE_DIE'
   | 'INCOHERENT_TOTAL'
   | 'INVALID_DICE_EXPRESSION';
+
+function isDeadActor(actor: Character): boolean {
+  return actor.hp.current <= 0 && (actor.deathSaves?.failures ?? 0) >= 3;
+}
 
 type DcResolution =
   | { ok: true; dc: number; source: 'scene-clue' | 'declared' }
@@ -142,6 +147,7 @@ export type ResolveCheckResult =
         | 'INVALID_INPUT'
         | 'INVALID_SCENE'
         | 'UNKNOWN_ACTOR'
+        | 'ALREADY_DEAD'
         | 'WRONG_MODE'
         | 'DC_REQUIRED';
       messageEs: string;
@@ -176,6 +182,14 @@ export function resolveCheck(
       ok: false,
       code: 'UNKNOWN_ACTOR',
       messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+    };
+  }
+
+  if (isDeadActor(actor)) {
+    return {
+      ok: false,
+      code: 'ALREADY_DEAD',
+      messageEs: `${actor.name} ya murió (3 fallos de salvación contra la muerte) y no puede realizar pruebas.`,
     };
   }
 
@@ -344,6 +358,7 @@ export type ResolveSaveResult =
         | 'INVALID_INPUT'
         | 'INVALID_SCENE'
         | 'UNKNOWN_ACTOR'
+        | 'ALREADY_DEAD'
         | 'WRONG_MODE'
         | 'DC_REQUIRED'
         | 'IMPOSSIBLE_DIE'
@@ -381,6 +396,14 @@ export function resolveSave(
       ok: false,
       code: 'UNKNOWN_ACTOR',
       messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+    };
+  }
+
+  if (isDeadActor(actor)) {
+    return {
+      ok: false,
+      code: 'ALREADY_DEAD',
+      messageEs: `${actor.name} ya murió (3 fallos de salvación contra la muerte) y no puede realizar salvaciones.`,
     };
   }
 
@@ -647,6 +670,7 @@ export type DeclareCheckResult =
         | 'IMPOSSIBLE_DIE'
         | 'INCOHERENT_TOTAL'
         | 'UNKNOWN_ACTOR'
+        | 'ALREADY_DEAD'
         | 'INVALID_SCENE'
         | 'INVALID_INPUT'
         | 'WRONG_MODE'
@@ -714,6 +738,15 @@ export function declareCheck(
       ok: false,
       code: 'UNKNOWN_ACTOR',
       messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+      expectedRange: { min: 1, max: 20 },
+    };
+  }
+
+  if (isDeadActor(actor)) {
+    return {
+      ok: false,
+      code: 'ALREADY_DEAD',
+      messageEs: `${actor.name} ya murió (3 fallos de salvación contra la muerte) y no puede declarar tiradas.`,
       expectedRange: { min: 1, max: 20 },
     };
   }
@@ -946,6 +979,7 @@ export type ResolveInvestigateResult =
         | 'INVALID_INPUT'
         | 'INVALID_SCENE'
         | 'UNKNOWN_ACTOR'
+        | 'ALREADY_DEAD'
         | 'IMPOSSIBLE_DIE'
         | 'INCOHERENT_TOTAL'
         | 'WRONG_MODE'
@@ -984,6 +1018,14 @@ export function resolveInvestigate(
       ok: false,
       code: 'UNKNOWN_ACTOR',
       messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+    };
+  }
+
+  if (isDeadActor(actor)) {
+    return {
+      ok: false,
+      code: 'ALREADY_DEAD',
+      messageEs: `${actor.name} ya murió (3 fallos de salvación contra la muerte) y no puede investigar.`,
     };
   }
 
@@ -1155,7 +1197,12 @@ export type TransitionSceneResult =
     }
   | {
       ok: false;
-      code: 'INVALID_INPUT' | 'INVALID_SCENE' | 'FORBIDDEN_TRANSITION' | 'MISSING_PRECONDITION';
+      code:
+        | 'INVALID_INPUT'
+        | 'INVALID_SCENE'
+        | 'FORBIDDEN_TRANSITION'
+        | 'MISSING_PRECONDITION'
+        | 'IN_COMBAT';
       messageEs: string;
     };
 
@@ -1170,6 +1217,14 @@ export function transitionScene(
       ok: false,
       code: 'INVALID_INPUT',
       messageEs: `Parámetros inválidos en transition_scene: ${parsed.error.issues[0]?.message ?? 'formato incorrecto'}.`,
+    };
+  }
+
+  if (state.combat?.active) {
+    return {
+      ok: false,
+      code: 'IN_COMBAT',
+      messageEs: 'No se puede cambiar de escena mientras haya un combate activo.',
     };
   }
 
@@ -1298,6 +1353,7 @@ export type ResolveDamageRollResult =
         | 'INVALID_INPUT'
         | 'INVALID_SCENE'
         | 'UNKNOWN_ACTOR'
+        | 'ALREADY_DEAD'
         | 'INVALID_DICE_EXPRESSION'
         | 'WRONG_MODE'
         | 'DIE_OUT_OF_RANGE';
@@ -1328,6 +1384,13 @@ export function resolveDamageRoll(
   }
 
   const sourceActor = state.characters[input.sourceActorId];
+  if (sourceActor && isDeadActor(sourceActor)) {
+    return {
+      ok: false,
+      code: 'ALREADY_DEAD',
+      messageEs: `${sourceActor.name} ya murió (3 fallos de salvación contra la muerte) y no puede infligir daño.`,
+    };
+  }
   if (sourceActor?.rollAuthority === 'player-declared' && !input.declared) {
     return {
       ok: false,
@@ -1912,6 +1975,7 @@ export type ResolveInitiativeRollResult =
         | 'INVALID_INPUT'
         | 'INVALID_SCENE'
         | 'UNKNOWN_ACTOR'
+        | 'ALREADY_DEAD'
         | 'WRONG_MODE'
         | 'DIE_OUT_OF_RANGE';
       messageEs: string;
@@ -1946,6 +2010,14 @@ export function resolveInitiativeRoll(
       ok: false,
       code: 'UNKNOWN_ACTOR',
       messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+    };
+  }
+
+  if (isDeadActor(actor)) {
+    return {
+      ok: false,
+      code: 'ALREADY_DEAD',
+      messageEs: `${actor.name} ya murió (3 fallos de salvación contra la muerte) y no puede tirar iniciativa.`,
     };
   }
 

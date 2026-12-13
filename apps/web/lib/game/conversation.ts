@@ -38,6 +38,7 @@ export type CanonicalConversationResult =
       ok: true;
       messages: DmChatUIMessage[];
       shouldPersistLastUser: boolean;
+      replaceAssistantId?: string;
       askUserPatches: AskUserToolPatch[];
       staleDeclareCheckPatches: StaleDeclareCheckPatch[];
     }
@@ -277,10 +278,14 @@ export function resolveCanonicalConversationMessages(params: {
         const sliced = closeStalePendingInteractiveTools(
           dbHistory.slice(0, regenerateIdx + 1),
         );
+        const nextMsg = dbHistory[regenerateIdx + 1];
         return {
           ok: true,
           messages: sliced.messages,
           shouldPersistLastUser: false,
+          ...(nextMsg?.role === "assistant"
+            ? { replaceAssistantId: nextMsg.id }
+            : {}),
           askUserPatches: sliced.askUserPatches,
           staleDeclareCheckPatches: sliced.declareCheckPatches,
         };

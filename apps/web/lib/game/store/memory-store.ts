@@ -619,7 +619,19 @@ export class InMemoryGameStore implements GameStore {
       ...found.initialState,
       characters: updatedChars,
     }
-    found.state = reduceEvents(found.initialState, found.events)
+    const reducedState = reduceEvents(found.initialState, found.events)
+    const nextChars: Record<string, Character> = {}
+    for (const [id, char] of Object.entries(reducedState.characters)) {
+      nextChars[id] = {
+        ...char,
+        authority: auth,
+        rollAuthority: rollAuth,
+      }
+    }
+    found.state = {
+      ...reducedState,
+      characters: nextChars,
+    }
     found.logHeadSeq = computeLogHeadSeq(found.events)
     found.stateVersion += 1
     found.updatedAt = new Date().toISOString()
@@ -1129,6 +1141,12 @@ export class InMemoryGameStore implements GameStore {
 
     found.members = found.members.filter((m) => m.id !== target.id)
     found.queue = found.queue.filter((q) => q.guestId !== target.guestId)
+    if (isHost && target.guestId !== guestId) {
+      found.roomChannelSecret = generateRoomChannelSecret()
+      if (found.roomCode) {
+        found.roomCode = generateRoomCode()
+      }
+    }
     found.stateVersion += 1
     found.updatedAt = new Date().toISOString()
 
@@ -1257,7 +1275,7 @@ export class InMemoryGameStore implements GameStore {
       found.turnLockOwnerGuestId !== null &&
       found.turnLockExpiresAtMs !== null &&
       found.turnLockExpiresAtMs > nowMs
-    if (lockActive && found.turnLockOwnerGuestId !== guestId) {
+    if (lockActive) {
       return { acquired: false, busyActorId: found.turnLockActorId }
     }
     found.turnLockOwnerGuestId = guestId

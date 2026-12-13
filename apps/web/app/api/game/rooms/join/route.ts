@@ -4,6 +4,7 @@ import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { serializeCampaignPayload } from "@/lib/game/operations";
 import { getDefaultGameStore } from "@/lib/game/store";
 import {
+  chatRateLimiter,
   checkRateLimitPersistent,
   extractClientIp,
 } from "@/lib/guardrails/rate-limit";
@@ -39,10 +40,10 @@ export async function POST(req: Request) {
   const clientIp = extractClientIp(req);
 
   try {
-    const rate = await checkRateLimitPersistent(
-      `room-join:${guest.guestId}`,
-      clientIp,
-    );
+    const rate = await checkRateLimitPersistent(guest.guestId, clientIp, {
+      ...chatRateLimiter.config,
+      scope: "room-join",
+    });
     if (!rate.allowed) {
       return jsonWithGuestCookie(
         {

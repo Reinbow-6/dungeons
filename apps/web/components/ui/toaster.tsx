@@ -55,7 +55,28 @@ export function dismissToast(id: string): void {
   }
 }
 
+export function clearAllToasts(): void {
+  for (const timer of timers.values()) {
+    clearTimeout(timer);
+  }
+  timers.clear();
+  if (toastsState.length > 0) {
+    toastsState = EMPTY_TOASTS;
+    emitChange();
+  }
+}
+
 export function pushToast(input: ToastInput): string {
+  const existing = toastsState.find(
+    (t) =>
+      t.title === input.title &&
+      t.description === input.description &&
+      t.meta === input.meta,
+  );
+  if (existing) {
+    return existing.id;
+  }
+
   const id = `toast-${nextToastSeq++}`;
   const item: ToastItem = {
     id,

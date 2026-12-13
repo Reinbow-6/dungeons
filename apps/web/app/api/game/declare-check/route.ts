@@ -3,6 +3,7 @@ import {
   CORE_SPELLS_521,
   advanceCombatTurn,
   declareCheck,
+  isCharacterDead,
   resolveCastSpell,
   resolveCheck,
   resolveCombatAttack,
@@ -24,7 +25,11 @@ import {
   buildCancelledDeclareCheckOutput,
   normalizeDeclareCheckPurpose,
 } from "@/lib/game/chat-helpers";
-import { canControlActor, isCampaignHost } from "@/lib/game/permissions";
+import {
+  canActInCombat,
+  canControlActor,
+  isCampaignHost,
+} from "@/lib/game/permissions";
 import {
   getDefaultGameStore,
   isStaleSeqError,
@@ -96,6 +101,7 @@ const DeclareCheckHttpSchema = z.object({
   diceExpression: z.string().min(1).optional(),
   damageType: z.string().min(1).optional(),
   actionCost: z.enum(["action", "bonus_action", "reaction", "free"]).optional(),
+  keepTurn: z.boolean().optional(),
   dc: z.number().int().min(1).max(40).optional(),
   dcRef: z.string().min(1).optional(),
   declaredTotal: z.number().int().optional(),
@@ -226,25 +232,6 @@ export async function POST(req: Request) {
         );
       }
 
-      const actorToCheck = cancelParsed.data.actorId;
-      if (
-        actorToCheck
-          ? !canControlActor(loaded.room, actorToCheck, {
-              allowHostOverride: true,
-            })
-          : !isCampaignHost(loaded.room)
-      ) {
-        return Response.json(
-          {
-            ok: false,
-            code: "ACTOR_NOT_OWNED",
-            messageEs:
-              "Solo el dueño del personaje o el anfitrión puede cancelar esta tirada.",
-          },
-          { status: 403, headers },
-        );
-      }
-
       const part = findDeclareCheckPart(
         loaded.messages,
         cancelParsed.data.checkId,
@@ -257,6 +244,28 @@ export async function POST(req: Request) {
             messageEs: "Esa tirada pendiente ya se cerró o venció.",
           },
           { status: 409, headers },
+        );
+      }
+
+      const authoritativeActorId =
+        typeof part.input?.actorId === "string"
+          ? part.input.actorId
+          : cancelParsed.data.actorId;
+      if (
+        authoritativeActorId
+          ? !canControlActor(loaded.room, authoritativeActorId, {
+              allowHostOverride: true,
+            })
+          : !isCampaignHost(loaded.room)
+      ) {
+        return Response.json(
+          {
+            ok: false,
+            code: "ACTOR_NOT_OWNED",
+            messageEs:
+              "Solo el dueño del personaje o el anfitrión puede cancelar esta tirada.",
+          },
+          { status: 403, headers },
         );
       }
 
@@ -345,6 +354,16 @@ export async function POST(req: Request) {
     }
 
     const actor = loaded.state.characters[parsed.data.actorId];
+    if (actor && isCharacterDead(actor)) {
+      return Response.json(
+        {
+          ok: false,
+          code: "ALREADY_DEAD",
+          messageEs: `${actor.name} ya murió (3 fallos de salvación contra la muerte) y no puede tirar dados.`,
+        },
+        { status: 422 },
+      );
+    }
     const isAutoRoll = Boolean(parsed.data.autoRoll);
     if (actor?.rollAuthority === "engine-rolled" && !isAutoRoll) {
       return Response.json(
@@ -382,6 +401,7 @@ export async function POST(req: Request) {
       diceExpression,
       damageType,
       actionCost,
+      keepTurn,
       dc,
       dcRef,
       declaredTotal,
@@ -435,6 +455,22 @@ export async function POST(req: Request) {
       );
     }
 
+    if (checkId) {
+      const alreadyResolved = loaded.events.some(
+        (e) => e.revertedByEventId === null && e.checkId === checkId,
+      );
+      if (alreadyResolved) {
+        return Response.json(
+          {
+            ok: false,
+            code: "CHECK_EXPIRED",
+            messageEs: "Esa tirada ya fue resuelta previamente.",
+          },
+          { status: 409 },
+        );
+      }
+    }
+
     if (checkId && loaded.messages.length > 0) {
       const pendingPart = findDeclareCheckPart(loaded.messages, checkId);
       if (!pendingPart || pendingPart.state === "output-available") {
@@ -446,6 +482,58 @@ export async function POST(req: Request) {
               "Esa tirada pendiente ya venció o fue cancelada; el resultado se descartó.",
           },
           { status: 409 },
+        );
+      }
+
+      if (pendingPart.input) {
+        const exp = pendingPart.input;
+        const expectedPurpose =
+          typeof exp.purpose === "string" ? exp.purpose : "check";
+        const submittedPurpose = purpose ?? "check";
+        const mismatch =
+          (typeof exp.actorId === "string" && exp.actorId !== actorId) ||
+          (typeof exp.sceneId === "string" && exp.sceneId !== sceneId) ||
+          expectedPurpose !== submittedPurpose ||
+          (typeof exp.skill === "string" && exp.skill !== rawSkill) ||
+          (typeof exp.targetId === "string" && exp.targetId !== targetId) ||
+          (typeof exp.spellId === "string" && exp.spellId !== spellId) ||
+          (typeof exp.dc === "number" && exp.dc !== dc) ||
+          (typeof exp.dcRef === "string" && exp.dcRef !== dcRef) ||
+          (typeof exp.mode === "string" && exp.mode !== (mode ?? "normal"));
+        if (mismatch) {
+          return Response.json(
+            {
+              ok: false,
+              code: "INVALID_INPUT",
+              messageEs:
+                "Los parámetros de la tirada no coinciden con la solicitud pendiente.",
+            },
+            { status: 400 },
+          );
+        }
+      }
+    }
+
+    const effectiveActionCost = actionCost ?? "action";
+    if (
+      loaded.state.combat?.active &&
+      (purpose === "attack" || purpose === "spell" || purpose === "damage") &&
+      effectiveActionCost !== "reaction" &&
+      effectiveActionCost !== "free"
+    ) {
+      const perm = canActInCombat(loaded.state, loaded.room, actorId, {
+        allowHostOverride: true,
+      });
+      if (!perm.allowed) {
+        return Response.json(
+          {
+            ok: false,
+            code: perm.code ?? "NOT_ACTIVE_TURN",
+            messageEs:
+              perm.messageEs ??
+              "No es el turno de este personaje en el combate actual.",
+          },
+          { status: 403 },
         );
       }
     }
@@ -975,6 +1063,7 @@ export async function POST(req: Request) {
       const expectedSeqAfterAttack = loaded.logHeadSeq + 1;
       let nextActiveCombatantName: string | undefined;
       if (
+        !keepTurn &&
         (actionCost ?? "action") === "action" &&
         atkRes.combat.active &&
         !atkRes.allEnemiesDefeated &&
@@ -1108,7 +1197,7 @@ export async function POST(req: Request) {
         dc: saveRes.dc,
         ...(dcRef ? { dcRef } : {}),
         declaredTotal: saveRes.total,
-        dieResults,
+        dieResults: saveRes.rolls ?? dieResults,
         naturalRoll: saveRes.naturalRoll,
         expectedModifier: saveRes.modifier,
         ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),

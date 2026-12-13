@@ -15,11 +15,13 @@ import {
 } from "@/lib/auth/guest-session";
 import { eventLog, memoryFacts, providerHealth, rateLimitBuckets } from "@/lib/db/schema";
 import {
+  checkRateLimitPersistent,
   createRateLimiter,
   extractClientIp,
 } from "@/lib/guardrails/rate-limit";
 import {
   chatSpendCap,
+  checkAndReserveSpendCapPersistent,
   checkSpendCapPersistent,
   createSpendCapGuard,
   recordSpendUsagePersistent,
@@ -174,6 +176,35 @@ describe("rate limiter, IP extraction & daily spend cap guardrails", () => {
       const seventhGuest = await checkSpendCapPersistent("rotated-guest-7", cfg, now, clientIp);
       expect(seventhGuest.allowed).toBe(false);
       expect(seventhGuest.reasonEs).toContain("IP");
+    } finally {
+      chatSpendCap.reset();
+    }
+  });
+
+  it("isolates IP rate-limit buckets by scope and reserves spend cap atomically", async () => {
+    chatSpendCap.reset();
+    try {
+      const cfgChat = { windowMs: 60_000, maxRequestsPerGuest: 2, maxRequestsPerIp: 2, scope: "chat" };
+      const cfgTts = { windowMs: 60_000, maxRequestsPerGuest: 2, maxRequestsPerIp: 2, scope: "tts" };
+      const now = Date.UTC(2026, 10, 18, 13, 0, 0);
+
+      expect((await checkRateLimitPersistent("g-scope", "203.0.113.10", cfgChat, now)).allowed).toBe(true);
+      expect((await checkRateLimitPersistent("g-scope", "203.0.113.10", cfgChat, now)).allowed).toBe(true);
+      expect((await checkRateLimitPersistent("g-scope", "203.0.113.10", cfgChat, now)).allowed).toBe(false);
+      // Separate endpoint scope shares neither guest nor IP bucket
+      expect((await checkRateLimitPersistent("g-scope", "203.0.113.10", cfgTts, now)).allowed).toBe(true);
+
+      const spendCfg = {
+        dailyRequestCapPerGuest: 2,
+        dailyTokenCapPerGuest: 100_000,
+        dailySpendCapUsd: 5,
+        maxAgentSteps: 5,
+        maxOutputTokens: 2048,
+        estimatedCostPer1MTokensUsd: 1,
+      };
+      expect((await checkAndReserveSpendCapPersistent("g-atomic", spendCfg, now, "203.0.113.11")).allowed).toBe(true);
+      expect((await checkAndReserveSpendCapPersistent("g-atomic", spendCfg, now, "203.0.113.11")).allowed).toBe(true);
+      expect((await checkAndReserveSpendCapPersistent("g-atomic", spendCfg, now, "203.0.113.11")).allowed).toBe(false);
     } finally {
       chatSpendCap.reset();
     }

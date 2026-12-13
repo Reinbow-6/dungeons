@@ -59,7 +59,8 @@ export function CombatRibbon({
   const next = nextIdx === null ? null : (combat.combatants[nextIdx] ?? null);
   const activeKey = active?.actorId ?? active?.id ?? "";
   const nextKey = next?.actorId ?? next?.id ?? "";
-  const activeClickable = active?.kind === "pc" && Boolean(onSelectActor);
+  const activeClickable =
+    active?.kind === "pc" && !active.defeated && Boolean(onSelectActor);
   const activeTyping =
     active?.kind === "pc" && typingActorIds?.has(activeKey) === true;
   const nextTyping =

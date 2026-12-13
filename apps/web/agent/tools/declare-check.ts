@@ -80,6 +80,12 @@ export const declareCheckTool = tool({
         .describe(
           "Solo para purpose: 'attack'. Costo en economía de acciones (por defecto 'action'; usá 'bonus_action' para ataque con arma secundaria o 'reaction' para ataque de oportunidad).",
         ),
+      keepTurn: z
+        .boolean()
+        .optional()
+        .describe(
+          "Opcional para purpose: 'attack'. Pasá true si el PJ declaró además una Acción Adicional en el mismo turno.",
+        ),
       dc: z.number().int().min(5).max(40).optional(),
       dcRef: z
         .string()

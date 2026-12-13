@@ -9,7 +9,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { CombatStartToolOutput } from "@/agent/types";
-import type { DmToolRuntime } from "./runtime";
+import { commitToolEvent, type DmToolRuntime } from "./runtime";
 
 function slugifyAttackId(nameEs: string): string {
   return nameEs
@@ -159,7 +159,8 @@ export function createCombatStartTool(rt: DmToolRuntime) {
         return { ok: false, messageEs: res.messageEs };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
 
       const pendingManualInitiatives = Object.values(state.characters)
         .filter((c) => c.hp.current > 0 && c.rollAuthority === "player-declared")

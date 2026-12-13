@@ -3,7 +3,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { CombatNextTurnToolOutput } from "@/agent/types";
-import type { DmToolRuntime } from "./runtime";
+import { commitToolEvent, type DmToolRuntime } from "./runtime";
 
 export function createCombatNextTurnTool(rt: DmToolRuntime) {
   return tool({
@@ -26,7 +26,8 @@ export function createCombatNextTurnTool(rt: DmToolRuntime) {
         return { ok: false, messageEs: res.messageEs };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
 
       const roundNote = res.roundAdvanced ? ` (nueva Ronda ${res.round})` : "";
       const expiredNote =

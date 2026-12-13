@@ -1,6 +1,7 @@
 import type { GameEvent } from "@dungeons/rules";
 import { describe, expect, it } from "vitest";
 
+import { clearAllToasts, pushToast } from "@/components/ui/toaster";
 import { formatGameEventToast } from "@/lib/game/event-toast";
 
 function makeEvent(
@@ -86,5 +87,32 @@ describe("formatGameEventToast", () => {
     );
     expect(rb.description).toContain("#2");
     expect(rb.tone).toBe("amber");
+  });
+
+  it("deduplicates identical active toasts while allowing distinct event seqs", () => {
+    clearAllToasts();
+    try {
+      const t1 = formatGameEventToast(
+        makeEvent({
+          type: "CHECK_RESOLVED",
+          seq: 10,
+          payload: { skill: "perception", total: 15, dc: 12, success: true },
+        }),
+      );
+      const t2 = formatGameEventToast(
+        makeEvent({
+          type: "CHECK_RESOLVED",
+          seq: 11,
+          payload: { skill: "perception", total: 15, dc: 12, success: true },
+        }),
+      );
+      const id1 = pushToast(t1);
+      const id1Dup = pushToast({ ...t1 });
+      const id2 = pushToast(t2);
+      expect(id1Dup).toBe(id1);
+      expect(id2).not.toBe(id1);
+    } finally {
+      clearAllToasts();
+    }
   });
 });

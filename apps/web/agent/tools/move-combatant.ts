@@ -3,7 +3,7 @@ import { tool } from "ai";
 import { z } from "zod";
 
 import type { MoveCombatantToolOutput } from "@/agent/types";
-import type { DmToolRuntime } from "./runtime";
+import { commitToolEvent, type DmToolRuntime } from "./runtime";
 
 export function createMoveCombatantTool(rt: DmToolRuntime) {
   return tool({
@@ -51,7 +51,8 @@ export function createMoveCombatantTool(rt: DmToolRuntime) {
         };
       }
 
-      await rt.commitEvent(res.event, res.nextState);
+      const staleErr = await commitToolEvent(rt, res.event, res.nextState);
+      if (staleErr) return staleErr;
       const fromCoord = String(res.event.payload.fromCoord ?? "");
       const toCoord = String(res.event.payload.toCoord ?? input.coord.toUpperCase());
 

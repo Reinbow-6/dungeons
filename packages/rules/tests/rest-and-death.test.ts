@@ -5,9 +5,13 @@ import {
   createDefaultAuthority,
   reduceEvents,
   resolveCastSpell,
+  resolveCheck,
   resolveCombatAttack,
   resolveDeathSave,
   resolveHeal,
+  resolveInvestigate,
+  resolvePartyRest,
+  resolveSave,
   resolveTakeRest,
   rollbackToSeq,
   startCombat,
@@ -388,5 +392,91 @@ describe('5e-full 0 HP, death saves (resolveDeathSave) and deterministic healing
     expect(
       res.nextState.characters.pc_kael?.inventory.find((i) => i.itemId === 'potion-of-healing'),
     ).toBeUndefined();
+  });
+
+  it('rejects dead PCs (3 failures) as actors in resolveHeal, resolveCheck, resolveSave, and resolveInvestigate', () => {
+    const deadBase = makeFullState({
+      hp: { current: 0, max: 11, temp: 0 },
+      conditions: ['unconscious'],
+      exhaustionLevel: 0,
+      deathSaves: { successes: 0, failures: 3, stable: false },
+    });
+    const livingAlly: Character = {
+      ...deadBase.characters.pc_kael!,
+      id: 'pc_brenna',
+      name: 'Brenna',
+      hp: { current: 5, max: 12, temp: 0 },
+      conditions: [],
+      deathSaves: { successes: 0, failures: 0, stable: false },
+    };
+    const state: GameState = {
+      ...deadBase,
+      characters: {
+        ...deadBase.characters,
+        pc_brenna: livingAlly,
+      },
+    };
+
+    const healRes = resolveHeal(
+      state,
+      {
+        sceneId: state.sceneId,
+        actorId: 'pc_kael',
+        targetId: 'pc_brenna',
+        source: 'potion',
+        reason: 'Intento imposible',
+      },
+      makeFixedCtx([2, 3]),
+    );
+    expect(healRes.ok).toBe(false);
+    if (!healRes.ok) expect(healRes.code).toBe('ALREADY_DEAD');
+
+    const checkRes = resolveCheck(
+      state,
+      { sceneId: state.sceneId, actorId: 'pc_kael', skill: 'perception', dc: 10 },
+      makeFixedCtx([12]),
+    );
+    expect(checkRes.ok).toBe(false);
+    if (!checkRes.ok) expect(checkRes.code).toBe('ALREADY_DEAD');
+
+    const saveRes = resolveSave(
+      state,
+      { sceneId: state.sceneId, actorId: 'pc_kael', ability: 'dex', dc: 12 },
+      makeFixedCtx([12]),
+    );
+    expect(saveRes.ok).toBe(false);
+    if (!saveRes.ok) expect(saveRes.code).toBe('ALREADY_DEAD');
+
+    const invRes = resolveInvestigate(
+      state,
+      { sceneId: state.sceneId, actorId: 'pc_kael', skill: 'investigation' },
+      makeFixedCtx([12]),
+    );
+    expect(invRes.ok).toBe(false);
+    if (!invRes.ok) expect(invRes.code).toBe('ALREADY_DEAD');
+  });
+
+  it('rejects resolvePartyRest short rest when a living Manual PC would spend Hit Dice', () => {
+    const base = createAguasQuietasInitialState({ hybrid: true, ruleset: '5e-full' });
+    const injuredManual = {
+      ...base.characters.pc_kael!,
+      hp: { current: 5, max: 11, temp: 0 },
+    };
+    const state: GameState = {
+      ...base,
+      characters: {
+        ...base.characters,
+        pc_kael: injuredManual,
+      },
+    };
+    const res = resolvePartyRest(
+      state,
+      { sceneId: state.sceneId, restType: 'short' },
+      makeFixedCtx([6]),
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.code).toBe('WRONG_MODE');
+    }
   });
 });

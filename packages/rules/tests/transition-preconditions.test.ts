@@ -3,6 +3,7 @@ import {
   createAguasQuietasInitialState,
   createRng,
   resolveInvestigate,
+  startCombat,
   transitionScene,
   type GameState,
 } from '../src/index.js';
@@ -140,5 +141,51 @@ describe('precondiciones de transición (P0)', () => {
       makeCtx(),
     );
     expect(allowed.ok).toBe(true);
+  });
+
+  it('rejects scene transitions while combat is active (IN_COMBAT)', () => {
+    const base = createAguasQuietasInitialState({ hybrid: false });
+    const ctx = makeCtx();
+    const started = startCombat(
+      base,
+      {
+        sceneId: base.sceneId,
+        enemies: [
+          {
+            id: 'necrofago_1',
+            name: 'Necrófago',
+            creatureId: 'necrofago_de_rio',
+            hp: 10,
+            ac: 12,
+            speed: 30,
+            dexMod: 1,
+            attacks: [
+              {
+                id: 'garras',
+                nameEs: 'Garras',
+                attackBonus: 3,
+                damageDice: '1d6+1',
+                damageType: 'slashing',
+              },
+            ],
+            vulnerabilities: [],
+            immunities: [],
+          },
+        ],
+      },
+      ctx,
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const blocked = transitionScene(
+      started.nextState,
+      { targetSceneId: 'escena_03_parlamento', reason: 'Huir sin cerrar combate' },
+      ctx,
+    );
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.code).toBe('IN_COMBAT');
+    }
   });
 });

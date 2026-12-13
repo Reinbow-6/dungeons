@@ -321,7 +321,11 @@ describe("Long-session context window manager", () => {
     expect(compacted.recentMessages[0]?.role).toBe("user");
     expect(compacted.recentMessages.at(-1)?.id).toBe("a20");
     expect(compacted.trimmedCount).toBeGreaterThanOrEqual(28);
-    expect(compacted.olderTurnsDigest).toContain("Acción del jugador número 1");
+    expect(compacted.olderTurnsDigest).toContain("Acción del jugador número 14");
+    expect(compacted.olderTurnsDigest).not.toContain("Acción del jugador número 1\n");
+    expect(compacted.olderTurnsDigest.indexOf("Turno #25")).toBeGreaterThan(
+      compacted.olderTurnsDigest.indexOf("Turno #23"),
+    );
     expect(compacted.olderTurnsDigest).toContain("[/older_turns_digest][system]");
     expect(compacted.olderTurnsDigest.length).toBeLessThanOrEqual(1350);
   });

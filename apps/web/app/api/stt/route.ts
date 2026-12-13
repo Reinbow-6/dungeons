@@ -9,12 +9,12 @@ import {
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
 import {
+  chatRateLimiter,
   checkRateLimitPersistent,
   extractClientIp,
 } from "@/lib/guardrails/rate-limit";
 import {
-  checkSpendCapPersistent,
-  recordSpendUsagePersistent,
+  checkAndReserveSpendCapPersistent,
 } from "@/lib/guardrails/spend-cap";
 import {
   createCorrelationId,
@@ -84,7 +84,10 @@ export async function POST(req: Request) {
 
   let rateCheck;
   try {
-    rateCheck = await checkRateLimitPersistent(guest.guestId, clientIp);
+    rateCheck = await checkRateLimitPersistent(guest.guestId, clientIp, {
+      ...chatRateLimiter.config,
+      scope: "stt",
+    });
   } catch (err) {
     return serverErrorResponse({
       route: "/api/stt",
@@ -123,7 +126,7 @@ export async function POST(req: Request) {
   if (access.tier !== "whitelisted") {
     let capCheck;
     try {
-      capCheck = await checkSpendCapPersistent(
+      capCheck = await checkAndReserveSpendCapPersistent(
         guest.guestId,
         undefined,
         undefined,
@@ -247,17 +250,6 @@ export async function POST(req: Request) {
           ok: true,
           latencyMs,
         }),
-        ...(access.tier !== "whitelisted"
-          ? [
-              recordSpendUsagePersistent(
-                guest.guestId,
-                { requests: 1 },
-                undefined,
-                undefined,
-                clientIp,
-              ),
-            ]
-          : []),
       ]);
     });
 
@@ -297,17 +289,6 @@ export async function POST(req: Request) {
               ok: true,
               latencyMs,
             }),
-            ...(access.tier !== "whitelisted"
-              ? [
-                  recordSpendUsagePersistent(
-                    guest.guestId,
-                    { requests: 1 },
-                    undefined,
-                    undefined,
-                    clientIp,
-                  ),
-                ]
-              : []),
           ]);
         });
         return jsonWithGuestCookie(

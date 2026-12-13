@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
 import { getDb, isDbConfigured } from "@/lib/db/client";
 import { guestUsage } from "@/lib/db/schema";
@@ -114,6 +114,8 @@ function evaluateLimits(
   return { allowed: true, usage: { ...usage } };
 }
 
+const MAX_SPEND_ENTRIES = 5_000;
+
 export function createSpendCapGuard(
   config: SpendCapConfig = getSpendCapConfigFromEnv(),
 ) {
@@ -123,6 +125,18 @@ export function createSpendCapGuard(
     const dayKey = utcDayKey(now);
     const current = usageByGuest.get(guestId);
     if (!current || current.dayKey !== dayKey) {
+      if (!usageByGuest.has(guestId) && usageByGuest.size >= MAX_SPEND_ENTRIES) {
+        for (const [k, entry] of usageByGuest) {
+          if (entry.dayKey !== dayKey) {
+            usageByGuest.delete(k);
+          }
+        }
+        while (usageByGuest.size >= MAX_SPEND_ENTRIES) {
+          const oldest = usageByGuest.keys().next().value;
+          if (oldest === undefined) break;
+          usageByGuest.delete(oldest);
+        }
+      }
       const fresh: UsageEntry = { dayKey, requests: 0, tokens: 0, costUsd: 0 };
       usageByGuest.set(guestId, fresh);
       return fresh;
@@ -228,6 +242,142 @@ export async function checkSpendCapPersistent(
     };
   }
   return guestResult;
+}
+
+class SpendCapExceededError extends Error {
+  constructor(readonly result: SpendCapCheckResult) {
+    super(result.reasonEs ?? "Spend cap reached");
+  }
+}
+
+/**
+ * Atomically checks and reserves 1 request against daily `guest_usage` caps
+ * inside a Postgres transaction (or atomic in-memory update) so parallel
+ * requests cannot bypass `dailyRequestCapPerGuest`.
+ */
+export async function checkAndReserveSpendCapPersistent(
+  guestId: string,
+  config: SpendCapConfig = chatSpendCap.config,
+  now: number = Date.now(),
+  clientIp?: string,
+): Promise<SpendCapCheckResult> {
+  const ipKey = buildIpUsageKey(clientIp);
+  const ipConfig = ipKey ? buildIpCapConfig(config) : null;
+
+  if (!isDbConfigured()) {
+    const guestResult = chatSpendCap.checkLimit(guestId, now, config);
+    if (!guestResult.allowed) return guestResult;
+    if (ipKey && ipConfig) {
+      const ipResult = chatSpendCap.checkLimit(ipKey, now, ipConfig);
+      if (!ipResult.allowed) {
+        return {
+          ...ipResult,
+          reasonEs:
+            "Límite diario de uso alcanzado para esta red o dirección IP.",
+        };
+      }
+    }
+    const updatedGuest = chatSpendCap.recordUsage(
+      guestId,
+      { requests: 1, totalTokens: 0 },
+      now,
+    );
+    if (ipKey) {
+      chatSpendCap.recordUsage(ipKey, { requests: 1, totalTokens: 0 }, now);
+    }
+    return { allowed: true, usage: updatedGuest };
+  }
+
+  const dayKey = utcDayKey(now);
+  const db = getDb();
+
+  const reserveOne = async (
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    key: string,
+    keyConfig: SpendCapConfig,
+    isIp: boolean,
+  ): Promise<UsageEntry> => {
+    const maxCostMicros = Math.round(keyConfig.dailySpendCapUsd * 1_000_000);
+    await tx
+      .insert(guestUsage)
+      .values({
+        guestId: key,
+        dayKey,
+        requestCount: 0,
+        estimatedTokens: 0,
+        estimatedCostMicros: 0,
+      })
+      .onConflictDoNothing({
+        target: [guestUsage.guestId, guestUsage.dayKey],
+      });
+
+    const [updated] = await tx
+      .update(guestUsage)
+      .set({
+        requestCount: sql`${guestUsage.requestCount} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(guestUsage.guestId, key),
+          eq(guestUsage.dayKey, dayKey),
+          lt(guestUsage.requestCount, keyConfig.dailyRequestCapPerGuest),
+          lt(guestUsage.estimatedTokens, keyConfig.dailyTokenCapPerGuest),
+          lt(guestUsage.estimatedCostMicros, maxCostMicros),
+        ),
+      )
+      .returning();
+
+    if (updated) {
+      return {
+        dayKey,
+        requests: updated.requestCount,
+        tokens: updated.estimatedTokens,
+        costUsd: updated.estimatedCostMicros / 1_000_000,
+      };
+    }
+
+    const [existing] = await tx
+      .select()
+      .from(guestUsage)
+      .where(and(eq(guestUsage.guestId, key), eq(guestUsage.dayKey, dayKey)))
+      .limit(1);
+    const currentUsage: UsageEntry = existing
+      ? {
+          dayKey,
+          requests: existing.requestCount,
+          tokens: existing.estimatedTokens,
+          costUsd: existing.estimatedCostMicros / 1_000_000,
+        }
+      : { dayKey, requests: 0, tokens: 0, costUsd: 0 };
+
+    const evaluated = evaluateLimits(currentUsage, keyConfig);
+    const blocked: SpendCapCheckResult = {
+      allowed: false,
+      usage: currentUsage,
+      reasonEs: isIp
+        ? "Límite diario de uso alcanzado para esta red o dirección IP."
+        : (evaluated.reasonEs ??
+          `Límite diario de uso alcanzado para esta sesión.`),
+    };
+    throw new SpendCapExceededError(blocked);
+  };
+
+  try {
+    const usage = await db.transaction(async (tx) => {
+      const guestEntry = await reserveOne(tx, guestId, config, false);
+      if (ipKey && ipConfig) {
+        await reserveOne(tx, ipKey, ipConfig, true);
+      }
+      return guestEntry;
+    });
+    return { allowed: true, usage };
+  } catch (err) {
+    if (err instanceof SpendCapExceededError) {
+      return err.result;
+    }
+    throw err;
+  }
 }
 
 /**

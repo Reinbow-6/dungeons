@@ -358,3 +358,53 @@ export function hasFailedResolutionInParts(
     return out.ok === false;
   });
 }
+
+export function shouldAutoSendInteractiveTurn(
+  messages: readonly ChatUIMessage[],
+): boolean {
+  const last = messages.at(-1);
+  if (!last || last.role !== "assistant") {
+    return false;
+  }
+
+  const hasPendingInteractiveTool = last.parts.some(
+    (part) =>
+      (part.type === "tool-declare_check" || part.type === "tool-ask_user") &&
+      (part.state === "input-streaming" || part.state === "input-available"),
+  );
+  if (hasPendingInteractiveTool) {
+    return false;
+  }
+
+  let lastStepStart = -1;
+  for (let i = last.parts.length - 1; i >= 0; i -= 1) {
+    if (last.parts[i]?.type === "step-start") {
+      lastStepStart = i;
+      break;
+    }
+  }
+  const lastStepParts =
+    lastStepStart >= 0 ? last.parts.slice(lastStepStart + 1) : last.parts;
+
+  const hasCancelledDeclareCheck = lastStepParts.some(
+    (part) =>
+      part.type === "tool-declare_check" &&
+      part.state === "output-available" &&
+      Boolean(part.output?.cancelled),
+  );
+  if (hasCancelledDeclareCheck) {
+    return false;
+  }
+
+  if (lastStepParts.some((part) => part.type === "tool-suggest_actions")) {
+    return false;
+  }
+
+  return lastStepParts.some(
+    (part) =>
+      (part.type === "tool-declare_check" &&
+        part.state === "output-available" &&
+        !part.output?.cancelled) ||
+      (part.type === "tool-ask_user" && part.state === "output-available"),
+  );
+}
