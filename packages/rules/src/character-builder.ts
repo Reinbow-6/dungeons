@@ -82,6 +82,8 @@ export interface SpeciesSpec {
   bonusSkills: readonly Skill[];
   summaryEs: string;
   traits: readonly SpeciesTraitSpec[];
+  /** Oculta variantes/sub-especies heredadas del creador SRD 5.2.1 preservando compatibilidad. */
+  legacy?: boolean;
 }
 
 /**
@@ -120,6 +122,7 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
     hpBonusPerLevel: 0,
     resistances: [],
     bonusSkills: ['perception'],
+    legacy: true,
     summaryEs: 'Ágil explorador silvestre con 10,5 m de velocidad y Visión en la oscuridad.',
     traits: [
       {
@@ -141,6 +144,66 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
       },
     ],
   },
+  elf: {
+    id: 'elf',
+    nameEs: 'Elfo',
+    sizeEs: 'Mediano',
+    speed: 30,
+    hpBonusPerLevel: 0,
+    resistances: [],
+    bonusSkills: ['perception'],
+    summaryEs: 'Linaje feérico, sentidos agudos, Visión en la oscuridad y truco innato.',
+    traits: [
+      {
+        id: 'darkvision_60',
+        nameEs: 'Visión en la oscuridad (18 m)',
+        descriptionEs:
+          'Ves en penumbra y oscuridad hasta 18 m.',
+      },
+      {
+        id: 'fey_ancestry',
+        nameEs: 'Linaje feérico',
+        descriptionEs:
+          'Ventaja en salvaciones contra ser Hechizado y la magia no puede dormirte.',
+      },
+      {
+        id: 'high_elf_cantrip',
+        nameEs: 'Linaje élfico',
+        descriptionEs:
+          'Conocés un truco mágico innato (Descarga de fuego / Prestidigitación / Luz).',
+      },
+    ],
+  },
+  dwarf: {
+    id: 'dwarf',
+    nameEs: 'Enano',
+    sizeEs: 'Mediano',
+    speed: 30,
+    hpBonusPerLevel: 1,
+    resistances: ['poison'],
+    bonusSkills: [],
+    summaryEs: 'Resistencia al veneno, Visión en la oscuridad (36 m) y +1 PG máximo por nivel.',
+    traits: [
+      {
+        id: 'dwarven_resilience',
+        nameEs: 'Resistencia enana',
+        descriptionEs:
+          'Tenés resistencia al daño de veneno y ventaja en salvaciones contra Envenenado.',
+      },
+      {
+        id: 'dwarven_toughness',
+        nameEs: 'Robustez enana',
+        descriptionEs:
+          'Tu máximo de Puntos de Golpe aumenta en 1 y vuelve a aumentar en +1 cada nivel.',
+      },
+      {
+        id: 'darkvision_120',
+        nameEs: 'Visión en la oscuridad (36 m)',
+        descriptionEs:
+          'Ves en la oscuridad subterránea hasta 36 m.',
+      },
+    ],
+  },
   high_elf: {
     id: 'high_elf',
     nameEs: 'Alto Elfo',
@@ -149,6 +212,7 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
     hpBonusPerLevel: 0,
     resistances: [],
     bonusSkills: ['perception'],
+    legacy: true,
     summaryEs: 'Estudioso de linaje arcano con truco innato y sentidos agudos.',
     traits: [
       {
@@ -173,12 +237,13 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
   },
   hill_dwarf: {
     id: 'hill_dwarf',
-    nameEs: 'Enano de las Colinas',
+    nameEs: 'Enano',
     sizeEs: 'Mediano',
     speed: 30,
     hpBonusPerLevel: 1,
     resistances: ['poison'],
     bonusSkills: [],
+    legacy: true,
     summaryEs: 'Resistencia al veneno, Visión en la oscuridad y +1 PG máximo por nivel.',
     traits: [
       {
@@ -209,6 +274,7 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
     hpBonusPerLevel: 0,
     resistances: [],
     bonusSkills: ['persuasion'],
+    legacy: true,
     summaryEs: 'Diplomático versátil entre dos mundos con Linaje feérico.',
     traits: [
       {
@@ -394,6 +460,10 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
     ],
   },
 };
+
+export const PLAYABLE_SPECIES_SPECS: readonly SpeciesSpec[] = Object.values(
+  SPECIES_SPECS,
+).filter((s) => !s.legacy);
 
 export interface BackgroundSpec {
   id: string;
@@ -1327,7 +1397,7 @@ export function buildCustomCharacter(
         ]
     : [];
   const racialSpells: string[] = [
-    ...(input.speciesId === 'high_elf'
+    ...(input.speciesId === 'elf' || input.speciesId === 'high_elf'
       ? [input.highElfCantrip ?? 'fire-bolt']
       : []),
     ...(input.speciesId === 'tiefling' ? ['thaumaturgy'] : []),
@@ -1341,7 +1411,7 @@ export function buildCustomCharacter(
     mergedSpellList.length > 0 ? Array.from(new Set(mergedSpellList)) : undefined;
   const effectiveSpellcastingAbility: Ability | undefined =
     classSpec.spellcastingAbility ??
-    (input.speciesId === 'high_elf'
+    (input.speciesId === 'elf' || input.speciesId === 'high_elf'
       ? 'int'
       : input.speciesId === 'tiefling'
         ? 'cha'

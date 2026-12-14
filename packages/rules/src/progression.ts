@@ -480,7 +480,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
           id: 'roving',
           nameEs: 'Paso errante',
           descriptionEs:
-            'Tu velocidad aumenta en +10 pies y ganás velocidad de trepar y nadar.',
+            'Tu velocidad aumenta en +3 m y ganás velocidad de trepar y nadar.',
         },
       ],
       14: [
@@ -973,7 +973,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
           id: 'fast_movement',
           nameEs: 'Movimiento rápido',
           descriptionEs:
-            'Tu velocidad aumenta en +10 pies mientras no lleves armadura pesada.',
+            'Tu velocidad aumenta en +3 m mientras no lleves armadura pesada.',
         },
       ],
     },
@@ -1128,7 +1128,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
           id: 'unarmored_movement',
           nameEs: 'Movimiento sin armadura',
           descriptionEs:
-            'Tu velocidad aumenta en +10 pies sin armadura ni escudo (escala con el nivel).',
+            'Tu velocidad aumenta en +3 m sin armadura ni escudo (escala con el nivel).',
         },
         {
           id: 'uncanny_metabolism',
@@ -1284,7 +1284,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
           id: 'aura_of_protection',
           nameEs: 'Aura de protección',
           descriptionEs:
-            'Vos y aliados a 10 pies suman tu modificador de Carisma a las salvaciones.',
+            'Vos y aliados a 3 m suman tu modificador de Carisma a las salvaciones.',
         },
       ],
     },
@@ -1530,9 +1530,9 @@ export const SRD_FEATS_521: Record<SrdFeatId, SrdFeatSpec> = {
     nameEs: 'Atleta',
     category: 'general',
     abilityChoices: ['str', 'dex'],
-    summaryEs: '+1 FUE/DES, levantarte de Derribado cuesta solo 5 pies.',
+    summaryEs: '+1 FUE/DES, levantarte de Derribado cuesta solo 1,5 m.',
     descriptionEs:
-      'Aumentás FUE o DES en +1 (máx. 20), obtenés velocidad de trepar igual a tu velocidad y levantarte del estado Derribado solo consume 5 pies de movimiento.',
+      'Aumentás FUE o DES en +1 (máx. 20), obtenés velocidad de trepar igual a tu velocidad y levantarte del estado Derribado solo consume 1,5 m de movimiento.',
   },
 };
 
@@ -2107,6 +2107,7 @@ export function resolveLevelUp(
       : 0;
 
   const hasDwarvenToughness =
+    actor.speciesId === 'dwarf' ||
     actor.speciesId === 'hill_dwarf' ||
     (actor.features ?? []).some((f) => f.id === 'dwarven_toughness');
   const speciesHpBonus = hasDwarvenToughness ? 1 : 0;

@@ -8,6 +8,7 @@ import {
   createAguasQuietasInitialState,
   createRng,
   getCheckModifier,
+  PLAYABLE_SPECIES_SPECS,
   resolveAwardXp,
   resolveLevelUp,
   resolveTakeRest,
@@ -21,9 +22,23 @@ import {
 } from '../src/index.js';
 
 describe('SRD 5.2.1 Character Builder & Catalogs', () => {
-  it('exposes SRD 5.2.1 species, backgrounds, standard array, and all 12 SRD 5.2.1 classes', () => {
+  it('exposes 9 playable SRD 5.2.1 species without sub-species, backgrounds, standard array, and all 12 SRD 5.2.1 classes', () => {
+    expect(PLAYABLE_SPECIES_SPECS.map((s) => s.id).sort()).toEqual([
+      'dragonborn',
+      'dwarf',
+      'elf',
+      'gnome',
+      'goliath',
+      'halfling',
+      'human',
+      'orc',
+      'tiefling',
+    ]);
+    expect(SPECIES_SPECS.dwarf.nameEs).toBe('Enano');
     expect(Object.keys(SPECIES_SPECS).sort()).toEqual([
       'dragonborn',
+      'dwarf',
+      'elf',
       'gnome',
       'goliath',
       'half_elf',

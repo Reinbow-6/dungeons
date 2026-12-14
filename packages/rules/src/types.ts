@@ -246,16 +246,19 @@ export type CharacterClassId = z.infer<typeof CharacterClassIdSchema>;
 
 export const CharacterSpeciesIdSchema = z.enum([
   'human',
-  'wood_elf',
-  'high_elf',
-  'hill_dwarf',
-  'half_elf',
+  'elf',
+  'dwarf',
   'halfling',
   'dragonborn',
   'tiefling',
   'gnome',
   'goliath',
   'orc',
+  // Sub-especies / linajes 5.1 heredados solo para retrocompatibilidad con partidas/presets guardados:
+  'wood_elf',
+  'high_elf',
+  'hill_dwarf',
+  'half_elf',
 ]);
 export type CharacterSpeciesId = z.infer<typeof CharacterSpeciesIdSchema>;
 

@@ -15,6 +15,7 @@ import {
   isWeaponProficientForClass,
   POINT_BUY_BUDGET,
   POINT_BUY_COSTS,
+  PLAYABLE_SPECIES_SPECS,
   SPECIES_SPECS,
   STANDARD_ARMORS,
   STANDARD_ARRAY,
@@ -692,7 +693,9 @@ function CharacterCreatorContent({
         ? { fightingStyleId, weaponMasteries }
         : {}),
       ...(classId === "cleric" ? { divineOrder } : {}),
-      ...(speciesId === "high_elf" ? { highElfCantrip } : {}),
+      ...(speciesId === "elf" || speciesId === "high_elf"
+        ? { highElfCantrip }
+        : {}),
     };
     return base;
   }, [
@@ -1112,18 +1115,18 @@ function CharacterCreatorContent({
                 )}
               </section>
 
-              {/* Species Selector (8 species) */}
+              {/* Species Selector (SRD 5.2.1) */}
               <section className="rounded-none border border-border bg-card/70 p-3.5">
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Especie SRD 5.2.1 (8 disponibles)
+                    Especie SRD 5.2.1 ({PLAYABLE_SPECIES_SPECS.length} disponibles)
                   </h3>
                   <span className="font-mono text-[10px] text-muted-foreground">
                     {speciesSpec.nameEs} · {formatFeetAsMeters(speciesSpec.speed)}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {Object.values(SPECIES_SPECS).map((sp) => {
+                  {PLAYABLE_SPECIES_SPECS.map((sp) => {
                     const selected = sp.id === speciesId;
                     return (
                       <button
@@ -1142,7 +1145,7 @@ function CharacterCreatorContent({
                             {sp.nameEs}
                           </span>
                           <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                            {sp.sizeEs} · {sp.speed} ft
+                            {sp.sizeEs} · {formatFeetAsMeters(sp.speed)}
                           </span>
                         </div>
                         <p className="text-[11px] leading-snug text-muted-foreground">
@@ -2001,8 +2004,8 @@ function CharacterCreatorContent({
                   </div>
                 )}
 
-                {/* High Elf Racial Cantrip */}
-                {speciesId === "high_elf" && (
+                {/* Elf Racial Cantrip */}
+                {(speciesId === "elf" || speciesId === "high_elf") && (
                   <div className="mt-3 border-t border-border pt-3">
                     <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                       Magia élfica · Truco racial (INT)

@@ -241,9 +241,9 @@ export const WEAPON_MASTERY_DESCRIPTIONS_ES: Record<WeaponMasteryProperty, strin
     cleave: 'Al impactar, tu próximo ataque del turno puede ir contra otra criatura sin modificador de daño.',
     graze: 'Si fallás, igual hacés daño igual a tu modificador de habilidad.',
     nick: 'El ataque extra de dos armas no gasta tu Acción Adicional (1/turno).',
-    push: 'Al impactar, empujás al objetivo 10 pies (2 casillas).',
+    push: 'Al impactar, empujás al objetivo 3 m (2 casillas).',
     sap: 'Al impactar, el objetivo tiene desventaja en su próximo ataque.',
-    slow: 'Al impactar, el objetivo pierde 10 pies de velocidad.',
+    slow: 'Al impactar, el objetivo pierde 3 m de velocidad.',
     topple: 'Al impactar, el objetivo hace una salvación de CON (CD 8 + mod. + competencia) o queda derribado.',
     vex: 'Al impactar, tenés ventaja en tu próximo ataque del turno.',
   };
@@ -1460,7 +1460,7 @@ export function resolveCombatAttack(
         labelEs,
         detailEs:
           pushedFeet > 0
-            ? 'empujado 10 pies (2 casillas)'
+            ? 'empujado 3 m (2 casillas)'
             : 'sin coordenadas en la grilla: el empuje queda en la narración',
         targetId: masteryTargetId,
         pushedFeet,
@@ -1522,7 +1522,7 @@ export function resolveCombatAttack(
       masteryOutcome = {
         property: masteryProperty,
         labelEs,
-        detailEs: '−10 pies de velocidad',
+        detailEs: '−3 m de velocidad',
         targetId: masteryTargetId,
       };
     } else if (masteryProperty === 'vex') {

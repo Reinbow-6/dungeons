@@ -110,7 +110,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '1d8',
     damageType: 'cold',
     cantripScales: true,
-    summaryEs: 'Ataque mágico a distancia de frío (-10 pies de velocidad hasta tu próximo turno).',
+    summaryEs: 'Ataque mágico a distancia de frío (-3 m de velocidad hasta tu próximo turno).',
   },
   'chill-touch': {
     id: 'chill-touch',
@@ -246,7 +246,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '2d8',
     upcastDicePerLevel: '1d8',
     damageType: 'thunder',
-    summaryEs: 'Onda de choque (salvación de CON mitad; empuja 10 pies si falla).',
+    summaryEs: 'Onda de choque (salvación de CON mitad; empuja 3 m si falla).',
   },
   'inflict-wounds': {
     id: 'inflict-wounds',
@@ -309,7 +309,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     kind: 'utility',
     castingAction: 'bonus_action',
     concentration: true,
-    summaryEs: 'Concentración: +2 a la CA de una criatura a 60 pies.',
+    summaryEs: 'Concentración: +2 a la CA de una criatura a 18 m.',
   },
   shield: {
     id: 'shield',
@@ -363,7 +363,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: true,
     appliedConditionOnFail: 'restrained',
     summaryEs:
-      'Concentración (salvación de FUE): raíces y maleza apresan a las criaturas en un cuadrado de 20 pies.',
+      'Concentración (salvación de FUE): raíces y maleza apresan a las criaturas en un cuadrado de 6 m.',
   },
   hex: {
     id: 'hex',
@@ -413,7 +413,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: true,
     ritual: true,
     summaryEs:
-      'Concentración / Ritual: percibís auras mágicas y sus escuelas a 30 pies durante 10 minutos.',
+      'Concentración / Ritual: percibís auras mágicas y sus escuelas a 9 m durante 10 minutos.',
   },
   'scorching-ray': {
     id: 'scorching-ray',

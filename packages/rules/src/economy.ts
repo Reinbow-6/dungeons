@@ -247,14 +247,14 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
     nameEs: 'Arco corto',
     category: 'weapon',
     goldPrice: 25,
-    descriptionEs: 'Arma a distancia (1d6 perforante, 80/320 pies).',
+    descriptionEs: 'Arma a distancia (1d6 perforante, 24/96 m).',
   },
   longbow: {
     id: 'longbow',
     nameEs: 'Arco largo',
     category: 'weapon',
     goldPrice: 50,
-    descriptionEs: 'Arma marcial a distancia pesada (1d8 perforante, 150/600 pies).',
+    descriptionEs: 'Arma marcial a distancia pesada (1d8 perforante, 45/180 m).',
   },
   'light-crossbow': {
     id: 'light-crossbow',
@@ -275,7 +275,7 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
     nameEs: 'Antorcha',
     category: 'gear',
     goldPrice: normalizeGoldPrice(0.01), // 1 cp -> 1 po
-    descriptionEs: 'Ilumina 20 pies con luz brillante durante 1 hora (1d4 fuego).',
+    descriptionEs: 'Ilumina 6 m con luz brillante durante 1 hora (1d4 fuego).',
   },
   // Armors & Shield
   padded: {
@@ -372,10 +372,10 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
   },
   'rope-hempen': {
     id: 'rope-hempen',
-    nameEs: 'Cuerda de cáñamo (50 pies)',
+    nameEs: 'Cuerda de cáñamo (15 m)',
     category: 'gear',
     goldPrice: 1,
-    descriptionEs: 'Cuerda resistente de 50 pies.',
+    descriptionEs: 'Cuerda resistente de 15 m.',
   },
   'arrows-20': {
     id: 'arrows-20',
@@ -1204,7 +1204,7 @@ export function resolveEquipItem(
       const armorSpec = STANDARD_ARMORS[normalizedId];
       if (input.equipped) {
         if (armorSpec.minStr !== null && actor.abilities.str < armorSpec.minStr) {
-          strRequirementWarningEs = `${armorSpec.nameEs} requiere FUE ${armorSpec.minStr}; ${actor.name} tiene FUE ${actor.abilities.str} (su velocidad se reduce en 10 pies según SRD 5.2.1).`;
+          strRequirementWarningEs = `${armorSpec.nameEs} requiere FUE ${armorSpec.minStr}; ${actor.name} tiene FUE ${actor.abilities.str} (su velocidad se reduce en 3 m según SRD 5.2.1).`;
         }
         if (currentArmorId && currentArmorId !== normalizedId) {
           const prevItem = actor.inventory.find(

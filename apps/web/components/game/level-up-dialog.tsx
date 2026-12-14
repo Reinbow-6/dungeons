@@ -315,6 +315,7 @@ function LevelUpContent({
       ? 2
       : 0;
   const hasDwarvenToughness =
+    character.speciesId === "dwarf" ||
     character.speciesId === "hill_dwarf" ||
     existingFeatureIds.has("dwarven_toughness");
   const speciesHpBonus = hasDwarvenToughness ? 1 : 0;
