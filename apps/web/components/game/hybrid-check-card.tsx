@@ -218,13 +218,17 @@ export function HybridCheckCard({
     [actor, purpose],
   )
   const cancelTriggeredRef = React.useRef(false)
+  const submittingRef = React.useRef(false)
   const onCancelRef = React.useRef(onCancel)
   React.useEffect(() => {
     onCancelRef.current = onCancel
   }, [onCancel])
 
+  const hasOnCancel = Boolean(onCancel)
+  const isReadOnlySpectator = Boolean(readOnlyReasonEs && !hostOverrideUnlocked)
+
   React.useEffect(() => {
-    if (verifiedCheck || cancelling || !onCancel) return
+    if (verifiedCheck || cancelling || !hasOnCancel || isReadOnlySpectator) return
     const tickId = window.setInterval(() => {
       setRemainingSeconds((prev) => (prev > 1 ? prev - 1 : 0))
     }, 1000)
@@ -238,7 +242,7 @@ export function HybridCheckCard({
       window.clearInterval(tickId)
       window.clearTimeout(timeoutId)
     }
-  }, [cancelling, onCancel, timeoutMs, verifiedCheck])
+  }, [cancelling, hasOnCancel, isReadOnlySpectator, timeoutMs, verifiedCheck])
 
   async function handleManualCancel() {
     if (
@@ -303,7 +307,7 @@ export function HybridCheckCard({
   }
 
   async function submitDieResults(dieResults: number[]) {
-    if (submitting || verifiedCheck) return
+    if (submittingRef.current || submitting || verifiedCheck) return
 
     let bonusDieRoll: number | undefined
     if (bonusDieInput.trim() !== "") {
@@ -317,6 +321,7 @@ export function HybridCheckCard({
       bonusDieRoll = parsedBonus
     }
 
+    submittingRef.current = true
     setErrorMsg(null)
     setExpectedRange(null)
     setSubmitting(true)
@@ -470,6 +475,7 @@ export function HybridCheckCard({
         tone: "rose",
       })
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
       if (!resolvedAndContinuing) {
         onSubmittingChange?.(false)

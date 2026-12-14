@@ -1247,26 +1247,6 @@ function truncateEs(text: string, max: number): string {
   return `${clean.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 }
 
-function levenshtein(a: string, b: string): number {
-  if (a === b) return 0;
-  if (a.length === 0) return b.length;
-  if (b.length === 0) return a.length;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    const curr = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(
-        (curr[j - 1] ?? 0) + 1,
-        (prev[j] ?? 0) + 1,
-        (prev[j - 1] ?? 0) + cost,
-      );
-    }
-    prev = curr;
-  }
-  return prev[b.length] ?? 0;
-}
-
 function buildLookupHint(
   rawQuery: string,
   campaignCreatures: readonly AdventureCreature[],
@@ -1275,8 +1255,8 @@ function buildLookupHint(
   let best: { index: string; nameEs: string; dist: number } | null = null;
   const consider = (index: string, nameEs: string) => {
     const dist = Math.min(
-      levenshtein(q, normalizeSearchText(index)),
-      levenshtein(q, normalizeSearchText(nameEs)),
+      levenshteinDistance(q, normalizeSearchText(index)),
+      levenshteinDistance(q, normalizeSearchText(nameEs)),
     );
     if (!best || dist < best.dist) best = { index, nameEs, dist };
   };

@@ -59,7 +59,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, formatFeetAsMeters } from "@/lib/utils";
 
 type WizardStep = 1 | 2 | 3;
 type BonusPattern = "two-one" | "one-one-one";
@@ -1119,7 +1119,7 @@ function CharacterCreatorContent({
                     Especie SRD 5.2.1 (8 disponibles)
                   </h3>
                   <span className="font-mono text-[10px] text-muted-foreground">
-                    {speciesSpec.nameEs} · {speciesSpec.speed} pies
+                    {speciesSpec.nameEs} · {formatFeetAsMeters(speciesSpec.speed)}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1281,7 +1281,7 @@ function CharacterCreatorContent({
                       Velocidad
                     </span>
                     <p className="font-mono text-sm font-bold text-foreground">
-                      {speciesSpec.speed} pies
+                      {formatFeetAsMeters(speciesSpec.speed)}
                     </p>
                   </div>
                   <div className="rounded-none border border-border bg-background/70 p-2">

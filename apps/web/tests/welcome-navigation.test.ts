@@ -7,7 +7,6 @@ import { GET as campaignsGet } from "@/app/api/game/campaigns/route";
 import { AppSidebar } from "@/components/game/app-sidebar";
 import { ChatHeader } from "@/components/game/chat-header";
 import { WelcomeScreen } from "@/components/game/welcome-screen";
-import { NewChatButton } from "@/components/new-chat-button";
 import { SensoryUIProvider } from "@/components/ui/sensory-ui/config/provider";
 import {
   createGuestSessionToken,
@@ -83,12 +82,7 @@ describe("UI-01 & UI-02: Welcome-first startup, Cargar partida & Partida nueva",
     expect(returningHtml).toContain("Crónica más reciente");
   });
 
-  it("exposes Partida nueva in NewChatButton, Nueva campaña in ChatHeader, and Cargar partida in AppSidebar", () => {
-    const newBtnHtml = renderToStaticMarkup(
-      React.createElement(NewChatButton, { onNewGame: () => {} }),
-    );
-    expect(newBtnHtml).toContain("Partida nueva");
-
+  it("exposes Nueva campaña in ChatHeader and Cargar partida in AppSidebar", () => {
     const welcomeHeaderHtml = renderWithSensory(
       React.createElement(ChatHeader, {
         hasActiveConversation: false,

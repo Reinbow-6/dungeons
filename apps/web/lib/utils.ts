@@ -10,3 +10,9 @@ export function safeHttpUrl(url: string): string | undefined {
     return undefined
   }
 }
+
+/** Converts 5e feet distances into metric meters (`30` -> `"9 m"`, `35` -> `"10,5 m"`). */
+export function formatFeetAsMeters(feet: number): string {
+  const meters = Math.round((feet / 5) * 1.5 * 10) / 10
+  return `${String(meters).replace(".", ",")} m`
+}

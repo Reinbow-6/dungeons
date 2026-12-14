@@ -294,7 +294,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       settings.ttsEnabled &&
       settings.ttsAutoPlay,
     model: settings.ttsModel,
-    voice: settings.ttsVoice,
+    voice: effectiveTtsVoice,
     speed: settings.ttsSpeed,
     speak: ttsPlayer.speak,
   })
@@ -305,7 +305,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         settings.ttsEnabled &&
         settings.ttsAutoPlay,
       model: settings.ttsModel,
-      voice: settings.ttsVoice,
+      voice: effectiveTtsVoice,
       speed: settings.ttsSpeed,
       speak: ttsPlayer.speak,
     }
@@ -314,7 +314,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     settings.ttsEnabled,
     settings.ttsAutoPlay,
     settings.ttsModel,
-    settings.ttsVoice,
+    effectiveTtsVoice,
     settings.ttsSpeed,
     ttsPlayer.speak,
   ])
@@ -482,10 +482,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     hostOverrideActive,
   ])
 
-  const partyIdsRef = React.useRef<string[]>([])
+  const actionActorIdRef = React.useRef(actionActorId)
   React.useEffect(() => {
-    partyIdsRef.current = partyChars.map((c) => c.id)
-  }, [partyChars])
+    actionActorIdRef.current = actionActorId
+  }, [actionActorId])
 
   const fetchCampaignsList = React.useCallback(async () => {
     setLoadingCampaigns(true)
@@ -982,7 +982,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       notifyPeers({
         reason: "dm_busy_only",
         dmBusy: true,
-        actorId: actionActorId,
+        actorId: actionActorIdRef.current,
       })
     } else if (
       (prev === "submitted" || prev === "streaming") &&
@@ -1097,7 +1097,6 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     campaignId,
     applyCampaignPayload,
     notifyPeers,
-    actionActorId,
     isRemote,
     setMessages,
     syncNow,
@@ -2211,7 +2210,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                                       id: message.id,
                                       text: speechText,
                                       model: settings.ttsModel,
-                                      voice: settings.ttsVoice,
+                                      voice: effectiveTtsVoice,
                                       speed: settings.ttsSpeed,
                                     })
                                   }

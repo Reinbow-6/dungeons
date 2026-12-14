@@ -391,7 +391,7 @@ export function buildDmDynamicTurnContext(
           .join("\n");
 
         const econLine = currentTurn
-          ? `\n- **Economía turno actual:** Acción ${currentTurn.actionUsed ? "usada" : "libre"} · Adicional ${currentTurn.bonusActionUsed ? "usada" : "libre"} · Reacción ${currentTurn.reactionUsed ? "usada" : "libre"} · Mov ${currentTurn.movementRemaining ?? currentTurn.speed ?? 30} pies`
+          ? `\n- **Economía turno actual:** Acción ${currentTurn.actionUsed ? "usada" : "libre"} · Adicional ${currentTurn.bonusActionUsed ? "usada" : "libre"} · Reacción ${currentTurn.reactionUsed ? "usada" : "libre"} · Mov ${String(Math.round(((currentTurn.movementRemaining ?? currentTurn.speed ?? 30) / 5) * 1.5 * 10) / 10).replace(".", ",")} m`
           : "";
 
         const npcTurnHint =

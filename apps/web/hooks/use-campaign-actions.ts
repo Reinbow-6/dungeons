@@ -423,9 +423,13 @@ export function useCampaignActions({
     if (!res.ok) return;
     const data = (await res.json()) as CampaignApiPayload;
     applyCampaignPayload(data, true);
-    setSelectedActorId(
-      data.state ? (Object.keys(data.state.characters)[0] ?? null) : null,
-    );
+    const preferredActorId =
+      data.room?.myActorId && data.state?.characters[data.room.myActorId]
+        ? data.room.myActorId
+        : data.state
+          ? (Object.keys(data.state.characters)[0] ?? null)
+          : null;
+    setSelectedActorId(preferredActorId);
     setPausedMode(false);
     setPausedQueue([]);
     setCampaignMenuOpen(false);

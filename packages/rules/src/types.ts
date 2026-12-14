@@ -253,6 +253,9 @@ export const CharacterSpeciesIdSchema = z.enum([
   'halfling',
   'dragonborn',
   'tiefling',
+  'gnome',
+  'goliath',
+  'orc',
 ]);
 export type CharacterSpeciesId = z.infer<typeof CharacterSpeciesIdSchema>;
 

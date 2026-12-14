@@ -120,13 +120,13 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
     hpBonusPerLevel: 0,
     resistances: [],
     bonusSkills: ['perception'],
-    summaryEs: 'Ágil explorador silvestre con 35 pies de velocidad y Visión en la oscuridad.',
+    summaryEs: 'Ágil explorador silvestre con 10,5 m de velocidad y Visión en la oscuridad.',
     traits: [
       {
         id: 'darkvision_60',
-        nameEs: 'Visión en la oscuridad (60 pies)',
+        nameEs: 'Visión en la oscuridad (18 m)',
         descriptionEs:
-          'Ves en luz tenue como si fuera brillante y en oscuridad como luz tenue hasta 60 pies.',
+          'Ves en luz tenue como si fuera brillante y en oscuridad como luz tenue hasta 18 m.',
       },
       {
         id: 'fey_ancestry',
@@ -137,7 +137,7 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
       {
         id: 'fleet_of_foot',
         nameEs: 'Pies veloces',
-        descriptionEs: 'Tu velocidad base caminando aumenta a 35 pies.',
+        descriptionEs: 'Tu velocidad base caminando aumenta a 10,5 m.',
       },
     ],
   },
@@ -153,9 +153,9 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
     traits: [
       {
         id: 'darkvision_60',
-        nameEs: 'Visión en la oscuridad (60 pies)',
+        nameEs: 'Visión en la oscuridad (18 m)',
         descriptionEs:
-          'Ves en luz tenue y oscuridad hasta 60 pies en escala de grises.',
+          'Ves en luz tenue y oscuridad hasta 18 m en escala de grises.',
       },
       {
         id: 'fey_ancestry',
@@ -195,9 +195,9 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
       },
       {
         id: 'darkvision_120',
-        nameEs: 'Visión en la oscuridad (120 pies)',
+        nameEs: 'Visión en la oscuridad (36 m)',
         descriptionEs:
-          'Ves en la oscuridad subterránea hasta 120 pies.',
+          'Ves en la oscuridad subterránea hasta 36 m.',
       },
     ],
   },
@@ -213,9 +213,9 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
     traits: [
       {
         id: 'darkvision_60',
-        nameEs: 'Visión en la oscuridad (60 pies)',
+        nameEs: 'Visión en la oscuridad (18 m)',
         descriptionEs:
-          'Ves en penumbra y oscuridad hasta 60 pies.',
+          'Ves en penumbra y oscuridad hasta 18 m.',
       },
       {
         id: 'fey_ancestry',
@@ -284,8 +284,8 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
       },
       {
         id: 'darkvision_60',
-        nameEs: 'Visión en la oscuridad (60 pies)',
-        descriptionEs: 'Ves en la oscuridad hasta 60 pies.',
+        nameEs: 'Visión en la oscuridad (18 m)',
+        descriptionEs: 'Ves en la oscuridad hasta 18 m.',
       },
     ],
   },
@@ -306,14 +306,90 @@ export const SPECIES_SPECS: Record<CharacterSpeciesId, SpeciesSpec> = {
       },
       {
         id: 'darkvision_60',
-        nameEs: 'Visión en la oscuridad (60 pies)',
-        descriptionEs: 'Ves en penumbra y oscuridad hasta 60 pies.',
+        nameEs: 'Visión en la oscuridad (18 m)',
+        descriptionEs: 'Ves en penumbra y oscuridad hasta 18 m.',
       },
       {
         id: 'fiendish_legacy',
         nameEs: 'Legado abisal/infernal',
         descriptionEs:
           'Conocés Taumaturgia y desbloqueás magia innata a niveles 3 y 5.',
+      },
+    ],
+  },
+  gnome: {
+    id: 'gnome',
+    nameEs: 'Gnomo',
+    sizeEs: 'Pequeño',
+    speed: 30,
+    hpBonusPerLevel: 0,
+    resistances: [],
+    bonusSkills: [],
+    summaryEs: 'Mente aguda e ingeniosa con Visión en la oscuridad y Astucia gnómica.',
+    traits: [
+      {
+        id: 'darkvision_60',
+        nameEs: 'Visión en la oscuridad (18 m)',
+        descriptionEs: 'Ves en penumbra y oscuridad hasta 18 m.',
+      },
+      {
+        id: 'gnomish_cunning',
+        nameEs: 'Astucia gnómica',
+        descriptionEs:
+          'Tenés ventaja en tiradas de salvación de Inteligencia, Sabiduría y Carisma.',
+      },
+    ],
+  },
+  goliath: {
+    id: 'goliath',
+    nameEs: 'Goliat',
+    sizeEs: 'Mediano',
+    speed: 35,
+    hpBonusPerLevel: 0,
+    resistances: [],
+    bonusSkills: [],
+    summaryEs: 'Descendiente de gigantes con 10,5 m de velocidad y vigor sobrenatural.',
+    traits: [
+      {
+        id: 'giant_ancestry',
+        nameEs: 'Linaje gigante',
+        descriptionEs:
+          'Canalizás dones elementales o de fuerza heredados de los gigantes.',
+      },
+      {
+        id: 'powerful_build',
+        nameEs: 'Constitución poderosa',
+        descriptionEs:
+          'Ventaja al liberarte de Apresado y capacidad de carga de tamaño Grande.',
+      },
+    ],
+  },
+  orc: {
+    id: 'orc',
+    nameEs: 'Orco',
+    sizeEs: 'Mediano',
+    speed: 30,
+    hpBonusPerLevel: 0,
+    resistances: [],
+    bonusSkills: [],
+    summaryEs: 'Guerrero incansable con Impulso de adrenalina y Resistencia implacable.',
+    traits: [
+      {
+        id: 'darkvision_120',
+        nameEs: 'Visión en la oscuridad (36 m)',
+        descriptionEs: 'Ves en penumbra y oscuridad hasta 36 m.',
+      },
+      {
+        id: 'adrenaline_rush',
+        nameEs: 'Impulso de adrenalina',
+        descriptionEs:
+          'Podés usar Correr como Acción Adicional y ganar Puntos de Golpe temporales.',
+      },
+      {
+        id: 'relentless_endurance',
+        nameEs: 'Resistencia implacable',
+        descriptionEs:
+          'Una vez por descanso largo, al caer a 0 PG sin morir quedás en 1 PG.',
       },
     ],
   },

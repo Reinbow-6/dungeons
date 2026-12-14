@@ -4,6 +4,7 @@ import { getEffectiveAc, type Combatant, type CombatState } from "@dungeons/rule
 import { ChevronRight, Shield, Skull, Swords } from "lucide-react";
 
 import { findNextCombatantIndex } from "@/components/game/combat-ribbon";
+import { formatFeetAsMeters } from "@/lib/utils";
 
 function getHpBarColor(c: Combatant): string {
   if (c.kind === "enemy") return "bg-destructive";
@@ -127,7 +128,7 @@ export function CombatTracker({
               Reacción
             </span>
             <span
-              title={`Movimiento disponible: ${activeCombatant.movementRemaining ?? activeCombatant.speed ?? 30} pies`}
+              title={`Movimiento disponible: ${formatFeetAsMeters(activeCombatant.movementRemaining ?? activeCombatant.speed ?? 30)}`}
               className="rounded-none border border-border bg-background/70 px-1 py-0.5 text-center tabular-nums text-foreground"
             >
               Mov {activeCombatant.movementRemaining ?? activeCombatant.speed ?? 30}p

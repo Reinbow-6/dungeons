@@ -103,7 +103,7 @@ import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
 import { getActorOwnerMember, type RoomState } from "@/lib/game/permissions"
 import type { CharacterPresetId, CharacterPresetInfo } from "@/lib/game/presets"
 import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store"
-import { cn } from "@/lib/utils"
+import { cn, formatFeetAsMeters } from "@/lib/utils"
 
 type DiarioSubTab = "diario" | "log"
 
@@ -1179,7 +1179,7 @@ export function GameSidebar({
                               `${b.labelEs} ${b.value >= 0 ? `+${b.value}` : b.value}`,
                           )
                           .join(" · ")}`
-                      : `Velocidad ${activeChar.speed} pies`
+                      : `Velocidad ${formatFeetAsMeters(activeChar.speed)}`
                   }
                 >
                   <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -2001,9 +2001,6 @@ export function GameSidebar({
                               <div className="font-serif text-sm font-semibold text-foreground">
                                 {progress.quest.titleEs}
                               </div>
-                              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                                {progress.quest.objectiveEs}
-                              </p>
                               <div className="flex flex-col gap-1 border-t border-border pt-2">
                                 {progress.quest.stages
                                   .filter(
@@ -2031,10 +2028,7 @@ export function GameSidebar({
                                         <span className="mt-0.5 font-mono text-[10px]">
                                           {isDone ? "✓" : "▸"}
                                         </span>
-                                        <span>
-                                          {st.titleEs}
-                                          {isCurrent ? ` — ${st.goalEs}` : ""}
-                                        </span>
+                                        <span>{st.titleEs}</span>
                                       </div>
                                     )
                                   })}
@@ -2449,33 +2443,17 @@ export function GameSidebar({
                         )
 
                         const npcsAccordion = (() => {
-                          const npcsList = Object.values(state.npcs ?? {}).sort(
-                            (a, b) => {
-                              const aInScene = isNpcPresentInCurrentScene(
-                                a,
-                                state,
-                                adventurePack
-                              )
-                                ? 1
-                                : 0
-                              const bInScene = isNpcPresentInCurrentScene(
-                                b,
-                                state,
-                                adventurePack
-                              )
-                                ? 1
-                                : 0
-                              if (aInScene !== bInScene) {
-                                return bInScene - aInScene
-                              }
-                              if (a.encountered !== b.encountered) {
-                                return (
-                                  Number(b.encountered) - Number(a.encountered)
+                          const npcsList = Object.values(state.npcs ?? {})
+                            .filter(
+                              (npc) =>
+                                npc.encountered &&
+                                isNpcPresentInCurrentScene(
+                                  npc,
+                                  state,
+                                  adventurePack
                                 )
-                              }
-                              return a.name.localeCompare(b.name, "es")
-                            }
-                          )
+                            )
+                            .sort((a, b) => a.name.localeCompare(b.name, "es"))
 
                           return (
                             <details
@@ -2620,8 +2598,7 @@ export function GameSidebar({
 
                                 {npcsList.length === 0 ? (
                                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                                    Aún no hay NPCs registrados en la memoria de
-                                    esta campaña.
+                                    No hay personajes conocidos presentes en esta escena.
                                   </p>
                                 ) : (
                                   <div className="flex flex-col gap-2">
@@ -2947,9 +2924,6 @@ export function GameSidebar({
                                       DESBLOQUEADO
                                     </span>
                                   </div>
-                                  <p className="mt-1 text-[10px] leading-snug opacity-90">
-                                    {ending.summaryEs}
-                                  </p>
                                 </div>
                               ))}
                               {lockedAltEndingsCount > 0 && (

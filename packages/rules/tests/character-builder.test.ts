@@ -21,14 +21,17 @@ import {
 } from '../src/index.js';
 
 describe('SRD 5.2.1 Character Builder & Catalogs', () => {
-  it('exposes 8 species, backgrounds, standard array, and all 12 SRD 5.2.1 classes', () => {
+  it('exposes SRD 5.2.1 species, backgrounds, standard array, and all 12 SRD 5.2.1 classes', () => {
     expect(Object.keys(SPECIES_SPECS).sort()).toEqual([
       'dragonborn',
+      'gnome',
+      'goliath',
       'half_elf',
       'halfling',
       'high_elf',
       'hill_dwarf',
       'human',
+      'orc',
       'tiefling',
       'wood_elf',
     ]);

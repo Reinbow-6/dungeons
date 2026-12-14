@@ -203,18 +203,21 @@ export function TacticalBoard({
     [isHost, isRemoteRoom, roomState],
   );
 
+  const boardCols = normalizedCombat?.board?.cols ?? 0;
+  const boardRows = normalizedCombat?.board?.rows ?? 0;
+
   const fitToCanvas = React.useCallback(() => {
-    if (!normalizedCombat?.board || !canvasRef.current) return;
+    if (boardCols <= 0 || boardRows <= 0 || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const availW = Math.max(200, rect.width - 40);
     const availH = Math.max(200, rect.height - 96);
-    const boardW = normalizedCombat.board.cols * CELL_PX + 24;
-    const boardH = normalizedCombat.board.rows * CELL_PX + 24;
+    const boardW = boardCols * CELL_PX + 24;
+    const boardH = boardRows * CELL_PX + 24;
     const raw = Math.min(availW / boardW, availH / boardH, 1.15);
     const clamped = Math.max(0.55, Math.min(1.4, Math.round(raw * 20) / 20));
     setZoom(clamped);
     setPan({ x: 0, y: 0 });
-  }, [normalizedCombat]);
+  }, [boardCols, boardRows]);
 
   React.useEffect(() => {
     fitToCanvas();
@@ -322,18 +325,26 @@ export function TacticalBoard({
       const key = e.key.toLowerCase();
       if (key === "escape") {
         if (dragState) {
+          e.preventDefault();
+          e.stopPropagation();
           setDragState(null);
           return;
         }
         if (menuOpen) {
+          e.preventDefault();
+          e.stopPropagation();
           setMenuOpen(false);
           return;
         }
         if (measureState) {
+          e.preventDefault();
+          e.stopPropagation();
           setMeasureState(null);
           return;
         }
         if (selectedId) {
+          e.preventDefault();
+          e.stopPropagation();
           setSelectedId(null);
         }
         return;

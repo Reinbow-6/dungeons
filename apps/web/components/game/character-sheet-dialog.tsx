@@ -46,7 +46,7 @@ import {
   SpellSchoolIcon,
 } from "@/components/game/spell-icons";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn, formatFeetAsMeters } from "@/lib/utils";
 
 const ABILITY_ORDER: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 
@@ -297,7 +297,7 @@ export function CharacterSheetDialog({
                   Velocidad
                 </span>
                 <p className="mt-1 font-mono text-base font-semibold tabular-nums">
-                  {effectiveSpeed} pies
+                  {formatFeetAsMeters(effectiveSpeed)}
                   {effectiveSpeed !== baseSpeed && (
                     <span className="ml-1 text-[11px] font-normal text-muted-foreground">
                       ({baseSpeed})
