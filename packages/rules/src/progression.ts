@@ -91,7 +91,23 @@ export const CR_TO_XP: Record<number, number> = {
   30: 155000,
 };
 
+/**
+ * Standard ASI/feat levels shared by most SRD 5.2.1 classes.
+ * Level 19 is the Epic Boon slot, tracked as the last ASI/feat opportunity.
+ */
 export const ASI_LEVELS = [4, 8, 12, 16, 19] as const;
+
+/**
+ * Fighter (SRD 5.2.1 class table): extra Ability Score Improvement / feat
+ * slots at levels 6 and 14 on top of the standard progression.
+ */
+export const FIGHTER_ASI_LEVELS = [4, 6, 8, 12, 14, 16, 19] as const;
+
+/**
+ * Rogue (SRD 5.2.1 class table): extra Ability Score Improvement / feat
+ * slot at level 10 on top of the standard progression.
+ */
+export const ROGUE_ASI_LEVELS = [4, 8, 10, 12, 16, 19] as const;
 
 export function getXpForCr(cr: number): number {
   if (!Number.isFinite(cr) || cr < 0) return 0;
@@ -263,7 +279,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     casterProgression: 'none',
     spellSlotsByLevel: NO_SLOTS,
     spellLearnCountsByLevel: NO_SPELLS,
-    asiLevels: ASI_LEVELS,
+    asiLevels: FIGHTER_ASI_LEVELS,
     featuresByLevel: {
       1: [
         {
@@ -508,7 +524,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     casterProgression: 'none',
     spellSlotsByLevel: NO_SLOTS,
     spellLearnCountsByLevel: NO_SPELLS,
-    asiLevels: ASI_LEVELS,
+    asiLevels: ROGUE_ASI_LEVELS,
     featuresByLevel: {
       1: [
         {
@@ -1958,12 +1974,17 @@ export function resolveLevelUp(
     }
   }
 
-  const isAsiLevel = (ASI_LEVELS as readonly number[]).includes(levelAfter);
+  // ASIs por clase (SRD 5.2.1): Guerrero suma los niveles 6 y 14; Pícaro suma el
+  // 10. `asiLevels` del spec de clase es la fuente única (no la constante global).
+  const classId = inferCharacterClassId(actor);
+  const classSpec = classId ? CLASS_PROGRESSION_SPECS[classId] : null;
+  const asiLevels: readonly number[] = classSpec?.asiLevels ?? ASI_LEVELS;
+  const isAsiLevel = asiLevels.includes(levelAfter);
   if ((input.asi !== undefined || input.featId !== undefined) && !isAsiLevel) {
     return {
       ok: false,
       code: 'ASI_NOT_AVAILABLE',
-      messageEs: `Las mejoras de característica o dotes solo se obtienen en los niveles ${ASI_LEVELS.join(', ')}.`,
+      messageEs: `Las mejoras de característica o dotes solo se obtienen en los niveles ${asiLevels.join(', ')}.`,
     };
   }
 
@@ -2056,8 +2077,6 @@ export function resolveLevelUp(
     featApplied = featSpec;
   }
 
-  const classId = inferCharacterClassId(actor);
-  const classSpec = classId ? CLASS_PROGRESSION_SPECS[classId] : null;
   const hitDie: HitDieType = actor.hitDice?.die ?? classSpec?.hitDie ?? 'd8';
   const hitDieSides = Number(hitDie.slice(1));
 

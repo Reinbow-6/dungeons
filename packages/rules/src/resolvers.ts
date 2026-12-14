@@ -421,6 +421,16 @@ export function resolveSave(
       messageEs: `El personaje "${actor.id}" usa tiradas del motor: no podés enviar tiradas declaradas manualmente.`,
     };
   }
+  // Autoridad POR CAMPO: si la hoja física manda en las salvaciones, el motor no
+  // puede tirarlas; el jugador debe declararlas (misma semántica que
+  // `authority.skills` en resolve_check/declare_check).
+  if (actor.authority.savingThrows === 'player' && !input.declared) {
+    return {
+      ok: false,
+      code: 'WRONG_MODE',
+      messageEs: `Las salvaciones de "${actor.id}" las declara el jugador (hoja física): pedí la tirada y resolvela con declare_check en lugar de resolve_save.`,
+    };
+  }
 
   const resolvedDc = resolveSceneDc(
     state,
@@ -493,7 +503,7 @@ export function resolveSave(
 
     if (input.declared.declaredTotal === undefined) {
       total = naturalRoll + saveBreakdown.totalMod;
-    } else if (actor.authority.skills === 'player') {
+    } else if (actor.authority.savingThrows === 'player') {
       const check = validatePaperPlayerTotal(
         actor,
         naturalRoll,
@@ -1471,6 +1481,49 @@ export function resolveDamageRoll(
   });
   const nextSeq = state.lastSeq + 1;
 
+  // Espejo de combat.ts (ataque con arma): en 5e-full un PJ que cae a 0 PG queda
+  // inconsciente y moribundo, y recibir daño estando a 0 suma fallos de muerte.
+  const isFiveEFullPc = state.ruleset === '5e-full';
+  const existingDeathSaves = target.deathSaves ?? {
+    successes: 0,
+    failures: 0,
+    stable: false,
+  };
+  let nextDeathSaves:
+    | { successes: number; failures: number; stable: boolean }
+    | undefined;
+  let addUnconscious = false;
+
+  if (isFiveEFullPc && hpAfter <= 0) {
+    if (hpBefore > 0) {
+      // Cae a 0 PG: inconsciente y con los contadores de muerte en cero.
+      addUnconscious = !target.conditions.includes('unconscious');
+      nextDeathSaves = { successes: 0, failures: 0, stable: false };
+    } else if (damageApplied > 0) {
+      // Ya estaba a 0 PG y recibe daño: +1 fallo (este resolver no modela críticos).
+      const failures = Math.min(3, existingDeathSaves.failures + 1);
+      nextDeathSaves = {
+        successes: existingDeathSaves.successes,
+        failures,
+        stable: false,
+      };
+    }
+  }
+
+  // La concentración se rompe al fallar la salvación de CON o al quedar inconsciente;
+  // en ambos casos hay que purgar el efecto del conjuro, no solo `concentratingOn`.
+  const concentrationSpell = target.concentratingOn;
+  const concentrationFailed =
+    concentrationCheck !== undefined && !concentrationCheck.maintained;
+  const lostConcentration =
+    concentrationSpell !== null && (concentrationFailed || addUnconscious);
+  const concentrationPurge: {
+    effectsRemoved: Array<{ targetId: string; effectId: string }>;
+    conditionsRemoved: Array<{ actorId: string; condition: Condition5e }>;
+  } = lostConcentration
+    ? collectConcentrationPurge(state, target.id, concentrationSpell as string)
+    : { effectsRemoved: [], conditionsRemoved: [] };
+
   const stateDelta: GameStateDelta = {
     hpChanges: [
       {
@@ -1490,7 +1543,31 @@ export function resolveDamageRoll(
           ],
         }
       : {}),
-    ...(concentrationCheck && !concentrationCheck.maintained && target.concentratingOn
+    ...(addUnconscious
+      ? {
+          conditionsAdded: [
+            { actorId: target.id, condition: 'unconscious' as const },
+          ],
+        }
+      : {}),
+    ...(concentrationPurge.effectsRemoved.length > 0
+      ? { effectsRemoved: concentrationPurge.effectsRemoved }
+      : {}),
+    ...(concentrationPurge.conditionsRemoved.length > 0
+      ? { conditionsRemoved: concentrationPurge.conditionsRemoved }
+      : {}),
+    ...(nextDeathSaves
+      ? {
+          deathSaveChanges: [
+            {
+              actorId: target.id,
+              before: existingDeathSaves,
+              after: nextDeathSaves,
+            },
+          ],
+        }
+      : {}),
+    ...(lostConcentration
       ? {
           concentrationChanges: [
             {
@@ -1528,6 +1605,20 @@ export function resolveDamageRoll(
       damageApplied,
       absorbedByTemp,
       concentrationCheck: concentrationCheck ?? null,
+      ...(lostConcentration
+        ? { concentrationSpellEnded: target.concentratingOn }
+        : {}),
+      ...(concentrationPurge.effectsRemoved.length > 0
+        ? {
+            concentrationPurgedEffectIds: concentrationPurge.effectsRemoved.map(
+              (rem) => rem.effectId,
+            ),
+          }
+        : {}),
+      unconsciousAdded: addUnconscious,
+      ...(nextDeathSaves
+        ? { deathSavesBefore: existingDeathSaves, deathSavesAfter: nextDeathSaves }
+        : {}),
     },
     stateDelta,
     revertedByEventId: null,

@@ -228,6 +228,14 @@ export const WEAPON_MASTERY_LABELS_ES: Record<WeaponMasteryProperty, string> = {
   vex: 'Vexar',
 };
 
+/**
+ * Ventana de las maestrías Sap/Slow/Vex: «hasta el final de tu próximo turno».
+ * `tickCombatEffects` descuenta `end_of_source_turn` cuando el combatiente anterior
+ * del ciclo es la fuente, así que 2 ticks dejan el efecto vivo durante el turno
+ * actual y el siguiente, y lo expiran al cerrarse el próximo turno del atacante.
+ */
+const MASTERY_NEXT_TURN_ROUNDS = 2;
+
 export const WEAPON_MASTERY_DESCRIPTIONS_ES: Record<WeaponMasteryProperty, string> =
   {
     cleave: 'Al impactar, tu próximo ataque del turno puede ir contra otra criatura sin modificador de daño.',
@@ -308,6 +316,7 @@ const SIMPLE_WEAPONS: ReadonlySet<StandardWeaponId> = new Set([
   'quarterstaff',
   'spear',
   'shortbow',
+  'light-crossbow',
   'torch',
   'unarmed',
 ]);
@@ -371,6 +380,18 @@ function weaponAbilityModifier(
   }
   if (spec.abilityMode === 'dex') {
     return getAbilityModifier(character.abilities.dex);
+  }
+  // Artes Marciales (SRD 5.2.1): el Monje usa Destreza con armas de monje, así que
+  // ese es el modificador real del ataque (y el que usan el daño de Rozar y la CD
+  // de Derribar). Debe coincidir con `buildWeaponAttack`.
+  const features = character.features ?? [];
+  const isMonk =
+    character.classId === 'monk' || features.some((f) => f.id === 'martial_arts');
+  if (isMonk && MONK_MELEE_WEAPONS.has(weaponId)) {
+    return Math.max(
+      getAbilityModifier(character.abilities.str),
+      getAbilityModifier(character.abilities.dex),
+    );
   }
   return getAbilityModifier(character.abilities.str);
 }
@@ -1385,6 +1406,8 @@ export function resolveCombatAttack(
   if (hit && masteryOwned && masteryProperty && !input.declared?.deferDamage) {
     const labelEs = WEAPON_MASTERY_LABELS_ES[masteryProperty];
     if (masteryProperty === 'topple') {
+      // CD = 8 + modificador de habilidad usado en el ataque + competencia (SRD
+      // 5.2.1). `weaponAbilityMod` ya contempla Artes Marciales del Monje.
       const dc = 8 + weaponAbilityMod + getProficiencyBonus(attackerChar!.level);
       let saveTotal: number;
       if (targetChar) {
@@ -1450,9 +1473,12 @@ export function resolveCombatAttack(
           slug: 'mastery:sap',
           labelEs: 'Socavado',
           sourceActorId: attackerChar!.id,
-          durationRounds: 10,
-          remainingRounds: 10,
-          expiryTiming: 'start_of_source_turn',
+          durationRounds: MASTERY_NEXT_TURN_ROUNDS,
+          remainingRounds: MASTERY_NEXT_TURN_ROUNDS,
+          expiryTiming: 'end_of_source_turn',
+          expiresOnCombatEnd: true,
+          // «Su próximo ataque»: el efecto se consume cuando aporta la desventaja.
+          consumeOnUse: true,
           modifiers: [
             {
               slug: 'mastery:sap:disadvantage',
@@ -1478,9 +1504,10 @@ export function resolveCombatAttack(
           slug: 'mastery:slow',
           labelEs: 'Ralentizado',
           sourceActorId: attackerChar!.id,
-          durationRounds: 10,
-          remainingRounds: 10,
-          expiryTiming: 'start_of_source_turn',
+          durationRounds: MASTERY_NEXT_TURN_ROUNDS,
+          remainingRounds: MASTERY_NEXT_TURN_ROUNDS,
+          expiryTiming: 'end_of_source_turn',
+          expiresOnCombatEnd: true,
           modifiers: [
             {
               slug: 'mastery:slow:speed',
@@ -1506,9 +1533,10 @@ export function resolveCombatAttack(
           slug: 'mastery:vex',
           labelEs: 'Vexado',
           sourceActorId: attackerChar!.id,
-          durationRounds: 10,
-          remainingRounds: 10,
+          durationRounds: MASTERY_NEXT_TURN_ROUNDS,
+          remainingRounds: MASTERY_NEXT_TURN_ROUNDS,
           expiryTiming: 'end_of_source_turn',
+          expiresOnCombatEnd: true,
           consumeOnUse: true,
           modifiers: [
             {
@@ -1738,16 +1766,32 @@ export function resolveCombatAttack(
   }
 
   // Maestría «Rozar» (Graze): al fallar, daño igual al modificador de habilidad.
+  // Es daño de arma real: pasa por la relación de daño del objetivo (inmunidad,
+  // resistencia, vulnerabilidad) y dispara las consecuencias de recibir daño
+  // (0 PG, salvaciones de muerte, inconsciente y concentración).
   if (!hit && masteryOwned && masteryProperty === 'graze' && !damagePending) {
     const grazeDamage = Math.max(0, weaponAbilityMod);
     if (grazeDamage > 0) {
+      const grazeRelation = resolveDamageRelation(grazeDamage, attack.damageType, {
+        immunities: target.immunities,
+        vulnerabilities: target.vulnerabilities,
+        resistances: combinedTargetResistances,
+      });
       rawDamage = grazeDamage;
-      damageApplied = grazeDamage;
-      damageRelation = 'normal';
+      damageRelation = grazeRelation.relation;
+      damageApplied = grazeRelation.damageApplied;
+      const relationNote =
+        grazeRelation.relation === 'immune'
+          ? ' (inmune a ese tipo de daño)'
+          : grazeRelation.relation === 'resistant'
+            ? ' (resistencia: daño reducido a la mitad)'
+            : grazeRelation.relation === 'vulnerable'
+              ? ' (vulnerabilidad: daño duplicado)'
+              : '';
       masteryOutcome = {
         property: 'graze',
         labelEs: WEAPON_MASTERY_LABELS_ES.graze,
-        detailEs: `fallaste, pero Rozar aplica ${grazeDamage} de daño`,
+        detailEs: `fallaste, pero Rozar aplica ${damageApplied} de daño${relationNote}`,
         targetId: masteryTargetId,
       };
     }
@@ -1805,7 +1849,11 @@ export function resolveCombatAttack(
   let addUnconscious = false;
   let pcDiedAtZero = false;
 
-  if (isFiveEFullPc && targetChar && hit && targetHpAfter <= 0) {
+  // Cualquier daño efectivo (impacto o Rozar, que ocurre en un fallo) aplica las
+  // consecuencias de recibir daño a 0 PG.
+  const damageLanded = damageApplied > 0 || targetHpAfter !== targetHpBefore;
+
+  if (isFiveEFullPc && targetChar && damageLanded && targetHpAfter <= 0) {
     if (targetHpBefore > 0) {
       // Dropped to 0 HP in 5e-full: enters unconscious + dying state
       addUnconscious = !targetChar.conditions.includes('unconscious');
@@ -1843,7 +1891,7 @@ export function resolveCombatAttack(
   }
 
   const concentrationCheck =
-    targetChar && hit
+    targetChar && damageApplied > 0
       ? evaluateConcentrationCheck({
           character: targetChar,
           damageApplied,
@@ -2078,6 +2126,29 @@ export function resolveCombatAttack(
 
 // ---------- advanceCombatTurn ----------
 
+/**
+ * Elegibilidad de turno (fuente única para `advanceCombatTurn` y
+ * `resolveCombatDisposition`): solo actúa un combatiente no derrotado, que no sea
+ * neutral y que no sea un PJ inconsciente estable a 0 PG. Ese PJ conserva su lugar
+ * en la iniciativa pero no puede actuar; sin este filtro un cambio de bando podía
+ * dejar el turno sobre él y bloquear la mesa.
+ */
+function isEligibleTurnCombatant(
+  state: GameState,
+  candidate: Combatant,
+): boolean {
+  if (candidate.defeated) return false;
+  if (candidate.kind === 'neutral') return false;
+  if (state.ruleset !== '5e-full' || candidate.kind !== 'pc') return true;
+  const pc = state.characters[candidate.actorId ?? candidate.id];
+  if (!pc) return true;
+  const stableAtZeroHp =
+    pc.hp.current <= 0 &&
+    Boolean(pc.deathSaves?.stable) &&
+    (pc.deathSaves?.failures ?? 0) < 3;
+  return !stableAtZeroHp;
+}
+
 export const AdvanceCombatTurnInputSchema = z
   .object({
     sceneId: z.string().min(1),
@@ -2154,27 +2225,11 @@ export function advanceCombatTurn(
   const currentIdx = state.combat.turnIndex;
   const previousCombatant = state.combat.combatants[currentIdx]!;
 
-  const isStableUnconsciousPc = (candidate: Combatant): boolean => {
-    if (state.ruleset !== '5e-full' || candidate.kind !== 'pc') return false;
-    const pc = state.characters[candidate.actorId ?? candidate.id];
-    if (!pc) return false;
-    return (
-      pc.hp.current <= 0 &&
-      Boolean(pc.deathSaves?.stable) &&
-      (pc.deathSaves?.failures ?? 0) < 3
-    );
-  };
-
   let nextIdx = -1;
   for (let step = 1; step <= count; step += 1) {
     const candidateIdx = (currentIdx + step) % count;
     const candidate = state.combat.combatants[candidateIdx];
-    if (
-      candidate &&
-      !candidate.defeated &&
-      candidate.kind !== 'neutral' &&
-      !isStableUnconsciousPc(candidate)
-    ) {
+    if (candidate && isEligibleTurnCombatant(state, candidate)) {
       nextIdx = candidateIdx;
       break;
     }
@@ -2183,7 +2238,7 @@ export function advanceCombatTurn(
   const pcsInCombat = state.combat.combatants.filter((c) => c.kind === 'pc');
   if (
     pcsInCombat.length > 0 &&
-    pcsInCombat.every((c) => c.defeated || isStableUnconsciousPc(c))
+    pcsInCombat.every((c) => !isEligibleTurnCombatant(state, c))
   ) {
     return {
       ok: false,
@@ -2407,13 +2462,16 @@ export function resolveCombatDisposition(
   const nextCombat = cloneCombatStateLocal(state.combat);
   nextCombat.combatants[idx]!.kind = input.disposition;
 
-  // Si el combatiente activo pasa a neutral, saltamos al siguiente combatiente activo.
+  // Si el combatiente activo pasa a neutral, saltamos al siguiente combatiente
+  // elegible usando el mismo helper que `advanceCombatTurn` (nunca dejamos el turno
+  // en un PJ inconsciente estable ni en un neutral). Si no hay nadie elegible el
+  // `turnIndex` queda donde está y el evento se resuelve igual (guía determinista).
   if (input.disposition === 'neutral' && nextCombat.turnIndex === idx) {
     const count = nextCombat.combatants.length;
     for (let step = 1; step <= count; step += 1) {
       const candidateIdx = (idx + step) % count;
       const candidate = nextCombat.combatants[candidateIdx];
-      if (candidate && !candidate.defeated && candidate.kind !== 'neutral') {
+      if (candidate && candidateIdx !== idx && isEligibleTurnCombatant(state, candidate)) {
         nextCombat.turnIndex = candidateIdx;
         break;
       }

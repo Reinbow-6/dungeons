@@ -896,14 +896,24 @@ function toSuggestion(spell: SrdSpell): SpellMatchSuggestion {
   return { index: spell.index, name: spell.name, nameEs: spell.nameEs };
 }
 
-function matchSpellInPool(
+type SpellPoolMatch =
+  | {
+      ok: true;
+      spell: SrdSpell;
+      matchedBy: 'exact' | 'alias' | 'prefix' | 'fuzzy';
+    }
+  | { ok: false; ambiguous: SpellMatchSuggestion[] };
+
+/**
+ * Tiers 1-2 (NO fuzzy): slug/nombre normalizado exacto o alias (incluye el
+ * nombre sin artículos). Devuelve el primer hit: nunca es ambiguo.
+ */
+function matchSpellExactOrAlias(
   pool: readonly IndexedSpellSearchEntry[],
   rawSlug: string,
   queryNorm: string,
   queryNoArt: string,
-):
-  | { ok: true; spell: SrdSpell; matchedBy: 'exact' | 'alias' | 'prefix' | 'fuzzy' }
-  | { ok: false; ambiguous: SpellMatchSuggestion[] } {
+): SpellPoolMatch {
   // 1. Exact slug / normalized English or Spanish name
   for (const entry of pool) {
     if (entry.spell.index === rawSlug) {
@@ -930,7 +940,15 @@ function matchSpellInPool(
     }
   }
 
-  // 3. Unique prefix match (length >= 3)
+  return { ok: false, ambiguous: [] };
+}
+
+/** Tier 3 (NO fuzzy): prefijo único de al menos 3 caracteres. */
+function matchSpellPrefix(
+  pool: readonly IndexedSpellSearchEntry[],
+  queryNorm: string,
+  queryNoArt: string,
+): SpellPoolMatch {
   if (queryNorm.length >= 3) {
     const prefixMatches = pool.filter(
       (entry) =>
@@ -950,7 +968,16 @@ function matchSpellInPool(
     }
   }
 
-  // 4. Fuzzy match (Levenshtein distance <= 2 for len >= 4, <= 1 for len === 3)
+  return { ok: false, ambiguous: [] };
+}
+
+/** Tier 4 (fuzzy): Levenshtein acotado sobre índice y nombres. */
+function matchSpellFuzzy(
+  pool: readonly IndexedSpellSearchEntry[],
+  queryNorm: string,
+  queryNoArt: string,
+): SpellPoolMatch {
+  // Fuzzy match (Levenshtein distance <= 2 for len >= 4, <= 1 for len === 3)
   const maxDist = queryNorm.length >= 4 ? 2 : queryNorm.length === 3 ? 1 : 0;
   if (maxDist > 0) {
     let bestDist = Infinity;
@@ -1013,39 +1040,54 @@ export function resolveSpellQuery(
       ? SPELL_SEARCH_INDEX.filter((e) => knownSet.has(e.spell.index))
       : [];
 
-  if (knownPool.length > 0) {
-    const knownMatch = matchSpellInPool(knownPool, rawSlug, queryNorm, queryNoArt);
-    if (knownMatch.ok) {
-      return {
-        ok: true,
-        spell: knownMatch.spell,
-        matchedBy: knownMatch.matchedBy,
-        knownByCaster: true,
-      };
+  interface SpellPool {
+    entries: readonly IndexedSpellSearchEntry[];
+    known: boolean;
+  }
+
+  const pools: SpellPool[] = [];
+  if (knownPool.length > 0) pools.push({ entries: knownPool, known: true });
+  pools.push({ entries: SPELL_SEARCH_INDEX, known: false });
+
+  const resolveFromPool = (
+    pool: SpellPool,
+    match: Extract<SpellPoolMatch, { ok: true }>,
+  ): SpellQueryResolution => ({
+    ok: true,
+    spell: match.spell,
+    matchedBy: match.matchedBy,
+    knownByCaster:
+      pool.known || knownSet.size === 0 || knownSet.has(match.spell.index),
+  });
+
+  // Prioridad: un match NO-fuzzy (exacto/alias/prefijo) siempre le gana a un
+  // fuzzy, entre pools. Orden: exacto/alias conocido -> exacto/alias global ->
+  // prefijo conocido -> prefijo global -> fuzzy conocido -> fuzzy global.
+  for (const pool of pools) {
+    const match = matchSpellExactOrAlias(pool.entries, rawSlug, queryNorm, queryNoArt);
+    if (match.ok) return resolveFromPool(pool, match);
+  }
+
+  let ambiguous: SpellMatchSuggestion[] = [];
+  for (const pool of pools) {
+    const match = matchSpellPrefix(pool.entries, queryNorm, queryNoArt);
+    if (match.ok) return resolveFromPool(pool, match);
+    if (ambiguous.length === 0 && match.ambiguous.length > 0) {
+      ambiguous = match.ambiguous;
     }
   }
 
-  const globalMatch = matchSpellInPool(
-    SPELL_SEARCH_INDEX,
-    rawSlug,
-    queryNorm,
-    queryNoArt,
-  );
-  if (globalMatch.ok) {
-    return {
-      ok: true,
-      spell: globalMatch.spell,
-      matchedBy: globalMatch.matchedBy,
-      knownByCaster: knownSet.size === 0 || knownSet.has(globalMatch.spell.index),
-    };
-  }
-
-  if (globalMatch.ambiguous.length > 0) {
+  if (ambiguous.length > 0) {
     return {
       ok: false,
       reason: 'ambiguous',
-      suggestions: globalMatch.ambiguous.slice(0, 3),
+      suggestions: ambiguous.slice(0, 3),
     };
+  }
+
+  for (const pool of pools) {
+    const match = matchSpellFuzzy(pool.entries, queryNorm, queryNoArt);
+    if (match.ok) return resolveFromPool(pool, match);
   }
 
   // Fallback suggestions ranked by edit distance / substring overlap
@@ -1343,71 +1385,118 @@ function describeCampaignCreature(
   return { summary, details };
 }
 
+/** Colecciones consultadas por índice cuando la categoría no viene forzada. */
+const LOOKUP_CATEGORY_ORDER = [
+  'condition',
+  'skill',
+  'equipment',
+  'spell',
+  'monster',
+] as const satisfies readonly SrdRuleCategory[];
+
+/**
+ * Busca un índice dentro de UNA colección. Separar por categoría evita que un
+ * índice compartido (p. ej. `shield` como escudo y como conjuro) quede tapado
+ * por la categoría que se consulta primero.
+ */
+function findLookupByCategory(
+  category: SrdRuleCategory,
+  key: string,
+  mode: LookupRulesMode,
+  campaignCreatures: readonly AdventureCreature[],
+): SrdLookupResult | null {
+  switch (category) {
+    case 'condition': {
+      const condition = CONDITIONS.find((c) => c.index === key);
+      if (!condition) return null;
+      return lookupItem(
+        'condition',
+        condition.index,
+        condition.name,
+        condition.nameEs,
+        condition.descriptionEs,
+        condition.descriptionEs,
+        mode,
+      );
+    }
+    case 'skill': {
+      const skill = SKILLS.find((s) => s.index === key);
+      if (!skill) return null;
+      const base = `${skill.ability.toUpperCase()} — ${skill.descriptionEs}`;
+      return lookupItem('skill', skill.index, skill.name, skill.nameEs, base, base, mode);
+    }
+    case 'equipment': {
+      const equipment = EQUIPMENT.find((e) => e.index === key);
+      if (!equipment) return null;
+      return lookupItem(
+        'equipment',
+        equipment.index,
+        equipment.name,
+        equipment.nameEs,
+        equipment.descriptionEs,
+        equipment.descriptionEs,
+        mode,
+      );
+    }
+    case 'spell': {
+      const spell = SPELLS.find((s) => s.index === key);
+      if (!spell) return null;
+      const base = `Nivel ${spell.level} · ${spell.castingTime} · ${spell.descriptionEs}`;
+      return lookupItem('spell', spell.index, spell.name, spell.nameEs, base, base, mode);
+    }
+    case 'monster': {
+      const campaignCreature = campaignCreatures.find((c) => c.id === key);
+      if (campaignCreature) {
+        const described = describeCampaignCreature(campaignCreature);
+        return lookupItem(
+          'monster',
+          campaignCreature.id,
+          campaignCreature.srdBaseIndex ?? campaignCreature.id,
+          campaignCreature.nameEs,
+          described.summary,
+          described.details,
+          mode,
+        );
+      }
+      const monster = MONSTERS.find((m) => m.index === key);
+      if (monster) {
+        const described = describeSrdMonster(monster);
+        return lookupItem(
+          'monster',
+          monster.index,
+          monster.name,
+          monster.nameEs,
+          described.summary,
+          described.details,
+          mode,
+        );
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
 function findLookupByIndex(
   index: string,
   mode: LookupRulesMode,
   campaignCreatures: readonly AdventureCreature[],
+  preferredCategory?: SrdRuleCategory,
 ): SrdLookupResult | null {
   const key = index.trim().toLowerCase();
-  const condition = CONDITIONS.find((c) => c.index === key);
-  if (condition) {
-    return lookupItem(
-      'condition',
-      condition.index,
-      condition.name,
-      condition.nameEs,
-      condition.descriptionEs,
-      condition.descriptionEs,
+  if (preferredCategory) {
+    const preferred = findLookupByCategory(
+      preferredCategory,
+      key,
       mode,
+      campaignCreatures,
     );
+    if (preferred) return preferred;
   }
-  const skill = SKILLS.find((s) => s.index === key);
-  if (skill) {
-    const base = `${skill.ability.toUpperCase()} — ${skill.descriptionEs}`;
-    return lookupItem('skill', skill.index, skill.name, skill.nameEs, base, base, mode);
-  }
-  const equipment = EQUIPMENT.find((e) => e.index === key);
-  if (equipment) {
-    return lookupItem(
-      'equipment',
-      equipment.index,
-      equipment.name,
-      equipment.nameEs,
-      equipment.descriptionEs,
-      equipment.descriptionEs,
-      mode,
-    );
-  }
-  const spell = SPELLS.find((s) => s.index === key);
-  if (spell) {
-    const base = `Nivel ${spell.level} · ${spell.castingTime} · ${spell.descriptionEs}`;
-    return lookupItem('spell', spell.index, spell.name, spell.nameEs, base, base, mode);
-  }
-  const campaignCreature = campaignCreatures.find((c) => c.id === key);
-  if (campaignCreature) {
-    const described = describeCampaignCreature(campaignCreature);
-    return lookupItem(
-      'monster',
-      campaignCreature.id,
-      campaignCreature.srdBaseIndex ?? campaignCreature.id,
-      campaignCreature.nameEs,
-      described.summary,
-      described.details,
-      mode,
-    );
-  }
-  const monster = MONSTERS.find((m) => m.index === key);
-  if (monster) {
-    const described = describeSrdMonster(monster);
-    return lookupItem(
-      'monster',
-      monster.index,
-      monster.name,
-      monster.nameEs,
-      described.summary,
-      described.details,
-      mode,
-    );
+  for (const category of LOOKUP_CATEGORY_ORDER) {
+    const found = findLookupByCategory(category, key, mode, campaignCreatures);
+    if (found) return found;
   }
   return null;
 }
@@ -1426,7 +1515,14 @@ export function lookupRulesDetailed(
     options.campaignCreatures ?? AGUAS_QUIETAS_PACK.bestiary;
 
   if (input.index && input.index.trim().length > 0) {
-    const found = findLookupByIndex(input.index, mode, campaignCreatures);
+    // Con categoría explícita se busca primero en esa colección: un índice
+    // compartido (`shield` = escudo y conjuro) debe resolverse como se pidió.
+    const found = findLookupByIndex(
+      input.index,
+      mode,
+      campaignCreatures,
+      input.category,
+    );
     if (!found) {
       return {
         results: [],

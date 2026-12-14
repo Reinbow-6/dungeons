@@ -506,6 +506,15 @@ function scaleCantripDice(baseDice: string, casterLevel: number): string {
   return `${count}d${match[2]}${match[3] ?? ''}`;
 }
 
+/**
+ * Upcast de conjuros `auto_hit` (p. ej. divine-smite): los dados efectivos son
+ * base + `upcastDicePerLevel` × niveles extra, SIN tope — SRD 5.2.1
+ * (`packages/srd/src/data/5e-SRD-Spells.json`, divine-smite): "The damage increases
+ * by 1d8 for each spell slot level above 1." El tope de 5d8 es material legado 5.1
+ * (PHB 2014, "to a maximum of 5d8") y NO se aplica (AGENTS.md §1.3: 5.2.1 prevalece).
+ * Recorte declarado: el rider "+1d8 si el objetivo es un Fiend o Undead" de la
+ * descripción 5.2.1 no está modelado (el combatiente no expone tipo de criatura).
+ */
 function addUpcastDice(
   baseDice: string,
   upcastDicePerLevel: string | undefined,
@@ -1128,10 +1137,20 @@ export function resolveCastSpell(
       roll = rollD20(ctx.rng, effectiveMode);
     }
     dieResults = roll.rolls;
-    const isCritical = roll.chosen === 20;
+    const isNatural20 = roll.chosen === 20;
     const isAutoMiss = roll.chosen === 1;
     const total = roll.chosen + spellAttackRes.totalMod;
-    const hit = !isAutoMiss && (isCritical || total >= effectiveTargetAc);
+    // SRD 5.2.1 (condición Unconscious / Paralyzed): un ataque que IMPACTE a una
+    // criatura inconsciente es crítico automático si el atacante está a 5 pies o menos.
+    // El motor no modela distancia, así que para conjuros de ataque cuerpo a cuerpo se
+    // asume que el lanzador está dentro de los 5 pies (aproximación declarada).
+    // `autoCritFromMelee` ya resume las condiciones que lo habilitan (unconscious,
+    // paralyzed) igual que el camino de armas en combat.ts.
+    const autoCritVsHelpless =
+      spec.attackType === 'melee' && targetEffects.autoCritFromMelee;
+    // El auto-crítico NO convierte un fallo en impacto: primero se resuelve el impacto.
+    const hit = !isAutoMiss && (isNatural20 || total >= effectiveTargetAc);
+    const isCritical = hit && (isNatural20 || autoCritVsHelpless);
 
     attackRollSummary = {
       rolls: roll.rolls,
@@ -1183,8 +1202,11 @@ export function resolveCastSpell(
     const projectiles =
       (spec.baseProjectiles ?? 1) +
       (spec.projectilesPerUpcast ?? 0) * extraUpcastLevels;
-    const singleExpr = spec.baseDice ?? '1d4+1';
-    damageDiceUsed = `${projectiles}×(${singleExpr})`;
+    // Usa el mismo cómputo de dados que el resto de los branches (base + upcast por
+    // nivel de espacio). Sin tope: SRD 5.2.1 no fija máximo para divine-smite.
+    const singleExpr = computeEffectiveDice() ?? '1d4+1';
+    damageDiceUsed =
+      projectiles > 1 ? `${projectiles}×(${singleExpr})` : singleExpr;
     if (input.declared?.effectDieResults) {
       const res = parseDeclaredDice(singleExpr, input.declared.effectDieResults, projectiles);
       if (!res.ok) {
@@ -1346,8 +1368,12 @@ export function resolveCastSpell(
   const conditionsRemovedAcc: Array<{ actorId: string; condition: Condition5e }> =
     [];
 
-  if (spec.concentration && caster.concentratingOn !== spec.nameEs) {
+  if (spec.concentration) {
     if (caster.concentratingOn) {
+      // SRD 5.2.1: lanzar CUALQUIER conjuro de concentración (incluido el mismo otra
+      // vez, p. ej. maleficio sobre otro objetivo) termina la concentración anterior
+      // antes de aplicar la nueva. El purge se calcula sobre `state` (pre-delta), así
+      // que no puede borrar el efecto que este mismo lanzamiento agrega en el delta.
       const prevPurge = collectConcentrationPurge(
         state,
         caster.id,

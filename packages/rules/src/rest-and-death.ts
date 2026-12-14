@@ -712,6 +712,12 @@ export function resolvePartyRest(
         ...out.delta.spellSlotChanges,
       ];
     }
+    if (out.delta.featureUseChanges?.length) {
+      stateDelta.featureUseChanges = [
+        ...(stateDelta.featureUseChanges ?? []),
+        ...out.delta.featureUseChanges,
+      ];
+    }
     if (out.delta.exhaustionChanges?.length) {
       stateDelta.exhaustionChanges = [
         ...(stateDelta.exhaustionChanges ?? []),

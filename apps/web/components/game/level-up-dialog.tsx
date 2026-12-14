@@ -222,7 +222,8 @@ function LevelUpContent({
   const hitDieSides = Number(hitDie.slice(1));
   const avgDieValue = Math.floor(hitDieSides / 2) + 1;
 
-  const isAsiLevel = (ASI_LEVELS as readonly number[]).includes(targetLevel);
+  const asiLevels = (classSpec?.asiLevels ?? ASI_LEVELS) as readonly number[];
+  const isAsiLevel = asiLevels.includes(targetLevel);
   const existingFeatureIds = React.useMemo(
     () => new Set((character.features ?? []).map((f) => f.id)),
     [character.features],
@@ -663,7 +664,7 @@ function LevelUpContent({
                 </div>
               </section>
 
-              {/* ASI / Feat Picker when targetLevel is in ASI_LEVELS */}
+              {/* ASI / Feat Picker when targetLevel is in the class's asiLevels */}
               {isAsiLevel && (
                 <section className="rounded-none border border-border bg-card/75 p-3.5">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

@@ -959,6 +959,22 @@ export function buildSpellActiveEffect(params: {
         modifiers: [],
       };
 
+    case 'entangle':
+      return {
+        id: effectId,
+        slug: 'spell:entangle',
+        labelEs: 'Enmarañar',
+        sourceActorId,
+        concentrationSpell: 'Enmarañar',
+        durationRounds: 10,
+        remainingRounds: 10,
+        expiryTiming: 'end_of_source_turn',
+        expiresOnCombatEnd: true,
+        expiresOnRest: 'short',
+        linkedCondition: 'restrained',
+        modifiers: [],
+      };
+
     case 'sleep':
       return {
         id: effectId,
