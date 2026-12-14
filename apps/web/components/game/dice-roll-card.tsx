@@ -146,6 +146,15 @@ function parseDamageDieType(expression?: string): DieType {
   return expression ? parseDieType(expression) : "d8";
 }
 
+function parseDamageModifier(expression?: string): number | null {
+  if (!expression) return null;
+  const trimmed = expression.trim();
+  const diceMatch = /^\d+d\d+(?:\s*([+-]\s*\d+))?$/i.exec(trimmed);
+  if (!diceMatch) return null;
+  if (!diceMatch[1]) return 0;
+  return Number(diceMatch[1].replace(/\s+/g, ""));
+}
+
 /** Chip de DAÑO: silueta Elderberry del tipo si existe; si no, la cara del dado. */
 function damageGlyphs(
   damageType?: string,
@@ -420,6 +429,13 @@ function CategoryGlyphIcon({ glyph }: { glyph: CategoryGlyph }) {
 
 function DamageRow({ damage }: { damage: DamageViewModel }) {
   const die = parseDamageDieType(damage.expression);
+  const parsedMod = parseDamageModifier(damage.expression);
+  const diceSum = damage.rolls.reduce((acc, v) => acc + v, 0);
+  const showsExactMath =
+    damage.rolls.length > 0 &&
+    parsedMod !== null &&
+    diceSum + parsedMod === damage.applied;
+
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-secondary/25 px-3.5 py-1.5">
       {damage.rolls.map((roll, idx) => (
@@ -430,10 +446,22 @@ function DamageRow({ damage }: { damage: DamageViewModel }) {
           </span>
         </span>
       ))}
-      <span className="font-mono text-[11px] tabular-nums text-foreground/90">
-        {damage.expression ? `${damage.expression} → ` : "→ "}
-        <span className="font-semibold">{damage.applied}</span>
-      </span>
+      {showsExactMath ? (
+        <span className="font-mono text-[11px] tabular-nums text-foreground/90">
+          {parsedMod !== 0 ? `${formatMod(parsedMod)} = ` : "= "}
+          <span className="font-semibold">{damage.applied}</span>
+          {damage.expression && (
+            <span className="ml-1.5 text-[10px] text-muted-foreground">
+              ({damage.expression})
+            </span>
+          )}
+        </span>
+      ) : (
+        <span className="font-mono text-[11px] tabular-nums text-foreground/90">
+          {damage.expression ? `${damage.expression} → ` : "→ "}
+          <span className="font-semibold">{damage.applied}</span>
+        </span>
+      )}
       {damage.type && (
         <span className="inline-flex items-center gap-1 rounded-none border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
           <ElderberryIcon name={damage.type} className="size-3" />
@@ -598,12 +626,6 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
           </div>
         </div>
 
-        {vm.damage && vm.damage.applied > 0 && <DamageRow damage={vm.damage} />}
-        {vm.healing && vm.healing.applied > 0 && (
-          <HealingRow healing={vm.healing} />
-        )}
-        {vm.deathSaves && <DeathSavesRow saves={vm.deathSaves} />}
-
         {vm.breakdown && vm.breakdown.length > 0 && (
           <div className="flex flex-wrap gap-1 border-t border-border/70 bg-secondary/20 px-3.5 py-1.5 font-mono text-[10px] tabular-nums">
             {vm.breakdown.map((item, idx) => (
@@ -628,6 +650,12 @@ export function DiceRollCard({ part }: { part: DiceRollToolPart }) {
             ))}
           </div>
         )}
+
+        {vm.damage && vm.damage.applied > 0 && <DamageRow damage={vm.damage} />}
+        {vm.healing && vm.healing.applied > 0 && (
+          <HealingRow healing={vm.healing} />
+        )}
+        {vm.deathSaves && <DeathSavesRow saves={vm.deathSaves} />}
       </div>
     </div>
   );

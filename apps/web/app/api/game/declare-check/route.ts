@@ -952,6 +952,7 @@ export async function POST(req: Request) {
         damageApplied: spellRes.damageApplied,
         damageType: spellRes.damageType,
         damageRolls: spellRes.damageRolls,
+        ...(spellRes.damageDiceUsed ? { diceExpression: spellRes.damageDiceUsed } : {}),
         ...(spellRes.healingApplied !== undefined
           ? { healingApplied: spellRes.healingApplied }
           : {}),
@@ -1115,6 +1116,9 @@ export async function POST(req: Request) {
         damageApplied: atkRes.damageApplied,
         damageType: atkRes.damageType,
         damageRolls: atkRes.damageRolls,
+        ...(atkRes.damageExpressionUsed
+          ? { diceExpression: atkRes.damageExpressionUsed }
+          : {}),
         targetHpAfter: atkRes.targetHpAfter,
         targetDefeated: atkRes.targetDefeated,
         ...(nextActiveCombatantName ? { nextActiveCombatantName } : {}),

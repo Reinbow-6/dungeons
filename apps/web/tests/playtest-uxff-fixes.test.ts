@@ -235,6 +235,61 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     });
   });
 
+  it("renders critical attack breakdown above damage row and shows explicit damage modifier math", () => {
+    const attackPart = {
+      type: "tool-declare_check" as const,
+      toolCallId: "tc-crit-longsword",
+      state: "output-available" as const,
+      input: {
+        sceneId: "scene_1",
+        actorId: "pc_kael",
+        purpose: "attack" as const,
+        targetId: "ghoul_2",
+        promptEs: "Atacá con Espada larga",
+      },
+      output: {
+        ok: true,
+        code: "OK",
+        purpose: "attack" as const,
+        checkId: "chk-crit-1",
+        skill: "Espada larga",
+        attackNameEs: "Espada larga",
+        dc: 12,
+        declaredTotal: 25,
+        dieResults: [20],
+        naturalRoll: 20,
+        expectedModifier: 5,
+        breakdown: [
+          {
+            slug: "weapon:longsword",
+            labelEs: "Espada larga",
+            value: 5,
+            type: "item" as const,
+          },
+        ],
+        success: true,
+        hit: true,
+        isCritical: true,
+        margin: 13,
+        damageApplied: 8,
+        damageType: "slashing",
+        damageRolls: [2, 3],
+        diceExpression: "2d8+3",
+        targetName: "Necrófago de río #2",
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(DiceRollCard, { part: attackPart }),
+    );
+    expect(html).toContain("CRÍTICO · 8 daño");
+    expect(html).toContain("+ 3 = ");
+    expect(html).toContain("(2d8+3)");
+    expect(html.indexOf("Espada larga + 5")).toBeLessThan(
+      html.indexOf("(2d8+3)"),
+    );
+  });
+
   it("BUG-04: reconciles manual initiative rolls into CombatStartBanner without leaking across encounters", () => {
     const events: GameEvent[] = [
       {

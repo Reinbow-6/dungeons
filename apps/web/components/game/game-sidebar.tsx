@@ -2070,8 +2070,11 @@ export function GameSidebar({
                               {unlockedIds.length > 0 ? (
                                 <div className="mt-1 flex flex-col gap-1.5 border-t border-border pt-2">
                                   <span className="text-[11px] font-medium text-foreground">
-                                    Pistas descubiertas ({unlockedIds.length}/
-                                    {progress.sceneTotalClues})
+                                    Pistas descubiertas (
+                                    {showDevEventLog
+                                      ? `${unlockedIds.length}/${progress.sceneTotalClues}`
+                                      : unlockedIds.length}
+                                    )
                                   </span>
                                   {currentScene.clues
                                     .filter((c) => unlockedIds.includes(c.id))
@@ -2086,9 +2089,11 @@ export function GameSidebar({
                                         <p className="mt-0.5 text-[11px] text-foreground/90">
                                           {clue.descriptionEs}
                                         </p>
-                                        <p className="mt-0.5 text-[10px] text-success/85 italic dark:text-success/80">
-                                          {clue.tacticalEffectEs}
-                                        </p>
+                                        {showDevEventLog && clue.tacticalEffectEs && (
+                                          <p className="mt-0.5 text-[10px] text-success/85 italic dark:text-success/80">
+                                            {clue.tacticalEffectEs}
+                                          </p>
+                                        )}
                                       </div>
                                     ))}
                                 </div>
