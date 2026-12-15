@@ -2,7 +2,6 @@
 
 import { Dialog } from "@base-ui/react/dialog";
 import {
-  CORE_SPELLS_521,
   XP_THRESHOLDS_BY_LEVEL,
   canCharacterLevelUp,
   deriveCharacterAttacks,
@@ -24,7 +23,6 @@ import {
   type RulesetProfile,
   type Skill,
 } from "@dungeons/rules";
-import { getSpell, spellDisplayName } from "@dungeons/srd";
 import {
   ArrowUpCircleIcon,
   AwardIcon,
@@ -40,11 +38,7 @@ import {
 
 import { Avatar } from "@/components/game/avatar";
 import { DieIcon, parseDieType } from "@/components/game/die-icon";
-import {
-  resolveSpellIconMeta,
-  SpellEffectIcon,
-  SpellSchoolIcon,
-} from "@/components/game/spell-icons";
+import { SpellCard } from "@/components/game/spell-card";
 import { Button } from "@/components/ui/button";
 import { cn, formatFeetAsMeters } from "@/lib/utils";
 
@@ -667,44 +661,10 @@ export function CharacterSheetDialog({
                     )}
                     {character.knownSpells &&
                       character.knownSpells.length > 0 && (
-                        <div className="flex flex-col gap-1">
-                          {character.knownSpells.map((slug) => {
-                            const spec = CORE_SPELLS_521[slug];
-                            const spellLevel = spec?.level ?? getSpell(slug)?.level;
-                            const iconMeta = resolveSpellIconMeta(slug);
-                            return (
-                              <div
-                                key={slug}
-                                className="flex items-center justify-between gap-2 rounded-none border border-border/60 bg-background/60 px-2.5 py-1 text-xs"
-                              >
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <SpellSchoolIcon
-                                    school={iconMeta.school}
-                                    className="size-3.5 shrink-0 text-dice"
-                                  />
-                                  <span className="truncate font-medium">
-                                    {spellDisplayName(slug)}
-                                  </span>
-                                  <span className="hidden text-[10px] text-muted-foreground sm:inline">
-                                    {iconMeta.schoolLabelEs}
-                                  </span>
-                                </span>
-                                <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-                                  <SpellEffectIcon
-                                    effect={iconMeta.effect}
-                                    className="size-3 text-muted-foreground"
-                                  />
-                                  <span>
-                                    {spellLevel !== undefined
-                                      ? spellLevel === 0
-                                        ? "Truco"
-                                        : `Nv.${spellLevel}`
-                                      : slug}
-                                  </span>
-                                </span>
-                              </div>
-                            );
-                          })}
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {character.knownSpells.map((slug) => (
+                            <SpellCard key={slug} slug={slug} />
+                          ))}
                         </div>
                       )}
                   </section>

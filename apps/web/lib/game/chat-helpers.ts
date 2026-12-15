@@ -408,3 +408,49 @@ export function shouldAutoSendInteractiveTurn(
       (part.type === "tool-ask_user" && part.state === "output-available"),
   );
 }
+
+export function formatInlineSpellMarkdown(spellName: string): string {
+  const clean = spellName.trim().replace(/`/g, "'");
+  return clean ? `\`${clean}\`` : "";
+}
+
+export function insertDraftSnippet(
+  current: string,
+  snippet: string,
+  selection?: { start: number; end: number },
+): { text: string; caret: number } {
+  const clean = snippet.trim();
+  if (!clean) {
+    const pos = selection?.end ?? current.length;
+    return { text: current, caret: pos };
+  }
+
+  const rawStart = selection?.start ?? current.length;
+  const rawEnd = selection?.end ?? current.length;
+  const start = Math.max(0, Math.min(current.length, rawStart));
+  const end = Math.max(start, Math.min(current.length, rawEnd));
+  const before = current.slice(0, start);
+  const after = current.slice(end);
+  const prefix = before.length > 0 && !/\s$/.test(before) ? " " : "";
+  const suffix = after.length === 0 || !/^\s/.test(after) ? " " : "";
+  const inserted = `${prefix}${clean}${suffix}`;
+
+  return {
+    text: `${before}${inserted}${after}`,
+    caret: before.length + inserted.length,
+  };
+}
+
+export function removeTrailingDraftToken(
+  current: string,
+  token: string,
+): string {
+  const clean = token.trim();
+  if (!clean) return current;
+  const trimmed = current.replace(/\s+$/, "");
+  if (!trimmed.endsWith(clean)) return current;
+  const before = trimmed.slice(0, trimmed.length - clean.length);
+  if (before.length > 0 && !/\s$/.test(before)) return current;
+  return before;
+}
+

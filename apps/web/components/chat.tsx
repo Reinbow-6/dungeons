@@ -5,6 +5,7 @@ import {
   AGUAS_QUIETAS_PACK,
   getAdventureProgress,
   type AdventurePack,
+  type Combatant,
   type GameEvent,
   type GameState,
 } from "@dungeons/rules"
@@ -19,6 +20,7 @@ import { useAuthAccess } from "@/components/auth-dialog"
 import { ChatMessage } from "@/components/chat-message"
 import { AppSidebar } from "@/components/game/app-sidebar"
 import { ChatHeader } from "@/components/game/chat-header"
+import { CombatActionBar } from "@/components/game/combat-action-bar"
 import { CombatRibbon } from "@/components/game/combat-ribbon"
 import { ContextMeter } from "@/components/game/context-meter"
 import { EpilogueCard } from "@/components/game/epilogue-card"
@@ -72,6 +74,10 @@ import {
   type WorkspaceSurface,
 } from "@/lib/game/chat-helpers"
 import { formatGameEventToast } from "@/lib/game/event-toast"
+import {
+  buildCombatantHandle,
+  getMentionCandidates,
+} from "@/lib/game/direct-commands"
 import {
   formatGroupRoundMessage,
   formatSingleActorMessage,
@@ -217,6 +223,9 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
   const [rightExpanded, setRightExpanded] = React.useState(false)
   const [boardBusy, setBoardBusy] = React.useState(false)
+  const [selectedTargetId, setSelectedTargetId] = React.useState<string | null>(
+    null
+  )
   const setSidebarOpen = React.useCallback(
     (value: boolean | ((prev: boolean) => boolean)) => {
       writeSidebarPrefs((prev) => ({
@@ -1909,6 +1918,79 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     return null
   })()
 
+  const effectiveSelectedTargetId =
+    selectedTargetId && gameState?.combat?.active
+      ? (gameState.combat.combatants.find(
+          (c) => c.id === selectedTargetId && c.kind === "enemy" && !c.defeated
+        )?.id ?? null)
+      : null
+
+  const selectedTargetHandle = React.useMemo(() => {
+    if (!effectiveSelectedTargetId || !gameState) return null
+    return (
+      getMentionCandidates(gameState).find(
+        (m) => m.id === effectiveSelectedTargetId
+      )?.handle ?? null
+    )
+  }, [effectiveSelectedTargetId, gameState])
+
+  const combatActionChar =
+    gameState?.combat?.active
+      ? ((actionActorId ? gameState.characters[actionActorId] : null) ??
+        activeChar ??
+        null)
+      : null
+  const showCombatActionBar = Boolean(
+    gameState?.combat?.active && combatActionChar
+  )
+
+  const revealComposerFromSidebar = React.useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setSidebarOpen(false)
+    } else if (rightExpanded) {
+      setRightExpanded(false)
+    }
+  }, [rightExpanded, setSidebarOpen])
+
+  const handleAppendDraft = React.useCallback(
+    (snippet: string) => {
+      if (promptDisabledReason) return
+      playSound("interaction.tap")
+      revealComposerFromSidebar()
+      promptFormRef.current?.appendDraft(snippet)
+    },
+    [playSound, promptDisabledReason, revealComposerFromSidebar]
+  )
+
+  const handleSelectCombatTarget = React.useCallback(
+    (combatant: Combatant) => {
+      if (promptDisabledReason || !gameState) return
+      const mention =
+        getMentionCandidates(gameState).find((m) => m.id === combatant.id)
+          ?.handle ?? buildCombatantHandle(combatant.name, combatant.id)
+      const token = `@${mention}`
+
+      playSound("interaction.tap")
+      revealComposerFromSidebar()
+
+      if (effectiveSelectedTargetId === combatant.id) {
+        setSelectedTargetId(null)
+        promptFormRef.current?.removeTrailingToken(token)
+        return
+      }
+
+      setSelectedTargetId(combatant.id)
+      promptFormRef.current?.appendDraft(token)
+    },
+    [
+      effectiveSelectedTargetId,
+      gameState,
+      playSound,
+      promptDisabledReason,
+      revealComposerFromSidebar,
+    ]
+  )
+
   const canContinueNarration =
     Boolean(campaignId) &&
     !isBusy &&
@@ -2568,10 +2650,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               <div className="flex flex-col rounded-none">
                 {(showContextMeter ||
                   (showTensionMeter && gameState) ||
+                  showCombatActionBar ||
                   activeTurnStatus !== null ||
                   typingStatusLabel !== null) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x border-t border-border bg-card/70 px-2.5 py-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                       {showContextMeter && (
                         <ContextMeter messages={messages} isBusy={isBusy} />
                       )}
@@ -2586,6 +2669,19 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                           isStreaming={isBusy}
                         />
                       )}
+                      {showCombatActionBar &&
+                        gameState?.combat &&
+                        combatActionChar && (
+                          <CombatActionBar
+                            combat={gameState.combat}
+                            character={combatActionChar}
+                            selectedTargetHandle={selectedTargetHandle}
+                            disabled={Boolean(promptDisabledReason)}
+                            onSelectAction={(draftText) => {
+                              promptFormRef.current?.setDraft(draftText)
+                            }}
+                          />
+                        )}
                       {typingStatusLabel && (
                         <span
                           role="status"
@@ -2636,6 +2732,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                   onTypingChange={notifyTyping}
                   onSubmit={(text) => {
                     setStreamingIntroId(null)
+                    setSelectedTargetId(null)
                     void submitPrompt(text)
                   }}
                   onStop={() => {
@@ -2704,16 +2801,16 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             canAdvanceCombatTurn ? handleAdvanceCombatTurn : undefined
           }
           advancingCombatTurn={advancingCombatTurn}
+          selectedTargetId={effectiveSelectedTargetId}
+          onSelectCombatTarget={
+            !promptDisabledReason ? handleSelectCombatTarget : undefined
+          }
+          onAppendDraft={!promptDisabledReason ? handleAppendDraft : undefined}
           onQuickAction={
             !promptDisabledReason
               ? (commandDraft) => {
                   playSound("interaction.tap")
-                  if (
-                    typeof window !== "undefined" &&
-                    window.innerWidth < 1024
-                  ) {
-                    setSidebarOpen(false)
-                  }
+                  revealComposerFromSidebar()
                   promptFormRef.current?.setDraft(commandDraft)
                 }
               : undefined

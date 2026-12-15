@@ -58,6 +58,12 @@ Este documento define las invariantes técnicas y convenciones de trabajo para e
 [docs/pdf2pack-hybrid.md](docs/pdf2pack-hybrid.md): ahí están las decisiones, las mediciones y las
 seis trampas que ya costaron un bug cada una.
 
+**LLM local (Pass 2 de Dice v2):** [docs/local-llm.md](docs/local-llm.md) — usar llama.cpp local
+(Qwen3.5-text-9B RP en `:8080`) solo como Pass 2 (Narrador) de Dice v2, con Pass 1 en OpenRouter:
+rama en `resolveDiceEngineModels` (`apps/web/lib/ai/provider.ts`), contrato verificado del
+endpoint y riesgos medidos (`suggest_actions`, `firstChunkMs` 20 s vs prefill en frío). Leerlo
+antes de tocar el proveedor o `apps/web/agent/dice-engine.ts`.
+
 ---
 
 ## 4. Flujo de verificación obligatorio

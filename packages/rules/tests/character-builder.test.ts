@@ -8,6 +8,7 @@ import {
   createAguasQuietasInitialState,
   createRng,
   getCheckModifier,
+  LIGHT_EQUIPMENT_BONUS_GOLD,
   PLAYABLE_SPECIES_SPECS,
   resolveAwardXp,
   resolveLevelUp,
@@ -564,5 +565,48 @@ describe('SRD 5.2.1 Character Builder & Catalogs', () => {
         getCheckModifier(clericThaum.character, 'religion', '5e-full').totalMod,
       ).toBe(7);
     }
+  });
+
+  it('adds LIGHT_EQUIPMENT_BONUS_GOLD (+50 po) and clears armor/shield when equipmentChoice is light-gold, and matches class complexity tiers', () => {
+    const lightCleric = buildCustomCharacter({
+      name: 'Lyra Ligera',
+      speciesId: 'human',
+      classId: 'cleric',
+      backgroundId: 'acolyte',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 12, dex: 14, con: 13, int: 10, wis: 15, cha: 8 },
+      backgroundBonuses: { wis: 2, con: 1 },
+      chosenSkills: ['religion', 'insight'],
+      equipmentChoice: 'light-gold',
+      startingArmorId: 'scale-mail',
+      shieldEquipped: true,
+    });
+    expect(lightCleric.ok).toBe(true);
+    if (lightCleric.ok) {
+      expect(lightCleric.character.equippedArmorId).toBeNull();
+      expect(lightCleric.character.shieldEquipped).toBe(false);
+      // Acolyte (8) + Cleric bonus (10) + light-gold (+50) = 68 po
+      expect(lightCleric.character.gold).toBe(18 + LIGHT_EQUIPMENT_BONUS_GOLD);
+    }
+
+    const byComplexity = {
+      low: Object.values(CLASS_PROGRESSION_SPECS)
+        .filter((c) => c.complexity === 'low')
+        .map((c) => c.id)
+        .sort(),
+      medium: Object.values(CLASS_PROGRESSION_SPECS)
+        .filter((c) => c.complexity === 'medium')
+        .map((c) => c.id)
+        .sort(),
+      high: Object.values(CLASS_PROGRESSION_SPECS)
+        .filter((c) => c.complexity === 'high')
+        .map((c) => c.id)
+        .sort(),
+    };
+    expect(byComplexity).toEqual({
+      low: ['fighter', 'rogue'],
+      medium: ['barbarian', 'cleric', 'paladin', 'ranger', 'wizard'],
+      high: ['bard', 'druid', 'monk', 'sorcerer', 'warlock'],
+    });
   });
 });

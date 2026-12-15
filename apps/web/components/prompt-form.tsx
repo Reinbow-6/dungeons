@@ -33,6 +33,10 @@ import {
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
 import {
+  insertDraftSnippet,
+  removeTrailingDraftToken,
+} from "@/lib/game/chat-helpers";
+import {
   DIRECT_COMMANDS,
   getMentionCandidates,
 } from "@/lib/game/direct-commands";
@@ -59,6 +63,8 @@ interface AutocompleteOption {
 
 export interface PromptFormHandle {
   setDraft: (text: string) => void;
+  appendDraft: (snippet: string) => void;
+  removeTrailingToken: (token: string) => void;
 }
 
 export function PromptForm({
@@ -117,23 +123,67 @@ export function PromptForm({
 
   const isBusyRef = React.useRef(isBusy);
   const playSoundRef = React.useRef(playSound);
+  const inputRef = React.useRef(input);
+  const onTypingChangeRef = React.useRef(onTypingChange);
 
   React.useEffect(() => {
     isBusyRef.current = isBusy;
     playSoundRef.current = playSound;
-  }, [isBusy, playSound]);
+    inputRef.current = input;
+    onTypingChangeRef.current = onTypingChange;
+  }, [input, isBusy, onTypingChange, playSound]);
 
   React.useImperativeHandle(
     formRef,
     () => ({
       setDraft(text: string) {
+        inputRef.current = text;
         setInput(text);
         setSelectedIndex(0);
+        onTypingChangeRef.current?.(text.trim().length > 0);
         window.requestAnimationFrame(() => {
           const el = textareaRef.current;
           if (el) {
             el.focus();
             el.setSelectionRange(text.length, text.length);
+          }
+        });
+      },
+      appendDraft(snippet: string) {
+        const prev = inputRef.current;
+        const el = textareaRef.current;
+        const selection =
+          el && el.value === prev
+            ? {
+                start: el.selectionStart ?? prev.length,
+                end: el.selectionEnd ?? prev.length,
+              }
+            : undefined;
+        const { text, caret } = insertDraftSnippet(prev, snippet, selection);
+        inputRef.current = text;
+        setInput(text);
+        setSelectedIndex(0);
+        onTypingChangeRef.current?.(text.trim().length > 0);
+        window.requestAnimationFrame(() => {
+          const targetEl = textareaRef.current;
+          if (targetEl) {
+            targetEl.focus();
+            targetEl.setSelectionRange(caret, caret);
+          }
+        });
+      },
+      removeTrailingToken(token: string) {
+        const prev = inputRef.current;
+        const next = removeTrailingDraftToken(prev, token);
+        inputRef.current = next;
+        setInput(next);
+        setSelectedIndex(0);
+        onTypingChangeRef.current?.(next.trim().length > 0);
+        window.requestAnimationFrame(() => {
+          const targetEl = textareaRef.current;
+          if (targetEl) {
+            targetEl.focus();
+            targetEl.setSelectionRange(next.length, next.length);
           }
         });
       },

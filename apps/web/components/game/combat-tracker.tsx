@@ -1,10 +1,9 @@
 "use client";
 
 import { getEffectiveAc, type Combatant, type CombatState } from "@dungeons/rules";
-import { ChevronRight, Shield, Skull, Swords } from "lucide-react";
+import { ChevronRight, Crosshair, Shield, Skull, Swords } from "lucide-react";
 
 import { findNextCombatantIndex } from "@/components/game/combat-ribbon";
-import { formatFeetAsMeters } from "@/lib/utils";
 
 function getHpBarColor(c: Combatant): string {
   if (c.kind === "enemy") return "bg-destructive";
@@ -47,10 +46,14 @@ export function CombatTracker({
   combat,
   onNextTurn,
   advancingTurn = false,
+  selectedTargetId = null,
+  onSelectTarget,
 }: {
   combat: CombatState | null | undefined;
   onNextTurn?: () => void;
   advancingTurn?: boolean;
+  selectedTargetId?: string | null;
+  onSelectTarget?: (combatant: Combatant) => void;
 }) {
   if (!combat || !combat.active) {
     return null;
@@ -88,52 +91,12 @@ export function CombatTracker({
       </div>
 
       {activeCombatant && !activeCombatant.defeated && (
-        <div className="flex flex-col gap-1.5 rounded-none border border-border bg-muted/70 px-2 py-1.5 text-[11px]">
-          <div className="flex items-center gap-1.5">
-            <ChevronRight className="size-3.5 shrink-0 text-primary" />
-            <span className="text-muted-foreground">Turno actual:</span>
-            <span className="truncate font-semibold text-foreground">
-              {activeCombatant.name}
-            </span>
-          </div>
-          <div
-            aria-label="Economía de acciones del turno"
-            className="grid grid-cols-4 gap-1 font-mono text-[10px]"
-          >
-            <span
-              className={
-                activeCombatant.actionUsed
-                  ? "rounded-none border border-border bg-background/40 px-1 py-0.5 text-center text-muted-foreground line-through opacity-70"
-                  : "rounded-none border border-emerald-500/35 bg-emerald-500/10 px-1 py-0.5 text-center font-medium text-emerald-700 dark:text-emerald-300"
-              }
-            >
-              Acción
-            </span>
-            <span
-              className={
-                activeCombatant.bonusActionUsed
-                  ? "rounded-none border border-border bg-background/40 px-1 py-0.5 text-center text-muted-foreground line-through opacity-70"
-                  : "rounded-none border border-amber-500/35 bg-amber-500/10 px-1 py-0.5 text-center font-medium text-amber-700 dark:text-amber-300"
-              }
-            >
-              Adicional
-            </span>
-            <span
-              className={
-                activeCombatant.reactionUsed
-                  ? "rounded-none border border-border bg-background/40 px-1 py-0.5 text-center text-muted-foreground line-through opacity-70"
-                  : "rounded-none border border-sky-500/35 bg-sky-500/10 px-1 py-0.5 text-center font-medium text-sky-700 dark:text-sky-300"
-              }
-            >
-              Reacción
-            </span>
-            <span
-              title={`Movimiento disponible: ${formatFeetAsMeters(activeCombatant.movementRemaining ?? activeCombatant.speed ?? 30)}`}
-              className="rounded-none border border-border bg-background/70 px-1 py-0.5 text-center tabular-nums text-foreground"
-            >
-              Mov {activeCombatant.movementRemaining ?? activeCombatant.speed ?? 30}p
-            </span>
-          </div>
+        <div className="flex items-center gap-1.5 rounded-none border border-border bg-muted/70 px-2 py-1.5 text-[11px]">
+          <ChevronRight className="size-3.5 shrink-0 text-primary" />
+          <span className="text-muted-foreground">Turno actual:</span>
+          <span className="truncate font-semibold text-foreground">
+            {activeCombatant.name}
+          </span>
         </div>
       )}
 
@@ -142,6 +105,9 @@ export function CombatTracker({
           const isCurrentTurn = idx === combat.turnIndex && !c.defeated;
           const isNextTurn = idx === nextIndex && !c.defeated;
           const isEnemy = c.kind === "enemy";
+          const canTarget = Boolean(onSelectTarget) && isEnemy && !c.defeated;
+          const isTargeted =
+            isEnemy && !c.defeated && selectedTargetId === c.id;
           const hpPercent =
             c.hp.max > 0
               ? Math.max(0, Math.min(100, Math.round((c.hp.current / c.hp.max) * 100)))
@@ -156,17 +122,8 @@ export function CombatTracker({
                 .join(" · ")
             : `Clase de Armadura ${c.ac}`;
 
-          return (
-            <li
-              key={c.id}
-              className={[
-                "flex flex-col gap-1.5 rounded-none border px-2.5 py-2 transition-colors",
-                isCurrentTurn
-                  ? "border-primary/40 border-l-2 border-l-primary bg-primary/[0.06] dark:bg-primary/[0.14]"
-                  : "border-border bg-muted/20",
-                c.defeated ? "opacity-60" : "",
-              ].join(" ")}
-            >
+          const rowContent = (
+            <>
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span
@@ -196,6 +153,12 @@ export function CombatTracker({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
+                  {isTargeted && (
+                    <span className="inline-flex items-center gap-0.5 rounded-none border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
+                      <Crosshair className="size-2.5" aria-hidden="true" />
+                      Objetivo
+                    </span>
+                  )}
                   <span
                     className={`rounded-none border px-1.5 py-0.5 text-[10px] font-medium ${kindBadge.className}`}
                   >
@@ -287,6 +250,48 @@ export function CombatTracker({
                       Cond: {c.conditions.join(", ")}
                     </span>
                   )}
+                </div>
+              )}
+            </>
+          );
+
+          return (
+            <li
+              key={c.id}
+              data-combatant-id={c.id}
+              data-targeted={isTargeted ? "true" : undefined}
+              className={[
+                "rounded-none border transition-colors",
+                isTargeted
+                  ? "border-destructive/60 border-l-2 border-l-destructive bg-destructive/[0.06] dark:bg-destructive/[0.14]"
+                  : isCurrentTurn
+                    ? "border-primary/40 border-l-2 border-l-primary bg-primary/[0.06] dark:bg-primary/[0.14]"
+                    : "border-border bg-muted/20",
+                canTarget && !isTargeted
+                  ? "hover:border-destructive/40 hover:bg-destructive/[0.04]"
+                  : "",
+                c.defeated ? "opacity-60" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {canTarget ? (
+                <button
+                  type="button"
+                  aria-pressed={isTargeted}
+                  onClick={() => onSelectTarget?.(c)}
+                  title={
+                    isTargeted
+                      ? `Quitar objetivo (${c.name})`
+                      : `Targetear a ${c.name} en el chat`
+                  }
+                  className="flex w-full cursor-pointer flex-col gap-1.5 px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  {rowContent}
+                </button>
+              ) : (
+                <div className="flex flex-col gap-1.5 px-2.5 py-2">
+                  {rowContent}
                 </div>
               )}
             </li>

@@ -1,5 +1,6 @@
 "use client"
 
+import { Popover } from "@base-ui/react/popover"
 import {
   AGUAS_QUIETAS_PACK,
   CORE_SPELLS_521,
@@ -22,6 +23,7 @@ import {
   resolveEquippedArmorId,
   resolveShieldEquipped,
   type AdventurePack,
+  type Combatant,
   type CustomCharacterInput,
   type GameEvent,
   type GameState,
@@ -86,17 +88,18 @@ import {
   resolveSpellIconMeta,
   SpellSchoolIcon,
 } from "@/components/game/spell-icons"
+import { SpellCard } from "@/components/game/spell-card"
 import {
   TacticalBoard,
   type BoardClientAction,
 } from "@/components/game/tactical-board"
 import {
   clampRightSidebarWidth,
+  formatInlineSpellMarkdown,
   RIGHT_SIDEBAR_MAX_WIDTH,
   RIGHT_SIDEBAR_MIN_WIDTH,
   type WorkspaceSurface,
 } from "@/lib/game/chat-helpers"
-import { buildCombatantHandle } from "@/lib/game/direct-commands"
 import { VOICE_ARCHETYPES } from "@/lib/tts-models"
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
@@ -144,6 +147,134 @@ function getHpBarColor(current: number, max: number): string {
   return "bg-destructive"
 }
 
+function SidebarSpellTile({
+  slug,
+  actorName,
+  disabled,
+  canInsert,
+  onInsert,
+}: {
+  slug: string
+  actorName: string
+  disabled: boolean
+  canInsert: boolean
+  onInsert: (inlineMarkdown: string) => void
+}) {
+  const [open, setOpen] = React.useState(false)
+  const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  React.useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+    }
+  }, [])
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }
+
+  const scheduleClose = () => {
+    clearCloseTimer()
+    closeTimerRef.current = setTimeout(() => setOpen(false), 110)
+  }
+
+  const spec = CORE_SPELLS_521[slug]
+  const srdSpell = getSpell(slug)
+  const label = spellDisplayName(slug)
+  const spellLvl = spec?.level ?? srdSpell?.level ?? 0
+  const isCantrip = spellLvl === 0
+  const iconMeta = resolveSpellIconMeta(slug)
+  const inlineSpell = formatInlineSpellMarkdown(label)
+
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <div
+        className="relative"
+        onMouseEnter={() => {
+          clearCloseTimer()
+          setOpen(true)
+        }}
+        onMouseLeave={scheduleClose}
+      >
+        <Popover.Trigger
+          nativeButton={false}
+          render={
+            <div className="relative flex w-full">
+              <button
+                type="button"
+                disabled={disabled || !canInsert}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onInsert(inlineSpell)
+                }}
+                title={
+                  disabled
+                    ? `${actorName} está inconsciente o muerto y no puede lanzar conjuros.`
+                    : `${label} (${iconMeta.schoolLabelEs}) · Insertar en el chat`
+                }
+                className="relative flex w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-none border border-dice/30 bg-background/85 p-2 pt-3 text-center transition-colors hover:border-dice disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <span className="absolute right-0 top-0 border-l border-b border-dice/30 bg-dice/10 px-1 font-mono text-[10px] tabular-nums text-dice">
+                  {isCantrip ? "T" : `N${spellLvl}`}
+                </span>
+                {hasElderberrySpellIcon(slug) ? (
+                  <ElderberryIcon name={slug} className="size-5 text-dice" />
+                ) : (
+                  <SpellSchoolIcon
+                    school={iconMeta.school}
+                    className="size-5 text-dice"
+                  />
+                )}
+                <span className="line-clamp-2 text-[10px] leading-tight text-foreground">
+                  {label}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Ver detalles de ${label}`}
+                aria-expanded={open}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  clearCloseTimer()
+                  setOpen((prev) => !prev)
+                }}
+                className={cn(
+                  "absolute left-0 top-0 flex size-5 items-center justify-center border-r border-b border-dice/30 font-mono text-[10px] font-semibold transition-colors md:opacity-70 md:hover:opacity-100",
+                  open
+                    ? "bg-primary text-primary-foreground opacity-100"
+                    : "bg-background/90 text-muted-foreground hover:text-foreground",
+                )}
+              >
+                ?
+              </button>
+            </div>
+          }
+        />
+      </div>
+
+      <Popover.Portal>
+        <Popover.Positioner
+          side="left"
+          align="center"
+          sideOffset={8}
+          className="isolate z-50"
+        >
+          <Popover.Popup
+            onMouseEnter={clearCloseTimer}
+            onMouseLeave={scheduleClose}
+            className="w-72 origin-(--transform-origin) rounded-none shadow-lg outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+          >
+            <SpellCard slug={slug} />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
 export function GameSidebar({
   open,
   onClose,
@@ -173,6 +304,9 @@ export function GameSidebar({
   onRollback,
   onAdvanceCombatTurn,
   advancingCombatTurn = false,
+  selectedTargetId = null,
+  onSelectCombatTarget,
+  onAppendDraft,
   onQuickAction,
   onExportChronicle,
   onCopyChronicle,
@@ -231,6 +365,9 @@ export function GameSidebar({
   onRollback: (targetSeq: number) => Promise<void>
   onAdvanceCombatTurn?: () => Promise<void> | void
   advancingCombatTurn?: boolean
+  selectedTargetId?: string | null
+  onSelectCombatTarget?: (combatant: Combatant) => void
+  onAppendDraft?: (snippet: string) => void
   onQuickAction?: (prompt: string) => void
   onExportChronicle?: () => void
   onCopyChronicle?: () => Promise<boolean> | void
@@ -717,6 +854,8 @@ export function GameSidebar({
                   <CombatTracker
                     combat={state.combat}
                     advancingTurn={advancingCombatTurn}
+                    selectedTargetId={selectedTargetId}
+                    onSelectTarget={onSelectCombatTarget}
                     onNextTurn={
                       onAdvanceCombatTurn
                         ? () => {
@@ -1470,67 +1609,18 @@ export function GameSidebar({
                     activeChar.knownSpells.length > 0 && (
                       <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-1.5">
                         {activeChar.knownSpells.map((slug) => {
-                          const spec = CORE_SPELLS_521[slug]
-                          const srdSpell = getSpell(slug)
-                          const label = spellDisplayName(slug)
-                          const spellLvl = spec?.level ?? srdSpell?.level ?? 0
-                          const isCantrip = spellLvl === 0
-                          const iconMeta = resolveSpellIconMeta(slug)
-                          const firstPcHandle =
-                            activeChar.name.trim().split(/\s+/)[0] ??
-                            activeChar.id
-                          const firstEnemy = state.combat?.active
-                            ? state.combat.combatants.find(
-                                (c) => c.kind === "enemy" && !c.defeated,
-                              )
-                            : undefined
-                          const enemyHandle = firstEnemy
-                            ? buildCombatantHandle(
-                                firstEnemy.name,
-                                firstEnemy.id,
-                              )
-                            : undefined
-                          const targetSuffix =
-                            spec?.kind === "heal"
-                              ? ` @${firstPcHandle}`
-                              : enemyHandle
-                                ? ` @${enemyHandle}`
-                                : ""
+                          const insertSpell = onAppendDraft ?? onQuickAction
                           return (
-                            <button
+                            <SidebarSpellTile
                               key={slug}
-                              type="button"
+                              slug={slug}
+                              actorName={activeChar.name}
                               disabled={activeChar.hp.current <= 0}
-                              onClick={() =>
-                                onQuickAction?.(
-                                  `/hechizo ${slug}${targetSuffix}`
-                                )
+                              canInsert={Boolean(insertSpell)}
+                              onInsert={(inlineSpell) =>
+                                insertSpell?.(inlineSpell)
                               }
-                              title={
-                                activeChar.hp.current <= 0
-                                  ? `${activeChar.name} está inconsciente o muerto y no puede lanzar conjuros.`
-                                  : `${label} (${iconMeta.schoolLabelEs}) · ${spec?.summaryEs ?? `Lanzar ${label}`} · /hechizo ${slug}`
-                              }
-                              className="relative flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-none border border-dice/30 bg-background/85 p-2 pt-3 text-center transition-colors hover:border-dice disabled:cursor-not-allowed disabled:opacity-45"
-                            >
-                              <span className="absolute right-0 top-0 border-l border-b border-dice/30 bg-dice/10 px-1 font-mono text-[10px] tabular-nums text-dice">
-                                {isCantrip ? "T" : `N${spellLvl}`}
-                              </span>
-                              {hasElderberrySpellIcon(slug) ? (
-                                <ElderberryIcon
-                                  name={slug}
-                                  className="size-5 text-dice"
-                                />
-                              ) : (
-                                <SpellSchoolIcon
-                                  school={iconMeta.school}
-                                  className="size-5 text-dice"
-                                />
-                              )}
-                              <span className="line-clamp-2 text-[10px] leading-tight text-foreground">
-                                {label}
-                              </span>
-                            </button>
+                            />
                           )
                         })}
                       </div>

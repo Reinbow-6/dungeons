@@ -32,7 +32,12 @@ import {
   SpellIcon,
 } from "@/components/game/spell-icons";
 import { SensoryUIProvider } from "@/components/ui/sensory-ui/config/provider";
-import { hasFailedResolutionInParts } from "@/lib/game/chat-helpers";
+import {
+  formatInlineSpellMarkdown,
+  hasFailedResolutionInParts,
+  insertDraftSnippet,
+  removeTrailingDraftToken,
+} from "@/lib/game/chat-helpers";
 import {
   describeGameEvent,
   groupPublicEventsByRound,
@@ -383,6 +388,52 @@ describe("HUD-02: CombatRibbon y CombatStartBanner", () => {
     expect(html).toContain("4/7 PG");
     expect(html).toContain("Ronda 2");
     expect(html).toContain("Pasar turno");
+  });
+
+  it("CombatTracker permite targetear solo enemigos vivos y resalta el objetivo", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CombatTracker, {
+        combat,
+        selectedTargetId: "enemy_goblin_1",
+        onSelectTarget: () => {},
+      }),
+    );
+
+    // Enemigo vivo seleccionado: botón presionado + badge Objetivo
+    expect(html).toContain('data-combatant-id="enemy_goblin_1" data-targeted="true"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Objetivo");
+    expect(html).toContain("Quitar objetivo (Goblin explorador)");
+
+    // PJ y enemigos derrotados no se vuelven botones de target
+    expect(html).not.toContain("Targetear a Kael");
+    expect(html).not.toContain("Targetear a Goblin caído");
+    expect(html).not.toContain("Targetear a Miro");
+  });
+
+  it("encadena conjuros inline en markdown y objetivos en el borrador", () => {
+    const spell = formatInlineSpellMarkdown("Bola de fuego");
+    expect(spell).toBe("`Bola de fuego`");
+
+    const step1 = insertDraftSnippet("", spell);
+    expect(step1.text).toBe("`Bola de fuego` ");
+
+    const step2 = insertDraftSnippet(step1.text, "@Goblin_explorador", {
+      start: step1.caret,
+      end: step1.caret,
+    });
+    expect(step2.text).toBe("`Bola de fuego` @Goblin_explorador ");
+
+    const untoggled = removeTrailingDraftToken(step2.text, "@Goblin_explorador");
+    expect(untoggled).toBe("`Bola de fuego` ");
+
+    // No borra un handle si hay texto posterior ni coincidencias parciales
+    expect(
+      removeTrailingDraftToken("`Bola de fuego` @Goblin_explorador y ", "@Goblin_explorador"),
+    ).toBe("`Bola de fuego` @Goblin_explorador y ");
+    expect(
+      removeTrailingDraftToken("@Goblin_explorador_2 ", "@Goblin_explorador"),
+    ).toBe("@Goblin_explorador_2 ");
   });
 
   it("renders inline Comenzó el combate banner", () => {

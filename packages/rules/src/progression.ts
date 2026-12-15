@@ -499,7 +499,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Pícaro',
     shortDescEs:
       'Especialista en sigilo, pericia y ataques furtivos de precisión letal.',
-    complexity: 'medium',
+    complexity: 'low',
     primaryAbilities: ['dex'],
     hitDie: 'd8',
     averageHpPerLevel: 5,
@@ -697,7 +697,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Mago',
     shortDescEs:
       'Erudito de lo arcano con el repertorio mágico más versátil y devastador.',
-    complexity: 'high',
+    complexity: 'medium',
     primaryAbilities: ['int'],
     hitDie: 'd6',
     averageHpPerLevel: 4,
@@ -891,7 +891,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Bárbaro',
     shortDescEs:
       'Combatiente furioso de primera línea con resistencia física y Defensa sin armadura.',
-    complexity: 'low',
+    complexity: 'medium',
     primaryAbilities: ['str', 'con'],
     hitDie: 'd12',
     averageHpPerLevel: 7,
@@ -1080,7 +1080,7 @@ export const CLASS_PROGRESSION_SPECS: Record<
     nameEs: 'Monje',
     shortDescEs:
       'Artista marcial disciplinado que pelea sin armadura con Destreza y Sabiduría.',
-    complexity: 'medium',
+    complexity: 'high',
     primaryAbilities: ['dex', 'wis'],
     hitDie: 'd8',
     averageHpPerLevel: 5,

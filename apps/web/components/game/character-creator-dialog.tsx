@@ -13,6 +13,7 @@ import {
   FIGHTING_STYLE_SPECS,
   getAbilityModifier,
   isWeaponProficientForClass,
+  LIGHT_EQUIPMENT_BONUS_GOLD,
   POINT_BUY_BUDGET,
   POINT_BUY_COSTS,
   PLAYABLE_SPECIES_SPECS,
@@ -58,6 +59,9 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
+import { DieIcon } from "@/components/game/die-icon";
+import { ElderberryIcon } from "@/components/game/elderberry-icon";
+import { SpellCard } from "@/components/game/spell-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn, formatFeetAsMeters } from "@/lib/utils";
@@ -65,26 +69,12 @@ import { cn, formatFeetAsMeters } from "@/lib/utils";
 type WizardStep = 1 | 2 | 3;
 type BonusPattern = "two-one" | "one-one-one";
 type EquipmentChoice = "kit" | "light-gold";
+type ComplexityFilter = "all" | ClassComplexity;
 
-const CLASS_COMPLEXITY_BADGE: Record<
-  ClassComplexity,
-  { label: string; className: string }
-> = {
-  low: {
-    label: "Baja",
-    className:
-      "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  },
-  medium: {
-    label: "Media",
-    className:
-      "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-  high: {
-    label: "Alta",
-    className:
-      "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  },
+const COMPLEXITY_SORT_ORDER: Record<ClassComplexity, number> = {
+  low: 0,
+  medium: 1,
+  high: 2,
 };
 
 const ABILITY_ORDER: readonly Ability[] = [
@@ -151,7 +141,6 @@ interface SpellOption {
   id: string;
   nameEs: string;
   level: number;
-  summaryEs: string;
   isCoreEngine: boolean;
 }
 
@@ -306,7 +295,6 @@ function getStarterSpellOptions(classId: CharacterClassId): {
       id: sp.index,
       nameEs: spellDisplayName(sp.index),
       level: sp.level,
-      summaryEs: core?.summaryEs ?? sp.descriptionEs,
       isCoreEngine: Boolean(core),
     });
   }
@@ -319,7 +307,6 @@ function getStarterSpellOptions(classId: CharacterClassId): {
         id: core.id,
         nameEs: spellDisplayName(core.id),
         level: core.level,
-        summaryEs: core.summaryEs,
         isCoreEngine: true,
       });
     }
@@ -355,7 +342,7 @@ export interface CharacterCreatorDialogProps {
 
 const STEP_TABS: ReadonlyArray<{ step: WizardStep; title: string }> = [
   { step: 1, title: "1. Identidad, Especie y Clase" },
-  { step: 2, title: "2. Atributos SRD 5.2.1" },
+  { step: 2, title: "2. Atributos" },
   { step: 3, title: "3. Habilidades, Conjuros y Equipo" },
 ];
 
@@ -431,6 +418,8 @@ function CharacterCreatorContent({
     React.useState<CharacterSpeciesId>(defaultSpeciesId);
   const [classId, setClassId] =
     React.useState<CharacterClassId>(defaultClassId);
+  const [complexityFilter, setComplexityFilter] =
+    React.useState<ComplexityFilter>("all");
 
   const [abilityMethod, setAbilityMethod] =
     React.useState<AbilityGenerationMethod>(
@@ -476,6 +465,7 @@ function CharacterCreatorContent({
 
   const [equipmentChoice, setEquipmentChoice] = React.useState<EquipmentChoice>(
     () => {
+      if (initialCustom?.equipmentChoice) return initialCustom.equipmentChoice;
       if (
         initialCustom &&
         initialCustom.startingArmorId === null &&
@@ -564,7 +554,10 @@ function CharacterCreatorContent({
           ]
         : [],
   });
-  const startingGoldPo = backgroundSpec.startingGold + startingKit.bonusGold;
+  const kitGoldPo = backgroundSpec.startingGold + startingKit.bonusGold;
+  const lightGoldPo = kitGoldPo + LIGHT_EQUIPMENT_BONUS_GOLD;
+  const startingGoldPo =
+    equipmentChoice === "light-gold" ? lightGoldPo : kitGoldPo;
 
   // Live validations
   const pointBuyCheck = validatePointBuy(baseAbilities);
@@ -683,6 +676,7 @@ function CharacterCreatorContent({
       ...(classId === "rogue" && expertiseSkills.length > 0
         ? { expertiseSkills }
         : {}),
+      equipmentChoice,
       startingWeaponId: effectiveWeapon,
       startingArmorId: effectiveArmor,
       shieldEquipped: effectiveShield,
@@ -970,7 +964,7 @@ function CharacterCreatorContent({
     if (!parsed.success) {
       setSubmitError(
         parsed.error.issues[0]?.message ??
-          "El personaje no cumple el esquema SRD 5.2.1.",
+          "Completá los campos requeridos antes de confirmar.",
       );
       return;
     }
@@ -991,6 +985,25 @@ function CharacterCreatorContent({
       setSubmitting(false);
     }
   }
+
+  const sortedClasses = React.useMemo(
+    () =>
+      [...CORE_CLASS_SPECS].sort((a, b) => {
+        const diff =
+          COMPLEXITY_SORT_ORDER[a.complexity] -
+          COMPLEXITY_SORT_ORDER[b.complexity];
+        if (diff !== 0) return diff;
+        return a.nameEs.localeCompare(b.nameEs, "es");
+      }),
+    [],
+  );
+  const filteredClasses = React.useMemo(
+    () =>
+      complexityFilter === "all"
+        ? sortedClasses
+        : sortedClasses.filter((cls) => cls.complexity === complexityFilter),
+    [complexityFilter, sortedClasses],
+  );
 
   const normalizedSpellSearch = spellSearch.trim().toLowerCase();
   const filteredCantrips = spellCatalog.cantrips.filter(
@@ -1019,12 +1032,11 @@ function CharacterCreatorContent({
             >
               {isEditing
                 ? "Editar personaje personalizado"
-                : "Creador de personaje SRD 5.2.1"}
+                : "Creador de personaje"}
             </Dialog.Title>
           </div>
           <Dialog.Description className="mt-0.5 text-[11px] text-muted-foreground">
-            Asistente de nivel 1 · Geometría de ficha y economía en piezas de
-            oro (po)
+            Asistente de nivel 1 · Atributos, habilidades, conjuros y equipo inicial
           </Dialog.Description>
         </div>
         <Dialog.Close
@@ -1115,11 +1127,11 @@ function CharacterCreatorContent({
                 )}
               </section>
 
-              {/* Species Selector (SRD 5.2.1) */}
+              {/* Species Selector */}
               <section className="rounded-none border border-border bg-card/70 p-3.5">
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Especie SRD 5.2.1 ({PLAYABLE_SPECIES_SPECS.length} disponibles)
+                    Especie ({PLAYABLE_SPECIES_SPECS.length} disponibles)
                   </h3>
                   <span className="font-mono text-[10px] text-muted-foreground">
                     {speciesSpec.nameEs} · {formatFeetAsMeters(speciesSpec.speed)}
@@ -1157,60 +1169,130 @@ function CharacterCreatorContent({
                 </div>
               </section>
 
-              {/* Class Selector (12 SRD 5.2.1 classes) */}
+              {/* Class Selector (12 classes) */}
               <section className="rounded-none border border-border bg-card/70 p-3.5">
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Clase inicial (12 clases SRD 5.2.1)
+                    Clase inicial ({CORE_CLASS_SPECS.length} clases)
                   </h3>
                   <span className="font-mono text-[10px] text-muted-foreground">
                     {classSpec.nameEs} · {classSpec.hitDie}
                   </span>
                 </div>
+
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border border-border bg-background/70 px-2.5 py-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      Complejidad:
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Filtrar clases por complejidad"
+                      className="inline-flex border border-border bg-secondary"
+                    >
+                      {(
+                        [
+                          { id: "all", label: "Todas" },
+                          { id: "low", label: "Fácil" },
+                          { id: "medium", label: "Promedio" },
+                          { id: "high", label: "Compleja" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={complexityFilter === opt.id}
+                          onClick={() => setComplexityFilter(opt.id)}
+                          className={cn(
+                            "border-r border-border px-2.5 py-1 text-[11px] font-medium transition-colors last:border-r-0",
+                            complexityFilter === opt.id
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                    {filteredClasses.length} de {CORE_CLASS_SPECS.length}
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {CORE_CLASS_SPECS.map((cls) => {
+                  {filteredClasses.map((cls, idx) => {
                     const selected = cls.id === classId;
-                    const complexity = CLASS_COMPLEXITY_BADGE[cls.complexity];
+                    const prevTier =
+                      idx > 0 ? filteredClasses[idx - 1]?.complexity : null;
+                    const showTierHeader =
+                      complexityFilter === "all" && cls.complexity !== prevTier;
+                    const tierLabel =
+                      cls.complexity === "low"
+                        ? "Fácil"
+                        : cls.complexity === "medium"
+                          ? "Promedio"
+                          : "Compleja";
                     return (
-                      <button
-                        key={cls.id}
-                        type="button"
-                        onClick={() => handleSelectClass(cls.id)}
-                        className={cn(
-                          "flex flex-col gap-1 rounded-none border p-2.5 text-left transition-colors",
-                          selected
-                            ? "border-primary border-l-2 border-l-primary bg-primary/[0.08]"
-                            : "border-border bg-background/60 hover:border-foreground/35",
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-foreground">
-                            {cls.nameEs}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <span
-                              className={cn(
-                                "rounded-none border px-1 py-0.5 font-mono text-[9.5px]",
-                                complexity.className,
-                              )}
-                              title={`Complejidad: ${complexity.label}`}
-                            >
-                              {complexity.label}
+                      <React.Fragment key={cls.id}>
+                        {showTierHeader && (
+                          <div className="col-span-full mt-1 flex items-center gap-2 first:mt-0">
+                            <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                              {tierLabel}
                             </span>
-                            {cls.spellcastingAbility && (
-                              <span className="rounded-none border border-indigo-500/40 bg-indigo-500/10 px-1 py-0.5 font-mono text-[9.5px] text-indigo-700 dark:text-indigo-300">
-                                Conjuros
-                              </span>
-                            )}
-                            <span className="rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                              {cls.hitDie}
-                            </span>
+                            <span className="h-px flex-1 bg-border/60" />
                           </div>
-                        </div>
-                        <p className="text-[11px] leading-snug text-muted-foreground">
-                          {cls.shortDescEs}
-                        </p>
-                      </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleSelectClass(cls.id)}
+                          className={cn(
+                            "flex flex-col gap-1.5 rounded-none border p-2.5 text-left transition-colors",
+                            selected
+                              ? "border-primary border-l-2 border-l-primary bg-primary/[0.08]"
+                              : "border-border bg-background/60 hover:border-foreground/35",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
+                              <ElderberryIcon
+                                name={cls.id}
+                                className={cn(
+                                  "size-4 shrink-0",
+                                  selected
+                                    ? "text-primary"
+                                    : "text-muted-foreground",
+                                )}
+                              />
+                              <span className="truncate">{cls.nameEs}</span>
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {cls.spellcastingAbility && (
+                                <span
+                                  title="Clase lanzadora de conjuros"
+                                  className="inline-flex items-center gap-1 rounded-none border border-dice/40 bg-dice/10 px-1.5 py-0.5 text-[10px] font-medium text-dice"
+                                >
+                                  <BookOpenIcon className="size-3 shrink-0" />
+                                  <span>Conjuros</span>
+                                </span>
+                              )}
+                              <span
+                                title={`Dado de puntos de golpe: ${cls.hitDie}`}
+                                className="inline-flex items-center gap-1 rounded-none border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+                              >
+                                <DieIcon
+                                  die={cls.hitDie}
+                                  className="size-3 shrink-0"
+                                />
+                                <span>{cls.hitDie}</span>
+                              </span>
+                            </div>
+                          </div>
+                          <p className="text-[11px] leading-snug text-muted-foreground">
+                            {cls.shortDescEs}
+                          </p>
+                        </button>
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -1226,7 +1308,7 @@ function CharacterCreatorContent({
                       </h4>
                     </div>
                     <span className="rounded-none border border-amber-500/35 bg-background/60 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
-                      {UPCOMING_CLASSES_ES.length} clases SRD en desarrollo
+                      {UPCOMING_CLASSES_ES.length} clases en desarrollo
                     </span>
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -1261,13 +1343,12 @@ function CharacterCreatorContent({
                   <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                     Vista previa de nivel 1
                   </h3>
-                  <span
-                    className={cn(
-                      "rounded-none border px-1.5 py-0.5 font-mono text-[9.5px]",
-                      CLASS_COMPLEXITY_BADGE[classSpec.complexity].className,
-                    )}
-                  >
-                    Complejidad {CLASS_COMPLEXITY_BADGE[classSpec.complexity].label}
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-foreground">
+                    <ElderberryIcon
+                      name={classSpec.id}
+                      className="size-3.5 text-primary"
+                    />
+                    <span>{classSpec.nameEs}</span>
                   </span>
                 </div>
                 <div className="mb-3 grid grid-cols-2 gap-2">
@@ -1275,15 +1356,19 @@ function CharacterCreatorContent({
                     <span className="text-[10px] uppercase text-muted-foreground">
                       Dado de golpe
                     </span>
-                    <p className="font-mono text-sm font-bold text-foreground">
-                      1{classSpec.hitDie}
+                    <p className="mt-0.5 flex items-center gap-1.5 font-mono text-sm font-bold tabular-nums text-foreground">
+                      <DieIcon
+                        die={classSpec.hitDie}
+                        className="size-3.5 text-muted-foreground"
+                      />
+                      <span>1{classSpec.hitDie}</span>
                     </p>
                   </div>
                   <div className="rounded-none border border-border bg-background/70 p-2">
                     <span className="text-[10px] uppercase text-muted-foreground">
                       Velocidad
                     </span>
-                    <p className="font-mono text-sm font-bold text-foreground">
+                    <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-foreground">
                       {formatFeetAsMeters(speciesSpec.speed)}
                     </p>
                   </div>
@@ -1291,8 +1376,9 @@ function CharacterCreatorContent({
                     <span className="text-[10px] uppercase text-muted-foreground">
                       PG base Nv. 1
                     </span>
-                    <p className="font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                      {previewHp} PG
+                    <p className="mt-0.5 flex items-center gap-1.5 font-mono text-sm font-bold tabular-nums text-success">
+                      <DieIcon die={classSpec.hitDie} className="size-3.5" />
+                      <span>{previewHp} PG</span>
                     </p>
                   </div>
                   <div className="rounded-none border border-border bg-background/70 p-2">
@@ -1522,7 +1608,7 @@ function CharacterCreatorContent({
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
                   <div>
                     <p className="text-[11px] font-medium text-foreground">
-                      Bonificadores de trasfondo SRD 5.2.1 (+3 totales)
+                      Bonificadores de trasfondo (+3 totales)
                     </p>
                     <p className="text-[10.5px] text-muted-foreground">
                       Elegí +2/+1 en dos atributos o +1/+1/+1 en tres atributos
@@ -1737,7 +1823,7 @@ function CharacterCreatorContent({
               <section className="rounded-none border border-border bg-card/70 p-3.5">
                 <div className="mb-2.5 flex items-center justify-between">
                   <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Trasfondo SRD 5.2.1
+                    Trasfondo
                   </h3>
                   <span className="font-mono text-[10px] text-primary">
                     +{backgroundSpec.startingGold} po base
@@ -2073,45 +2159,42 @@ function CharacterCreatorContent({
                     className="mb-2.5 h-7 rounded-none border border-border bg-background text-xs"
                   />
 
-                  <div className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
+                  <div className="flex max-h-[26rem] flex-col gap-3 overflow-y-auto pr-1">
                     {filteredCantrips.length > 0 && (
                       <div>
-                        <p className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                           Trucos (Nivel 0)
                         </p>
-                        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           {filteredCantrips.map((spell) => {
                             const selected = knownSpells.includes(spell.id);
                             const maxC = Math.max(1, level1SpellQuota.cantrips);
                             const disabled =
                               !selected && selectedCantripCount >= maxC;
                             return (
-                              <button
+                              <SpellCard
                                 key={spell.id}
-                                type="button"
+                                slug={spell.id}
+                                selected={selected}
                                 disabled={disabled}
-                                onClick={() => handleToggleSpell(spell)}
-                                className={cn(
-                                  "flex flex-col gap-0.5 rounded-none border px-2 py-1.5 text-left transition-colors disabled:opacity-45",
-                                  selected
-                                    ? "border-indigo-500/60 bg-indigo-500/10"
-                                    : "border-border bg-background/60 hover:border-foreground/35",
-                                )}
-                              >
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="truncate font-medium text-foreground">
-                                    {spell.nameEs}
-                                  </span>
-                                  {spell.isCoreEngine && (
-                                    <span className="shrink-0 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-1 py-0.2 font-mono text-[9px] text-emerald-700 dark:text-emerald-300">
-                                      Motor
+                                footer={
+                                  <>
+                                    <span className="font-mono text-[10px] text-muted-foreground">
+                                      Uso libre
                                     </span>
-                                  )}
-                                </div>
-                                <span className="line-clamp-1 text-[10px] text-muted-foreground">
-                                  {spell.summaryEs}
-                                </span>
-                              </button>
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant={selected ? "default" : "outline"}
+                                      disabled={disabled}
+                                      className="rounded-none"
+                                      onClick={() => handleToggleSpell(spell)}
+                                    >
+                                      {selected ? "Elegido ✓" : "Elegir"}
+                                    </Button>
+                                  </>
+                                }
+                              />
                             );
                           })}
                         </div>
@@ -2120,42 +2203,39 @@ function CharacterCreatorContent({
 
                     {filteredLevel1Spells.length > 0 && (
                       <div>
-                        <p className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                           Conjuros de Nivel 1
                         </p>
-                        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           {filteredLevel1Spells.map((spell) => {
                             const selected = knownSpells.includes(spell.id);
                             const maxS = Math.max(1, level1SpellQuota.spells);
                             const disabled =
                               !selected && selectedLevel1SpellCount >= maxS;
                             return (
-                              <button
+                              <SpellCard
                                 key={spell.id}
-                                type="button"
+                                slug={spell.id}
+                                selected={selected}
                                 disabled={disabled}
-                                onClick={() => handleToggleSpell(spell)}
-                                className={cn(
-                                  "flex flex-col gap-0.5 rounded-none border px-2 py-1.5 text-left transition-colors disabled:opacity-45",
-                                  selected
-                                    ? "border-indigo-500/60 bg-indigo-500/10"
-                                    : "border-border bg-background/60 hover:border-foreground/35",
-                                )}
-                              >
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="truncate font-medium text-foreground">
-                                    {spell.nameEs}
-                                  </span>
-                                  {spell.isCoreEngine && (
-                                    <span className="shrink-0 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-1 py-0.2 font-mono text-[9px] text-emerald-700 dark:text-emerald-300">
-                                      Motor
+                                footer={
+                                  <>
+                                    <span className="font-mono text-[10px] text-muted-foreground">
+                                      Espacio Nv. 1
                                     </span>
-                                  )}
-                                </div>
-                                <span className="line-clamp-1 text-[10px] text-muted-foreground">
-                                  {spell.summaryEs}
-                                </span>
-                              </button>
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant={selected ? "default" : "outline"}
+                                      disabled={disabled}
+                                      className="rounded-none"
+                                      onClick={() => handleToggleSpell(spell)}
+                                    >
+                                      {selected ? "Elegido ✓" : "Elegir"}
+                                    </Button>
+                                  </>
+                                }
+                              />
                             );
                           })}
                         </div>
@@ -2189,7 +2269,7 @@ function CharacterCreatorContent({
                       <span>Kit de clase</span>
                     </div>
                     <span className="text-[10.5px] text-muted-foreground">
-                      Arma, armadura permitida y {startingGoldPo} po
+                      Arma, armadura permitida y {kitGoldPo} po
                     </span>
                   </button>
 
@@ -2205,10 +2285,10 @@ function CharacterCreatorContent({
                   >
                     <div className="flex items-center gap-1.5 font-semibold text-foreground">
                       <CoinsIcon className="size-3.5 text-amber-500" />
-                      <span>Ligero + {startingGoldPo} po</span>
+                      <span>Ligero + {lightGoldPo} po</span>
                     </div>
                     <span className="text-[10.5px] text-muted-foreground">
-                      Sin armadura inicial; listo para comprar en Tienda
+                      Sin armadura inicial; +{LIGHT_EQUIPMENT_BONUS_GOLD} po extra para comprar en Tienda
                     </span>
                   </button>
                 </div>

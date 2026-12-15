@@ -37,6 +37,8 @@ export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8] as const;
 
 export const POINT_BUY_BUDGET = 27;
 
+export const LIGHT_EQUIPMENT_BONUS_GOLD = 50;
+
 export const POINT_BUY_COSTS: Record<number, number> = {
   8: 0,
   9: 1,
@@ -1041,8 +1043,11 @@ export const CustomCharacterInputSchema = z
     backgroundBonuses: z
       .record(AbilitySchema, z.number().int().min(1).max(2))
       .optional(),
-    chosenSkills: z.array(SkillSchema).min(1),
+    chosenSkills: z
+      .array(SkillSchema)
+      .min(1, 'Elegí al menos una habilidad inicial.'),
     expertiseSkills: z.array(SkillSchema).optional(),
+    equipmentChoice: z.enum(['kit', 'light-gold']).optional(),
     startingWeaponId: StandardWeaponIdSchema.optional(),
     startingArmorId: z.string().min(1).nullable().optional(),
     shieldEquipped: z.boolean().optional(),
@@ -1228,8 +1233,15 @@ export function buildCustomCharacter(
   const kit = CLASS_STARTING_KITS[input.classId];
   const weaponId = input.startingWeaponId ?? kit.weaponId;
   const armorIdRaw =
-    input.startingArmorId !== undefined ? input.startingArmorId : kit.armorId;
-  const shieldEquipped = input.shieldEquipped ?? kit.shield;
+    input.equipmentChoice === 'light-gold'
+      ? null
+      : input.startingArmorId !== undefined
+        ? input.startingArmorId
+        : kit.armorId;
+  const shieldEquipped =
+    input.equipmentChoice === 'light-gold'
+      ? false
+      : (input.shieldEquipped ?? kit.shield);
   const divineOrder: DivineOrderId | undefined =
     input.classId === 'cleric' ? (input.divineOrder ?? 'protector') : undefined;
   const fightingStyleId: FightingStyleId | undefined =
@@ -1531,7 +1543,10 @@ export function buildCustomCharacter(
     features,
   });
 
-  const startingGold = (backgroundSpec?.startingGold ?? 10) + kit.bonusGold;
+  const startingGold =
+    (backgroundSpec?.startingGold ?? 10) +
+    kit.bonusGold +
+    (input.equipmentChoice === 'light-gold' ? LIGHT_EQUIPMENT_BONUS_GOLD : 0);
 
   const rawCharacter: Character = {
     id: input.id ?? slugifyCharacterId(input.name),
