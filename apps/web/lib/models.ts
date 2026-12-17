@@ -7,8 +7,8 @@ export type CampaignEngine = "v1" | "v2";
 export type ReasoningEffort = "none" | "low" | "medium" | "high";
 
 export const DICE_ENGINE_MODEL_ID = "dice:v2";
-export const DICE_PASS1_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
-export const DICE_PASS2_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
+export const DICE_PASS1_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214";
+export const DICE_PASS2_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214";
 
 export interface ModelOption {
   id: string;
@@ -26,10 +26,10 @@ export type GatewayModel = ModelOption;
 
 export const MODELS: ModelOption[] = [
   {
-    id: "openrouter:deepseek/deepseek-v4.1-flash-1017",
+    id: "openrouter:deepseek/deepseek-v4.1-flash-1214",
     name: "Whale",
     provider: "openrouter",
-    modelId: "deepseek/deepseek-v4.1-flash-1017",
+    modelId: "deepseek/deepseek-v4.1-flash-1214",
     accessTier: "whitelisted",
     engine: "v1",
     supportsReasoning: true,

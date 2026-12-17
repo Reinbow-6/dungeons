@@ -68,7 +68,7 @@ export const ResolveUseFeatureInputSchema = z
     slotLevels: z.array(z.number().int().min(1).max(5)).optional(),
     amount: z.number().int().min(1).optional(),
     damageType: z.string().min(1).optional(),
-    declaredRoll: z.number().int().min(1).max(20).optional(),
+    declaredRoll: z.number().int().min(1).max(40).optional(),
     actionCost: CombatActionCostSchema.optional(),
     reason: z.string().trim().max(500).optional(),
     visibility: VisibilitySchema.optional(),
@@ -91,6 +91,7 @@ export type UseFeatureErrorCode =
   | 'UNKNOWN_TARGET'
   | 'INVALID_TARGET'
   | 'NO_SPENT_SLOTS'
+  | 'WRONG_MODE'
   | ActionEconomyErrorCode;
 
 export type ResolveUseFeatureResult =
@@ -299,6 +300,13 @@ export function resolveUseFeature(
 
   switch (input.featureId) {
     case 'second_wind': {
+      if (actor.rollAuthority === 'player-declared' && input.declaredRoll === undefined) {
+        return {
+          ok: false,
+          code: 'WRONG_MODE',
+          messageEs: `${actor.name} juega en modo Manual: declarale la tirada de Tomar aliento (1d10) con declaredRoll.`,
+        };
+      }
       if (
         input.declaredRoll !== undefined &&
         (input.declaredRoll < 1 || input.declaredRoll > 10)
@@ -559,13 +567,14 @@ export function resolveUseFeature(
             slug: 'feature:innate_sorcery:adv',
             labelEs: 'Hechicería innata',
             target: 'attack',
+            predicate: ['spell_attack'],
             type: 'circumstance',
             grantsAdvantage: true,
           },
         ],
       };
       stateDelta.effectsAdded = [{ targetId: actor.id, effect }];
-      summaryEs = `${actor.name} desata Hechicería innata (ventaja en ataques con conjuro).`;
+      summaryEs = `${actor.name} desata Hechicería innata (+1 CD de salvación y ventaja en ataques con conjuro).`;
       break;
     }
 
@@ -594,6 +603,13 @@ export function resolveUseFeature(
           messageEs: `El objetivo "${input.targetId}" no existe en la escena ni en el combate activo.`,
         };
       }
+      if (actor.rollAuthority === 'player-declared' && input.declaredRoll === undefined) {
+        return {
+          ok: false,
+          code: 'WRONG_MODE',
+          messageEs: `${actor.name} juega en modo Manual: declarale la tirada de daño de Arma de aliento con declaredRoll.`,
+        };
+      }
 
       targetId = targetChar?.id ?? targetComb!.id;
       targetName = targetChar?.name ?? targetComb!.name;
@@ -601,14 +617,19 @@ export function resolveUseFeature(
         8 +
         getAbilityModifier(actor.abilities.con) +
         getProficiencyBonus(actor.level);
-      const diceExpr =
-        actor.level >= 17
-          ? '4d10'
-          : actor.level >= 11
-            ? '3d10'
-            : actor.level >= 5
-              ? '2d10'
-              : '1d10';
+      const breathDieCount =
+        actor.level >= 17 ? 4 : actor.level >= 11 ? 3 : actor.level >= 5 ? 2 : 1;
+      const diceExpr = `${breathDieCount}d10`;
+      if (
+        input.declaredRoll !== undefined &&
+        (input.declaredRoll < breathDieCount || input.declaredRoll > breathDieCount * 10)
+      ) {
+        return {
+          ok: false,
+          code: 'INVALID_INPUT',
+          messageEs: `La tirada de Arma de aliento debe estar entre ${breathDieCount} y ${breathDieCount * 10} (${diceExpr}).`,
+        };
+      }
       const damageType = input.damageType?.trim().toLowerCase() || 'fire';
 
       let saveTotal: number;
@@ -642,18 +663,28 @@ export function resolveUseFeature(
         if (conds.autoFailStrDexSaves) {
           saveTotal = 0;
         } else {
+          const dexMod = targetComb?.abilities
+            ? getAbilityModifier(targetComb.abilities.dex)
+            : 0;
           saveTotal =
             rollD20(ctx.rng, conds.disadvantageOnDexSaves ? 'disadvantage' : 'normal')
-              .chosen;
+              .chosen + dexMod;
         }
       }
 
       const saved = saveTotal >= dc;
-      const dmgRoll = rollDice(diceExpr, ctx.rng);
-      rolls = dmgRoll.rolls;
+      let breathRawTotal: number;
+      if (input.declaredRoll !== undefined) {
+        rolls = [input.declaredRoll];
+        breathRawTotal = input.declaredRoll;
+      } else {
+        const dmgRoll = rollDice(diceExpr, ctx.rng);
+        rolls = dmgRoll.rolls;
+        breathRawTotal = dmgRoll.total;
+      }
       const afterSave = saved
-        ? Math.floor(dmgRoll.total / 2)
-        : dmgRoll.total;
+        ? Math.floor(breathRawTotal / 2)
+        : breathRawTotal;
       const dmgRel = resolveDamageRelation(afterSave, damageType, {
         immunities: targetComb?.immunities,
         vulnerabilities: targetComb?.vulnerabilities,
@@ -788,6 +819,9 @@ export function resolveUseFeature(
     stateDelta.combat = nextCombat;
   }
 
+  const declaredRollUsed =
+    input.declaredRoll !== undefined &&
+    (input.featureId === 'second_wind' || input.featureId === 'breath_weapon');
   const nextSeq = state.lastSeq + 1;
   const event: GameEvent = {
     id: ctx.createId(),
@@ -795,11 +829,15 @@ export function resolveUseFeature(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'FEATURE_USED',
-    source: 'engine',
+    source: declaredRollUsed ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: actor.id,
     checkId: null,
-    declaredTotal: null,
+    declaredTotal: declaredRollUsed
+      ? input.featureId === 'second_wind'
+        ? input.declaredRoll! + actor.level
+        : input.declaredRoll!
+      : null,
     dieResults: rolls ?? null,
     payload: {
       sceneId: input.sceneId,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyDelta,
   createAguasQuietasInitialState,
   createRng,
   reduceEvents,
@@ -8,7 +9,9 @@ import {
   resolveInventoryChange,
   rollbackToSeq,
   transitionScene,
+  type ActiveEffect,
   type GameEvent,
+  type GameState,
 } from '../src/index.js';
 
 function makeContext(seed = 99) {
@@ -229,5 +232,103 @@ describe('event_log replay & rollback', () => {
       rb.state.characters.pc_kael!.inventory.find((i) => i.itemId === 'rations')
         ?.quantity,
     ).toBe(3);
+  });
+
+  it('resolves unlocked clue scene IDs for NPC encounter tracking and deduplicates effects per sourceActorId', () => {
+    const base = createAguasQuietasInitialState();
+    const stateWithNpcs: GameState = {
+      ...base,
+      npcs: {
+        npc_zero: {
+          id: 'npc_zero',
+          name: 'Falso Indice Cero',
+          roleEs: 'Testigo',
+          disposition: 'neutral',
+          affinity: 0,
+          voiceArchetype: 'authority',
+          sceneIds: ['0'],
+          encountered: false,
+          memories: [],
+        },
+        npc_other_scene: {
+          id: 'npc_other_scene',
+          name: 'Explorador del Campamento',
+          roleEs: 'Vigía',
+          disposition: 'neutral',
+          affinity: 0,
+          voiceArchetype: 'rogue',
+          sceneIds: ['escena_04_campamento'],
+          encountered: false,
+          memories: [],
+        },
+      },
+    };
+    const campClueId = stateWithNpcs.scenes.escena_04_campamento?.clues[0]?.id;
+    expect(campClueId).toBeDefined();
+    if (!campClueId) return;
+
+    const afterClue = applyDelta(
+      stateWithNpcs,
+      { cluesUnlocked: [campClueId] },
+      1,
+    );
+    expect(afterClue.npcs?.npc_zero?.encountered).toBe(false);
+    expect(afterClue.npcs?.npc_other_scene?.encountered).toBe(true);
+
+    // Effects with same slug but different sourceActorId are both kept; same source replaces
+    const blessA: ActiveEffect = {
+      id: 'eff_bless_a',
+      slug: 'bless',
+      labelEs: 'Bendición (A)',
+      sourceActorId: 'pc_cleric_a',
+      durationRounds: 10,
+      remainingRounds: 10,
+      modifiers: [],
+    };
+    const blessB: ActiveEffect = {
+      id: 'eff_bless_b',
+      slug: 'bless',
+      labelEs: 'Bendición (B)',
+      sourceActorId: 'pc_cleric_b',
+      durationRounds: 10,
+      remainingRounds: 10,
+      modifiers: [],
+    };
+    const blessAUpdated: ActiveEffect = {
+      id: 'eff_bless_a_2',
+      slug: 'bless',
+      labelEs: 'Bendición (A2)',
+      sourceActorId: 'pc_cleric_a',
+      durationRounds: 5,
+      remainingRounds: 5,
+      modifiers: [],
+    };
+
+    const s1 = applyDelta(
+      base,
+      {
+        effectsAdded: [
+          { targetId: 'pc_kael', effect: blessA },
+          { targetId: 'pc_kael', effect: blessB },
+        ],
+      },
+      1,
+    );
+    expect(s1.characters.pc_kael?.activeEffects?.map((e) => e.id)).toEqual([
+      'eff_bless_a',
+      'eff_bless_b',
+    ]);
+
+    const s2 = applyDelta(
+      s1,
+      {
+        effectsAdded: [{ targetId: 'pc_kael', effect: blessAUpdated }],
+      },
+      2,
+    );
+    expect(s2.characters.pc_kael?.activeEffects?.map((e) => e.id)).toEqual([
+      'eff_bless_b',
+      'eff_bless_a_2',
+    ]);
   });
 });

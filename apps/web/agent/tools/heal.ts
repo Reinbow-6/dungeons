@@ -33,6 +33,19 @@ export function createHealTool(rt: DmToolRuntime) {
       });
 
       if (!res.ok) {
+        if (res.code === "WRONG_MODE") {
+          const actorName =
+            state.characters[input.actorId]?.name ?? input.actorId;
+          const messageEs =
+            input.source === "medicine_stabilize"
+              ? `${actorName} juega en modo Manual (player-declared): pedile la tirada física de Medicina (CD 10) mediante declare_check (purpose: "check", skill: "medicine", dc: 10) en lugar de tirar en el servidor.`
+              : `${actorName} juega en modo Manual (player-declared): pedile que tire los dados físicos mediante declare_check en lugar de tirar en el servidor.`;
+          return {
+            ok: false,
+            code: "WRONG_MODE",
+            messageEs,
+          };
+        }
         return { ok: false, code: res.code, messageEs: res.messageEs };
       }
 

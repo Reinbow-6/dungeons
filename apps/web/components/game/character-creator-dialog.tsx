@@ -126,6 +126,44 @@ const HIGH_ELF_CANTRIP_OPTIONS: ReadonlyArray<{
   { id: "chill-touch", label: "Toque helado" },
 ];
 
+export const WEAPON_MASTERY_MAX_BY_CLASS: Partial<
+  Record<CharacterClassId, number>
+> = {
+  fighter: 3,
+  barbarian: 2,
+  paladin: 2,
+  rogue: 2,
+  ranger: 2,
+};
+
+export function getMaxWeaponMasteriesForClass(
+  classId: CharacterClassId,
+): number {
+  return WEAPON_MASTERY_MAX_BY_CLASS[classId] ?? 0;
+}
+
+function getDefaultWeaponMasteries(
+  classId: CharacterClassId,
+): StandardWeaponId[] {
+  const max = getMaxWeaponMasteriesForClass(classId);
+  if (max === 0) return [];
+  const kitWeapon = CLASS_STARTING_KITS[classId].weaponId;
+  const fallbacks: readonly StandardWeaponId[] =
+    classId === "fighter"
+      ? ["handaxe", "shortbow", "longsword"]
+      : classId === "barbarian"
+        ? ["handaxe", "greataxe"]
+        : classId === "rogue"
+          ? ["shortsword", "dagger"]
+          : classId === "ranger"
+            ? ["shortbow", "shortsword"]
+            : ["shortsword", "mace"];
+  return Array.from(new Set<StandardWeaponId>([kitWeapon, ...fallbacks])).slice(
+    0,
+    max,
+  );
+}
+
 const WEAPON_OPTIONS: readonly StandardWeaponId[] =
   StandardWeaponIdSchema.options.filter(
     (id) => id !== "torch" && id !== "unarmed",
@@ -332,6 +370,8 @@ export interface CharacterCreatorDialogProps {
   onOpenChange: (open: boolean) => void;
   initialCustom?: CustomCharacterInput | null;
   initialPlayerName?: string;
+  initialStep?: WizardStep;
+  inline?: boolean;
   mode?: "digital" | "hybrid";
   busy?: boolean;
   onConfirm: (
@@ -351,11 +391,41 @@ export function CharacterCreatorDialog({
   onOpenChange,
   initialCustom = null,
   initialPlayerName = "",
+  initialStep = 1,
+  inline = false,
   mode = "digital",
   busy = false,
   onConfirm,
 }: CharacterCreatorDialogProps) {
   const contentKey = `${initialCustom?.id ?? "new"}:${initialCustom?.name ?? ""}:${initialPlayerName}`;
+
+  const content = (
+    <CharacterCreatorContent
+      key={contentKey}
+      initialCustom={initialCustom}
+      initialPlayerName={initialPlayerName}
+      initialStep={initialStep}
+      inline={inline}
+      mode={mode}
+      busy={busy}
+      onClose={() => onOpenChange(false)}
+      onConfirm={onConfirm}
+    />
+  );
+
+  if (inline) {
+    if (!open) return null;
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="character-creator-dialog-title"
+        className="flex flex-col rounded-none border border-border bg-background text-xs text-foreground"
+      >
+        {content}
+      </div>
+    );
+  }
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -367,15 +437,7 @@ export function CharacterCreatorDialog({
           aria-labelledby="character-creator-dialog-title"
           className="fixed top-1/2 left-1/2 z-50 flex max-h-[92vh] w-[min(96vw,64rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-background text-xs text-foreground shadow-2xl outline-none transition-all duration-200 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0"
         >
-          <CharacterCreatorContent
-            key={contentKey}
-            initialCustom={initialCustom}
-            initialPlayerName={initialPlayerName}
-            mode={mode}
-            busy={busy}
-            onClose={() => onOpenChange(false)}
-            onConfirm={onConfirm}
-          />
+          {content}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -385,6 +447,8 @@ export function CharacterCreatorDialog({
 function CharacterCreatorContent({
   initialCustom,
   initialPlayerName,
+  initialStep,
+  inline,
   mode,
   busy,
   onClose,
@@ -392,6 +456,8 @@ function CharacterCreatorContent({
 }: {
   initialCustom: CustomCharacterInput | null;
   initialPlayerName: string;
+  initialStep: WizardStep;
+  inline: boolean;
   mode: "digital" | "hybrid";
   busy: boolean;
   onClose: () => void;
@@ -409,7 +475,7 @@ function CharacterCreatorContent({
       ? initialCustom.backgroundId
       : "soldier";
 
-  const [step, setStep] = React.useState<WizardStep>(1);
+  const [step, setStep] = React.useState<WizardStep>(initialStep);
   const [name, setName] = React.useState<string>(initialCustom?.name ?? "");
   const [playerName, setPlayerName] = React.useState<string>(
     initialCustom?.playerName ?? initialPlayerName ?? "",
@@ -500,7 +566,7 @@ function CharacterCreatorContent({
   >(
     initialCustom?.weaponMasteries
       ? [...initialCustom.weaponMasteries]
-      : ["longsword", "handaxe", "shortbow"],
+      : getDefaultWeaponMasteries(defaultClassId),
   );
   const [divineOrder, setDivineOrder] = React.useState<DivineOrderId>(
     initialCustom?.divineOrder ?? "protector",
@@ -515,6 +581,7 @@ function CharacterCreatorContent({
 
   const speciesSpec = SPECIES_SPECS[speciesId];
   const classSpec = CLASS_PROGRESSION_SPECS[classId];
+  const maxWeaponMasteries = getMaxWeaponMasteriesForClass(classId);
   const backgroundSpec =
     BACKGROUND_SPECS[backgroundId] ?? BACKGROUND_SPECS.soldier;
   const startingKit = CLASS_STARTING_KITS[classId];
@@ -683,8 +750,9 @@ function CharacterCreatorContent({
       ...(classSpec.spellcastingAbility
         ? { knownSpells: knownSpells.length > 0 ? knownSpells : undefined }
         : {}),
-      ...(classId === "fighter"
-        ? { fightingStyleId, weaponMasteries }
+      ...(classId === "fighter" ? { fightingStyleId } : {}),
+      ...(maxWeaponMasteries > 0 && weaponMasteries.length > 0
+        ? { weaponMasteries: weaponMasteries.slice(0, maxWeaponMasteries) }
         : {}),
       ...(classId === "cleric" ? { divineOrder } : {}),
       ...(speciesId === "elf" || speciesId === "high_elf"
@@ -713,6 +781,7 @@ function CharacterCreatorContent({
     classSpec.spellcastingAbility,
     knownSpells,
     fightingStyleId,
+    maxWeaponMasteries,
     weaponMasteries,
     divineOrder,
     highElfCantrip,
@@ -750,9 +819,7 @@ function CharacterCreatorContent({
     setStartingWeaponId(nextKit.weaponId);
     setStartingArmorId(nextKit.armorId);
     setShieldEquipped(nextKit.shield);
-    if (nextClassId === "fighter") {
-      setWeaponMasteries([nextKit.weaponId, "handaxe", "shortbow"]);
-    }
+    setWeaponMasteries(getDefaultWeaponMasteries(nextClassId));
     if (abilityMethod === "standard-array") {
       setBaseAbilities(buildRecommendedStandardArray(nextClassId));
     }
@@ -760,11 +827,12 @@ function CharacterCreatorContent({
   }
 
   function handleToggleWeaponMastery(wId: StandardWeaponId) {
+    if (maxWeaponMasteries <= 0) return;
     setWeaponMasteries((prev) => {
       if (prev.includes(wId)) {
         return prev.length > 1 ? prev.filter((id) => id !== wId) : prev;
       }
-      if (prev.length >= 3) return prev;
+      if (prev.length >= maxWeaponMasteries) return prev;
       return [...prev, wId];
     });
   }
@@ -1026,32 +1094,62 @@ function CharacterCreatorContent({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <UserPlusIcon className="size-4 text-primary" />
-            <Dialog.Title
-              id="character-creator-dialog-title"
-              className="font-serif text-base font-semibold tracking-tight text-foreground"
-            >
-              {isEditing
-                ? "Editar personaje personalizado"
-                : "Creador de personaje"}
-            </Dialog.Title>
+            {inline ? (
+              <h2
+                id="character-creator-dialog-title"
+                className="font-serif text-base font-semibold tracking-tight text-foreground"
+              >
+                {isEditing
+                  ? "Editar personaje personalizado"
+                  : "Creador de personaje"}
+              </h2>
+            ) : (
+              <Dialog.Title
+                id="character-creator-dialog-title"
+                className="font-serif text-base font-semibold tracking-tight text-foreground"
+              >
+                {isEditing
+                  ? "Editar personaje personalizado"
+                  : "Creador de personaje"}
+              </Dialog.Title>
+            )}
           </div>
-          <Dialog.Description className="mt-0.5 text-[11px] text-muted-foreground">
-            Asistente de nivel 1 · Atributos, habilidades, conjuros y equipo inicial
-          </Dialog.Description>
+          {inline ? (
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Asistente de nivel 1 · Atributos, habilidades, conjuros y equipo inicial
+            </p>
+          ) : (
+            <Dialog.Description className="mt-0.5 text-[11px] text-muted-foreground">
+              Asistente de nivel 1 · Atributos, habilidades, conjuros y equipo inicial
+            </Dialog.Description>
+          )}
         </div>
-        <Dialog.Close
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Cerrar creador de personaje"
-              className="rounded-none border border-border/70 text-muted-foreground hover:text-foreground"
-            >
-              <XIcon className="size-4" />
-            </Button>
-          }
-        />
+        {inline ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Cerrar creador de personaje"
+            onClick={onClose}
+            className="rounded-none border border-border/70 text-muted-foreground hover:text-foreground"
+          >
+            <XIcon className="size-4" />
+          </Button>
+        ) : (
+          <Dialog.Close
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Cerrar creador de personaje"
+                className="rounded-none border border-border/70 text-muted-foreground hover:text-foreground"
+              >
+                <XIcon className="size-4" />
+              </Button>
+            }
+          />
+        )}
       </div>
 
       {/* Step Navigation Bar */}
@@ -1985,11 +2083,11 @@ function CharacterCreatorContent({
                   </div>
                 )}
 
-                {/* Fighter Level-1 Fighting Style & Weapon Mastery */}
+                {/* Fighter Level-1 Fighting Style */}
                 {classId === "fighter" && (
                   <div className="mt-3 flex flex-col gap-3 border-t border-border pt-3">
                     <div>
-                      <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-wider text-primary">
+                      <span className="mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">
                         Estilo de combate (Guerrero Nv. 1)
                       </span>
                       <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -2018,40 +2116,44 @@ function CharacterCreatorContent({
                         })}
                       </div>
                     </div>
+                  </div>
+                )}
 
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                          Maestría con armas (elegí hasta 3)
-                        </span>
-                        <span className="font-mono text-[10px] text-muted-foreground">
-                          {weaponMasteries.length} / 3
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {WEAPON_OPTIONS.map((wId) => {
-                          const active = weaponMasteries.includes(wId);
-                          const disabled = !active && weaponMasteries.length >= 3;
-                          const weaponLabel =
-                            STANDARD_SHOP_ITEMS[wId]?.nameEs ?? wId;
-                          return (
-                            <button
-                              key={wId}
-                              type="button"
-                              disabled={disabled}
-                              onClick={() => handleToggleWeaponMastery(wId)}
-                              className={cn(
-                                "rounded-none border px-2 py-1 text-[10.5px] transition-colors disabled:opacity-45",
-                                active
-                                  ? "border-amber-500/60 bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300"
-                                  : "border-border bg-background text-muted-foreground hover:text-foreground",
-                              )}
-                            >
-                              {weaponLabel} ({WEAPON_MASTERY_BY_WEAPON[wId]})
-                            </button>
-                          );
-                        })}
-                      </div>
+                {/* Level-1 Weapon Mastery (Fighter, Barbarian, Paladin, Rogue, Ranger) */}
+                {maxWeaponMasteries > 0 && (
+                  <div className="mt-3 border-t border-border pt-3">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">
+                        Maestría con armas (elegí hasta {maxWeaponMasteries})
+                      </span>
+                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                        {weaponMasteries.length} / {maxWeaponMasteries}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WEAPON_OPTIONS.map((wId) => {
+                        const active = weaponMasteries.includes(wId);
+                        const disabled =
+                          !active && weaponMasteries.length >= maxWeaponMasteries;
+                        const weaponLabel =
+                          STANDARD_SHOP_ITEMS[wId]?.nameEs ?? wId;
+                        return (
+                          <button
+                            key={wId}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => handleToggleWeaponMastery(wId)}
+                            className={cn(
+                              "rounded-none border px-2 py-1 text-[11px] transition-colors disabled:opacity-45",
+                              active
+                                ? "border-primary bg-primary/15 font-semibold text-primary"
+                                : "border-border bg-background text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {weaponLabel} ({WEAPON_MASTERY_BY_WEAPON[wId]})
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -2468,6 +2570,17 @@ function CharacterCreatorContent({
             >
               <ArrowLeftIcon className="size-3.5" />
               Anterior
+            </Button>
+          ) : inline ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="rounded-none"
+              disabled={busy || submitting}
+              onClick={onClose}
+            >
+              Cancelar
             </Button>
           ) : (
             <Dialog.Close

@@ -19,6 +19,8 @@ import {
 } from "@/lib/auth/guest-session";
 import { closeDbForTests, getDb } from "@/lib/db/client";
 import { gameStateSnapshots } from "@/lib/db/schema";
+import { isRemoteRoomActive } from "@/lib/game/permissions";
+import { createPresetCharacter } from "@/lib/game/presets";
 import {
   getDefaultGameStore,
   StaleSeqError,
@@ -197,6 +199,9 @@ describe.skipIf(!PG_URL)(
       const peerId = randomUUID();
       const strangerId = randomUUID();
       let createdCampaignId: string | null = null;
+      let savedCharId: string | null = null;
+      const customPackSlug = `contract-pack-${randomUUID().slice(0, 8)}`;
+      const ownerUserId = `user-${randomUUID()}`;
 
       try {
         // 1. createCampaign (engine v2) + getCampaignAccess + loadCampaign
@@ -368,7 +373,66 @@ describe.skipIf(!PG_URL)(
           0,
         );
         expect(hostRollback.ok).toBe(true);
+
+        // 6. saved_characters + adventure_packs ownerUserId + room_join_requests
+        const saved = await store.upsertSavedCharacter(
+          { guestId: peerId, userId: ownerUserId },
+          { sheet: createPresetCharacter("pc_theron") },
+        );
+        savedCharId = saved.id;
+        const listedByUser = await store.listSavedCharacters({
+          guestId: randomUUID(),
+          userId: ownerUserId,
+        });
+        expect(listedByUser.some((c) => c.id === saved.id)).toBe(true);
+
+        const packCopy = {
+          ...(afterIntro!.adventurePack!),
+          id: customPackSlug,
+          titleEs: "Pack Contrato",
+        };
+        await store.upsertAdventurePack(hostId, packCopy, ownerUserId);
+        const packByUser = await store.getAdventurePack(
+          customPackSlug,
+          randomUUID(),
+          ownerUserId,
+        );
+        expect(packByUser?.titleEs).toBe("Pack Contrato");
+
+        const reqCreated = await store.createRoomJoinRequest(
+          created.campaignId,
+          peerId,
+          {
+            userId: ownerUserId,
+            displayName: "Viajero",
+            savedCharacterId: saved.id,
+            character: saved.sheet,
+          },
+        );
+        expect(reqCreated.ok).toBe(true);
+        if (reqCreated.ok) {
+          const resolved = await store.resolveRoomJoinRequest(
+            created.campaignId,
+            hostId,
+            reqCreated.request.id,
+            { status: "rejected", note: "Prueba contrato" },
+          );
+          expect(resolved.ok).toBe(true);
+        }
+
+        const closedRoom = await store.closeRoom(created.campaignId, hostId);
+        expect(closedRoom?.roomCode).toBeNull();
+        expect(closedRoom?.members).toHaveLength(1);
+        expect(isRemoteRoomActive(closedRoom)).toBe(false);
+        expect(await store.loadCampaign(created.campaignId, peerId)).toBeNull();
       } finally {
+        if (savedCharId) {
+          await store.deleteSavedCharacter(savedCharId, {
+            guestId: peerId,
+            userId: ownerUserId,
+          });
+        }
+        await store.deleteAdventurePack(customPackSlug, hostId, ownerUserId);
         if (createdCampaignId) {
           await store.deleteCampaign(createdCampaignId, hostId);
         }

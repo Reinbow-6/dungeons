@@ -54,7 +54,7 @@ function parseProviderEnv(raw?: string): LLMProviderId {
   );
 }
 
-const DEFAULT_OPENROUTER_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
+const DEFAULT_OPENROUTER_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214";
 
 /**
  * Reads runtime LLM settings. Uses OpenRouter with a single model by default.
@@ -123,7 +123,7 @@ function buildOpenRouterChatModel(params: {
   const settings: OpenRouterChatSettings = {
     ...(reasoning ? { reasoning } : {}),
     usage: { include: true },
-    ...(params.modelId === "deepseek/deepseek-v4.1-flash-1017"
+    ...(params.modelId === "deepseek/deepseek-v4.1-flash-1214"
       ? { provider: { require_parameters: true } }
       : {}),
     ...(normalizedSessionId
@@ -202,7 +202,7 @@ export interface ResolvedDiceEngineModels {
 /**
  * Server-locked two-pass model bundle for the "Dice" v2 engine.
  * Client-provided pass1/pass2 overrides are ignored; both passes are pinned to
- * `deepseek/deepseek-v4.1-flash-1017` with separate OpenRouter `session_id`
+ * `deepseek/deepseek-v4.1-flash-1214` with separate OpenRouter `session_id`
  * affinity keys so Pass 1 and Pass 2 maintain independent prompt-cache prefixes.
  */
 export function resolveDiceEngineModels(

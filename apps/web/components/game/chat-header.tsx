@@ -131,6 +131,20 @@ export function ChatHeader({
                 <span className="hidden md:inline">Sala</span>
               </>
             )}
+            {roomState?.myRole === "owner" &&
+              (roomState.joinRequests?.filter((r) => r.status === "pending")
+                .length ?? 0) > 0 && (
+                <span
+                  title="Solicitudes de ingreso pendientes"
+                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-none bg-primary px-1 font-mono text-[10px] font-semibold tabular-nums text-primary-foreground"
+                >
+                  {
+                    roomState.joinRequests!.filter(
+                      (r) => r.status === "pending",
+                    ).length
+                  }
+                </span>
+              )}
           </button>
         )}
 

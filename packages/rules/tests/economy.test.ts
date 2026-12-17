@@ -5,6 +5,7 @@ import {
   createAguasQuietasInitialState,
   createRng,
   getMerchantContext,
+  normalizeArmorId,
   normalizeGoldPrice,
   reduceEvents,
   resolveCurrencyChange,
@@ -59,11 +60,15 @@ describe('SRD 5.2.1 Integer-Gold Economy, Shop & Equipment AC', () => {
       'breastplate',
       'chain-mail',
       'chain-shirt',
+      'half-plate',
+      'hide',
       'leather',
       'padded',
       'plate',
+      'ring-mail',
       'scale-mail',
       'shield',
+      'splint',
       'studded-leather',
     ]);
 
@@ -380,5 +385,116 @@ describe('SRD 5.2.1 Integer-Gold Economy, Shop & Equipment AC', () => {
       },
     };
     expect(getMerchantContext(inCombat).available).toBe(false);
+  });
+
+  it('supports hide, half-plate, ring-mail, and splint armors and normalizes SRD armor aliases', () => {
+    expect(normalizeArmorId('hide-armor')).toBe('hide');
+    expect(normalizeArmorId('half-plate-armor')).toBe('half-plate');
+    expect(normalizeArmorId('splint-armor')).toBe('splint');
+    expect(normalizeArmorId('ring-mail')).toBe('ring-mail');
+
+    const base = makeMerchantTestState();
+    const richState: GameState = {
+      ...base,
+      characters: {
+        pc_alric: {
+          ...base.characters.pc_alric!,
+          gold: 2000,
+          abilities: { ...base.characters.pc_alric!.abilities, str: 14 }, // < 15 for splint warning
+        },
+      },
+    };
+    const ctx = makeContext(19);
+
+    // Buy via SRD alias 'hide-armor' -> canonical 'hide' (10 po), equip -> AC 12 + 2 = 14
+    const buyHide = resolveTrade(
+      richState,
+      { actorId: 'pc_alric', action: 'buy', itemId: 'hide-armor', quantity: 1 },
+      ctx,
+    );
+    expect(buyHide.ok).toBe(true);
+    if (!buyHide.ok) return;
+    expect(buyHide.itemId).toBe('hide');
+    expect(buyHide.totalGold).toBe(10);
+
+    const equipHide = resolveEquipItem(
+      buyHide.nextState,
+      { actorId: 'pc_alric', itemId: 'hide-armor', equipped: true },
+      ctx,
+    );
+    expect(equipHide.ok).toBe(true);
+    if (!equipHide.ok) return;
+    expect(equipHide.equippedArmorId).toBe('hide');
+    expect(equipHide.acAfter).toBe(14);
+
+    // Buy & equip half-plate (750 po, AC 15 + 2 = 17)
+    const buyHalfPlate = resolveTrade(
+      equipHide.nextState,
+      {
+        actorId: 'pc_alric',
+        action: 'buy',
+        itemId: 'half-plate-armor',
+        quantity: 1,
+      },
+      ctx,
+    );
+    expect(buyHalfPlate.ok).toBe(true);
+    if (!buyHalfPlate.ok) return;
+    expect(buyHalfPlate.itemId).toBe('half-plate');
+    expect(buyHalfPlate.totalGold).toBe(750);
+
+    const equipHalfPlate = resolveEquipItem(
+      buyHalfPlate.nextState,
+      { actorId: 'pc_alric', itemId: 'half-plate', equipped: true },
+      ctx,
+    );
+    expect(equipHalfPlate.ok).toBe(true);
+    if (!equipHalfPlate.ok) return;
+    expect(equipHalfPlate.acAfter).toBe(17);
+
+    // Buy & equip ring-mail (30 po, heavy AC 14)
+    const buyRingMail = resolveTrade(
+      equipHalfPlate.nextState,
+      { actorId: 'pc_alric', action: 'buy', itemId: 'ring-mail', quantity: 1 },
+      ctx,
+    );
+    expect(buyRingMail.ok).toBe(true);
+    if (!buyRingMail.ok) return;
+    expect(buyRingMail.totalGold).toBe(30);
+
+    const equipRingMail = resolveEquipItem(
+      buyRingMail.nextState,
+      { actorId: 'pc_alric', itemId: 'ring-mail', equipped: true },
+      ctx,
+    );
+    expect(equipRingMail.ok).toBe(true);
+    if (!equipRingMail.ok) return;
+    expect(equipRingMail.acAfter).toBe(14);
+
+    // Buy & equip splint-armor (200 po, heavy AC 17, STR 15 warning on STR 14)
+    const buySplint = resolveTrade(
+      equipRingMail.nextState,
+      {
+        actorId: 'pc_alric',
+        action: 'buy',
+        itemId: 'splint-armor',
+        quantity: 1,
+      },
+      ctx,
+    );
+    expect(buySplint.ok).toBe(true);
+    if (!buySplint.ok) return;
+    expect(buySplint.itemId).toBe('splint');
+    expect(buySplint.totalGold).toBe(200);
+
+    const equipSplint = resolveEquipItem(
+      buySplint.nextState,
+      { actorId: 'pc_alric', itemId: 'splint', equipped: true },
+      ctx,
+    );
+    expect(equipSplint.ok).toBe(true);
+    if (!equipSplint.ok) return;
+    expect(equipSplint.acAfter).toBe(17);
+    expect(equipSplint.strRequirementWarningEs).toContain('15');
   });
 });

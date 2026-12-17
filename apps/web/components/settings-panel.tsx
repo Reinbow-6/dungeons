@@ -727,7 +727,7 @@ export function SettingsPanel() {
                           Motor en 2 pasadas fijado por el servidor (Pass 1
                           mecánicas + Pass 2 narración sin spoilers en{" "}
                           <span className="font-mono text-foreground">
-                            deepseek-v4.1-flash-1017
+                            deepseek-v4.1-flash-1214
                           </span>
                           ).
                         </p>

@@ -1,14 +1,23 @@
-import { MAX_LOCAL_PARTY_SIZE, type GameEvent } from "@dungeons/rules";
+import {
+  CharacterSchema,
+  MAX_LOCAL_PARTY_SIZE,
+  type GameEvent,
+} from "@dungeons/rules";
 
+import { summarizeCharacterForJoinRequest } from "@/lib/game/character-exchange";
 import {
   type CharacterPresetId,
   isPresetId,
   type PartyMemberSpec,
   resolveCustomPartyMember,
 } from "@/lib/game/presets";
-import { DEFAULT_ROOM_SETTINGS } from "@/lib/game/permissions";
+import {
+  DEFAULT_ROOM_SETTINGS,
+  type RoomJoinRequestSummary,
+} from "@/lib/game/permissions";
 import type {
   CreateCampaignInput,
+  RoomJoinRequestRecord,
   RoomMemberRole,
   RoomMemberSummary,
   RoomQueueEntry,
@@ -80,6 +89,16 @@ export function normalizePartyInput(
       out.push({
         custom: resolved.custom,
         ...(resolved.playerName ? { playerName: resolved.playerName } : {}),
+      });
+    } else if ("character" in item && item.character !== undefined) {
+      const parsedChar = CharacterSchema.safeParse(item.character);
+      if (!parsedChar.success) {
+        throw new Error("INVALID_CUSTOM_CHARACTER:Personaje guardado inválido.");
+      }
+      const cleanName = item.playerName?.trim().slice(0, 40);
+      out.push({
+        character: parsedChar.data,
+        ...(cleanName ? { playerName: cleanName } : {}),
       });
     }
   }
@@ -213,6 +232,7 @@ export function buildRoomState(params: {
   turnLockExpiresAtMs: number | null;
   members: readonly RawMemberRow[];
   queue: readonly RawQueueRow[];
+  joinRequests?: readonly RoomJoinRequestRecord[];
   nowMs?: number;
 }): RoomState {
   const nowMs = params.nowMs ?? Date.now();
@@ -266,6 +286,57 @@ export function buildRoomState(params: {
     isMine: q.guestId === params.viewerGuestId,
   }));
 
+  const allRequests = params.joinRequests ?? [];
+  const visibleRequests: RoomJoinRequestSummary[] = (() => {
+    if (myRole === "owner") {
+      return allRequests
+        .filter((r) => r.status === "pending")
+        .map((r) => ({
+          id: r.id,
+          memberId: memberByGuest.get(r.guestId)?.id ?? null,
+          displayName:
+            r.displayName ?? memberByGuest.get(r.guestId)?.displayName ?? null,
+          status: r.status,
+          note: r.note,
+          isMine: r.guestId === params.viewerGuestId,
+          createdAt: r.createdAt,
+          characterSummary: summarizeCharacterForJoinRequest(
+            r.characterSnapshot,
+          ),
+        }));
+    }
+    const minePending = allRequests.find(
+      (r) => r.guestId === params.viewerGuestId && r.status === "pending",
+    );
+    const mineLatestRejected = minePending
+      ? undefined
+      : allRequests
+          .filter(
+            (r) =>
+              r.guestId === params.viewerGuestId && r.status === "rejected",
+          )
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const target = minePending ?? mineLatestRejected;
+    if (!target) return [];
+    return [
+      {
+        id: target.id,
+        memberId: memberByGuest.get(target.guestId)?.id ?? null,
+        displayName:
+          target.displayName ??
+          memberByGuest.get(target.guestId)?.displayName ??
+          null,
+        status: target.status,
+        note: target.note,
+        isMine: true,
+        createdAt: target.createdAt,
+        characterSummary: summarizeCharacterForJoinRequest(
+          target.characterSnapshot,
+        ),
+      },
+    ];
+  })();
+
   return {
     roomCode: params.roomCode,
     roomChannelSecret: params.roomChannelSecret,
@@ -282,5 +353,6 @@ export function buildRoomState(params: {
     myActorId: selfMember?.actorId ?? null,
     members,
     queue,
+    joinRequests: visibleRequests,
   };
 }

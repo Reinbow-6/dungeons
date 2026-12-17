@@ -220,7 +220,7 @@ describe('FEA-04 Class Features & Racial Magic', () => {
         targetId: 'bandit_1',
         attackId: 'dagger',
         actionCost: 'bonus_action',
-        declared: { attackDieResults: [15], damageDieResults: [3] },
+        declared: { attackDieResults: [15, 14], damageDieResults: [3] },
       },
       ctx,
     );

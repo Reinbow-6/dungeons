@@ -609,4 +609,93 @@ describe('SRD 5.2.1 Character Builder & Catalogs', () => {
       high: ['bard', 'druid', 'monk', 'sorcerer', 'warlock'],
     });
   });
+
+  it('grants 2 level-1 weapon masteries to rogue and ranger with kit defaults and preserves thaumaturgy when knownSpells is provided', () => {
+    const rogueDefault = buildCustomCharacter({
+      name: 'Kira',
+      speciesId: 'human',
+      classId: 'rogue',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 8, dex: 15, con: 14, int: 12, wis: 13, cha: 10 },
+      backgroundBonuses: { dex: 2, con: 1 },
+      chosenSkills: ['stealth', 'acrobatics', 'perception', 'sleight_of_hand'],
+    });
+    expect(rogueDefault.ok).toBe(true);
+    if (rogueDefault.ok) {
+      expect(rogueDefault.character.weaponMasteries).toEqual([
+        'shortsword',
+        'dagger',
+      ]);
+    }
+
+    const rangerCustom = buildCustomCharacter({
+      name: 'Aelar',
+      speciesId: 'elf',
+      classId: 'ranger',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 15, con: 13, int: 8, wis: 14, cha: 12 },
+      backgroundBonuses: { dex: 2, wis: 1 },
+      chosenSkills: ['perception', 'stealth', 'survival'],
+      weaponMasteries: ['longbow', 'rapier'],
+    });
+    expect(rangerCustom.ok).toBe(true);
+    if (rangerCustom.ok) {
+      expect(rangerCustom.character.weaponMasteries).toEqual([
+        'longbow',
+        'rapier',
+      ]);
+    }
+
+    const rogueTooMany = buildCustomCharacter({
+      name: 'Kira Exceso',
+      speciesId: 'human',
+      classId: 'rogue',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 8, dex: 15, con: 14, int: 12, wis: 13, cha: 10 },
+      backgroundBonuses: { dex: 2, con: 1 },
+      chosenSkills: ['stealth', 'acrobatics', 'perception', 'sleight_of_hand'],
+      weaponMasteries: ['shortsword', 'dagger', 'rapier'],
+    });
+    expect(rogueTooMany.ok).toBe(false);
+    if (!rogueTooMany.ok) expect(rogueTooMany.code).toBe('INVALID_INPUT');
+
+    const clericCustomSpells = buildCustomCharacter({
+      name: 'Selena Custom',
+      speciesId: 'human',
+      classId: 'cleric',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 12, con: 13, int: 14, wis: 15, cha: 8 },
+      backgroundBonuses: { wis: 2, con: 1 },
+      chosenSkills: ['religion', 'insight'],
+      divineOrder: 'thaumaturge',
+      knownSpells: ['cure-wounds', 'bless'],
+    });
+    expect(clericCustomSpells.ok).toBe(true);
+    if (clericCustomSpells.ok) {
+      expect(clericCustomSpells.character.knownSpells).toEqual([
+        'cure-wounds',
+        'bless',
+        'thaumaturgy',
+      ]);
+    }
+
+    const clericWithThaumAlready = buildCustomCharacter({
+      name: 'Selena Dedup',
+      speciesId: 'human',
+      classId: 'cleric',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 10, dex: 12, con: 13, int: 14, wis: 15, cha: 8 },
+      backgroundBonuses: { wis: 2, con: 1 },
+      chosenSkills: ['religion', 'insight'],
+      divineOrder: 'thaumaturge',
+      knownSpells: ['thaumaturgy', 'cure-wounds'],
+    });
+    expect(clericWithThaumAlready.ok).toBe(true);
+    if (clericWithThaumAlready.ok) {
+      expect(clericWithThaumAlready.character.knownSpells).toEqual([
+        'thaumaturgy',
+        'cure-wounds',
+      ]);
+    }
+  });
 });

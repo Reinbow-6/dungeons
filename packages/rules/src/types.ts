@@ -426,6 +426,7 @@ export const CombatantSchema = z.object({
   nickUsedThisTurn: z.boolean().optional(),
   /** Maestría «Hender» (Cleave): habilitado un ataque extra tras impactar. */
   cleaveReady: z.boolean().optional(),
+  abilities: AbilitiesBlockSchema.optional(),
   defeated: z.boolean(),
 });
 export type Combatant = z.infer<typeof CombatantSchema>;

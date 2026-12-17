@@ -41,6 +41,7 @@ import {
   type RollMode,
 } from './rng.js';
 import {
+  AbilitiesBlockSchema,
   CombatActionCostSchema,
   CombatantAttackSchema,
   Condition5eSchema,
@@ -545,6 +546,8 @@ export function getCombatantEffectiveSpeed(
     conditions,
     exhaustionLevel: pc?.exhaustionLevel,
     activeEffects,
+    equippedArmorId: pc?.equippedArmorId,
+    abilities: pc?.abilities ?? combatant.abilities,
   }).effectiveSpeed;
 }
 
@@ -623,6 +626,7 @@ export const CombatEnemyDefinitionSchema = z
     ac: z.number().int().min(1).max(40),
     speed: z.number().int().min(0).max(200).optional(),
     dexMod: z.number().int().min(-10).max(20),
+    abilities: AbilitiesBlockSchema.optional(),
     attacks: z.array(CombatantAttackSchema).min(1),
     vulnerabilities: z.array(z.string().min(1)).optional(),
     immunities: z.array(z.string().min(1)).optional(),
@@ -776,7 +780,10 @@ export function startCombat(
       ...(char.activeEffects && char.activeEffects.length > 0
         ? { activeEffects: char.activeEffects.map((e) => ({ ...e })) }
         : {}),
-      defeated: char.hp.current <= 0,
+      defeated:
+        state.ruleset === '5e-full'
+          ? (char.deathSaves?.failures ?? 0) >= 3
+          : char.hp.current <= 0,
     };
     rolledEntries.push({
       combatant,
@@ -812,6 +819,7 @@ export function startCombat(
       movementRemaining: getEffectiveSpeed({
         speed: allySpeed,
         conditions: ally.conditions ?? [],
+        ...(ally.abilities ? { abilities: ally.abilities } : {}),
       }).effectiveSpeed,
       hp: {
         current: ally.hp,
@@ -827,6 +835,7 @@ export function startCombat(
       ...(ally.conditions && ally.conditions.length > 0
         ? { conditions: [...ally.conditions] }
         : {}),
+      ...(ally.abilities ? { abilities: { ...ally.abilities } } : {}),
       defeated: false,
     };
     rolledEntries.push({
@@ -862,6 +871,7 @@ export function startCombat(
       movementRemaining: getEffectiveSpeed({
         speed: enemySpeed,
         conditions: enemy.conditions ?? [],
+        ...(enemy.abilities ? { abilities: enemy.abilities } : {}),
       }).effectiveSpeed,
       hp: {
         current: enemy.hp,
@@ -877,6 +887,7 @@ export function startCombat(
       ...(enemy.conditions && enemy.conditions.length > 0
         ? { conditions: [...enemy.conditions] }
         : {}),
+      ...(enemy.abilities ? { abilities: { ...enemy.abilities } } : {}),
       defeated: false,
     };
     rolledEntries.push({
@@ -915,8 +926,10 @@ export function startCombat(
     position: initialBoard.positions[c.id] ?? { x: 0, y: 0 },
   }));
   const initiativeRolls = rolledEntries.map((r) => r.entry);
-  const firstAliveIdx = combatants.findIndex((c) => !c.defeated);
-  const turnIndex = firstAliveIdx >= 0 ? firstAliveIdx : 0;
+  const firstEligibleIdx = combatants.findIndex((c) =>
+    isEligibleTurnCombatant(state, c),
+  );
+  const turnIndex = firstEligibleIdx >= 0 ? firstEligibleIdx : 0;
   const activeCombatant = combatants[turnIndex]!;
 
   const combat: CombatState = {
@@ -1424,7 +1437,10 @@ export function resolveCombatAttack(
         });
         saveTotal = rollD20(ctx.rng, 'normal').chosen + modInfo.totalMod;
       } else {
-        saveTotal = rollD20(ctx.rng, 'normal').chosen;
+        const conMod = target.abilities
+          ? getAbilityModifier(target.abilities.con)
+          : 0;
+        saveTotal = rollD20(ctx.rng, 'normal').chosen + conMod;
       }
       const saved = saveTotal >= dc;
       if (!saved) masteryConditionAdds.push('prone');
@@ -1442,17 +1458,36 @@ export function resolveCombatAttack(
       if (attacker.position && target.position) {
         const cols = state.combat.board?.cols;
         const rows = state.combat.board?.rows;
-        const clamp = (v: number, max?: number) =>
-          max === undefined
-            ? Math.max(0, v)
-            : Math.min(Math.max(0, v), max - 1);
+        const tiles = state.combat.board?.tiles;
         const dx = Math.sign(target.position.x - attacker.position.x);
         const dy = Math.sign(target.position.y - attacker.position.y);
-        const nx = clamp(target.position.x + dx * 2, cols);
-        const ny = clamp(target.position.y + dy * 2, rows);
-        if (nx !== target.position.x || ny !== target.position.y) {
-          masteryPushPosition = { x: nx, y: ny };
-          pushedFeet = 10;
+        if (dx !== 0 || dy !== 0) {
+          let curX = target.position.x;
+          let curY = target.position.y;
+          let stepsMoved = 0;
+          for (let step = 1; step <= 2; step += 1) {
+            const cx = target.position.x + dx * step;
+            const cy = target.position.y + dy * step;
+            if (cx < 0 || cy < 0) break;
+            if (cols !== undefined && cx >= cols) break;
+            if (rows !== undefined && cy >= rows) break;
+            if (tiles?.[`${cx},${cy}`] === 'obstacle') break;
+            const occupied = state.combat.combatants.some(
+              (c) =>
+                c.id !== target.id &&
+                !c.defeated &&
+                c.position?.x === cx &&
+                c.position?.y === cy,
+            );
+            if (occupied) break;
+            curX = cx;
+            curY = cy;
+            stepsMoved = step;
+          }
+          if (stepsMoved > 0) {
+            masteryPushPosition = { x: curX, y: curY };
+            pushedFeet = stepsMoved * 5;
+          }
         }
       }
       masteryOutcome = {
@@ -1460,8 +1495,12 @@ export function resolveCombatAttack(
         labelEs,
         detailEs:
           pushedFeet > 0
-            ? 'empujado 3 m (2 casillas)'
-            : 'sin coordenadas en la grilla: el empuje queda en la narración',
+            ? pushedFeet === 10
+              ? 'empujado 3 m (2 casillas)'
+              : 'empujado 1,5 m (1 casilla)'
+            : attacker.position && target.position
+              ? 'bloqueado: sin casillas libres detrás del objetivo'
+              : 'sin coordenadas en la grilla: el empuje queda en la narración',
         targetId: masteryTargetId,
         pushedFeet,
       };
@@ -2236,9 +2275,13 @@ export function advanceCombatTurn(
   }
 
   const pcsInCombat = state.combat.combatants.filter((c) => c.kind === 'pc');
+  const hasActiveAlly = state.combat.combatants.some(
+    (c) => c.kind === 'ally' && isEligibleTurnCombatant(state, c),
+  );
   if (
     pcsInCombat.length > 0 &&
-    pcsInCombat.every((c) => !isEligibleTurnCombatant(state, c))
+    pcsInCombat.every((c) => !isEligibleTurnCombatant(state, c)) &&
+    !hasActiveAlly
   ) {
     return {
       ok: false,

@@ -18,10 +18,12 @@ import {
 import { inferCharacterClassId } from './progression.js';
 import type { ResolverContext } from './resolvers.js';
 import {
+  parseDiceExpression,
   RollModeSchema,
   rollD20,
   rollDice,
   RulesError,
+  type Rng,
 } from './rng.js';
 import {
   CombatActionCostSchema,
@@ -978,11 +980,11 @@ export function resolveDeathSave(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'DEATH_SAVE_RESOLVED',
-    source: 'engine',
+    source: input.declared ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: actor.id,
     checkId: null,
-    declaredTotal: null,
+    declaredTotal: input.declared ? total : null,
     dieResults: roll.rolls,
     payload: {
       sceneId: input.sceneId,
@@ -1030,6 +1032,7 @@ export const ResolveHealInputSchema = z
     itemId: z.string().min(1).optional(),
     featureId: z.string().min(1).optional(),
     diceExpression: z.string().min(1).optional(),
+    declaredRoll: z.array(z.number().int().min(1).max(100)).min(1).max(12).optional(),
     actionCost: CombatActionCostSchema.optional(),
     reason: z.string().min(1),
     visibility: VisibilitySchema.optional(),
@@ -1046,6 +1049,8 @@ export type HealErrorCode =
   | 'NOT_DYING'
   | 'NO_FEATURE_USES'
   | 'INVALID_DICE_EXPRESSION'
+  | 'WRONG_MODE'
+  | 'DIE_OUT_OF_RANGE'
   | ActionEconomyErrorCode;
 
 export type ResolveHealResult =
@@ -1076,6 +1081,40 @@ export type ResolveHealResult =
       code: HealErrorCode;
       messageEs: string;
     };
+
+function resolveHealDice(
+  expr: string,
+  declaredRoll: readonly number[] | undefined,
+  rng: Rng,
+  itemLabel?: string,
+):
+  | { ok: true; rolls: number[]; total: number }
+  | { ok: false; code: 'DIE_OUT_OF_RANGE'; messageEs: string } {
+  if (!declaredRoll) {
+    const roll = rollDice(expr, rng);
+    return { ok: true, rolls: roll.rolls, total: roll.total };
+  }
+  const parsedExpr = parseDiceExpression(expr);
+  if (declaredRoll.length !== parsedExpr.count) {
+    return {
+      ok: false,
+      code: 'DIE_OUT_OF_RANGE',
+      messageEs: `Se esperaban ${parsedExpr.count} dado(s) d${parsedExpr.sides}${itemLabel ? ` para ${itemLabel}` : ''}, pero se recibieron ${declaredRoll.length}.`,
+    };
+  }
+  for (const d of declaredRoll) {
+    if (!Number.isInteger(d) || d < 1 || d > parsedExpr.sides) {
+      return {
+        ok: false,
+        code: 'DIE_OUT_OF_RANGE',
+        messageEs: `Dado fuera de rango (${d}): debe estar entre 1 y ${parsedExpr.sides}.`,
+      };
+    }
+  }
+  const total =
+    declaredRoll.reduce((acc, v) => acc + v, 0) + parsedExpr.modifier;
+  return { ok: true, rolls: [...declaredRoll], total };
+}
 
 export function resolveHeal(
   state: GameState,
@@ -1160,6 +1199,7 @@ export function resolveHeal(
   const hpBefore = target.hp.current;
   let hpAfter = hpBefore;
   let rolls: number[] = [];
+  let declaredRollTotal: number | null = null;
   let stabilized = false;
   let itemConsumed: string | undefined;
   let medicineCheck:
@@ -1211,9 +1251,20 @@ export function resolveHeal(
       invItem.itemId === 'potion-of-greater-healing' ||
       /greater|mayor/i.test(normalizeItem(`${invItem.itemId} ${invItem.name}`));
     const expr = isGreater ? '4d4+4' : '2d4+2';
-    const roll = rollDice(expr, ctx.rng);
-    rolls = roll.rolls;
-    const healed = Math.max(1, roll.total);
+    if (actor.rollAuthority === 'player-declared' && !input.declaredRoll) {
+      return {
+        ok: false,
+        code: 'WRONG_MODE',
+        messageEs: `${actor.name} juega en modo Manual: declarale los dados de curación (${expr}) usando declaredRoll.`,
+      };
+    }
+    const diceRes = resolveHealDice(expr, input.declaredRoll, ctx.rng, invItem.name);
+    if (!diceRes.ok) {
+      return diceRes;
+    }
+    rolls = diceRes.rolls;
+    const healed = Math.max(1, diceRes.total);
+    declaredRollTotal = input.declaredRoll ? healed : null;
     hpAfter = Math.min(target.hp.max, hpBefore + healed);
     itemConsumed = invItem.name;
 
@@ -1231,13 +1282,32 @@ export function resolveHeal(
         messageEs: `${target.name} tiene ${hpBefore} PG; no necesita estabilización.`,
       };
     }
+    if (actor.rollAuthority === 'player-declared' && !input.declaredRoll) {
+      return {
+        ok: false,
+        code: 'WRONG_MODE',
+        messageEs: `${actor.name} juega en modo Manual: declarale la tirada de Medicina (1d20) usando declaredRoll.`,
+      };
+    }
     const mod = getCheckModifier(actor, 'medicine', state.ruleset).totalMod;
-    const roll = rollD20(ctx.rng, 'normal');
-    rolls = roll.rolls;
-    const total = roll.chosen + mod;
+    let chosen: number;
+    if (input.declaredRoll) {
+      const diceRes = resolveHealDice('1d20', input.declaredRoll, ctx.rng, 'Medicina');
+      if (!diceRes.ok) {
+        return diceRes;
+      }
+      rolls = diceRes.rolls;
+      chosen = diceRes.rolls[0]!;
+    } else {
+      const roll = rollD20(ctx.rng, 'normal');
+      rolls = roll.rolls;
+      chosen = roll.chosen;
+    }
+    const total = chosen + mod;
+    declaredRollTotal = input.declaredRoll ? total : null;
     const success = total >= 10;
     medicineCheck = {
-      naturalRoll: roll.chosen,
+      naturalRoll: chosen,
       modifier: mod,
       total,
       dc: 10,
@@ -1293,9 +1363,21 @@ export function resolveHeal(
 
     const expr = input.diceExpression ?? `1d10+${actor.level}`;
     try {
-      const roll = rollDice(expr, ctx.rng);
-      rolls = roll.rolls;
-      const healed = Math.max(1, roll.total);
+      parseDiceExpression(expr);
+      if (actor.rollAuthority === 'player-declared' && !input.declaredRoll) {
+        return {
+          ok: false,
+          code: 'WRONG_MODE',
+          messageEs: `${actor.name} juega en modo Manual: declarale los dados del rasgo (${expr}) usando declaredRoll.`,
+        };
+      }
+      const diceRes = resolveHealDice(expr, input.declaredRoll, ctx.rng);
+      if (!diceRes.ok) {
+        return diceRes;
+      }
+      rolls = diceRes.rolls;
+      const healed = Math.max(1, diceRes.total);
+      declaredRollTotal = input.declaredRoll ? healed : null;
       hpAfter = Math.min(target.hp.max, hpBefore + healed);
       stateDelta.hpChanges = [
         { actorId: target.id, before: hpBefore, after: hpAfter },
@@ -1359,11 +1441,11 @@ export function resolveHeal(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'HEALING_APPLIED',
-    source: 'engine',
+    source: input.declaredRoll ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: actor.id,
     checkId: null,
-    declaredTotal: null,
+    declaredTotal: declaredRollTotal,
     dieResults: rolls.length > 0 ? rolls : null,
     payload: {
       sceneId: input.sceneId,

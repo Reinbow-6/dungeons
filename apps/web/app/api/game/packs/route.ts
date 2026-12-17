@@ -4,7 +4,7 @@ import {
 } from "@dungeons/rules";
 import { z } from "zod";
 
-import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { resolveLibraryOwner } from "@/lib/auth/library-owner";
 import { isBuiltinAdventurePack } from "@/lib/game/adventure-packs";
 import { getDefaultGameStore } from "@/lib/game/store";
 import {
@@ -24,9 +24,9 @@ const DeletePackQuerySchema = z.object({
 });
 
 export async function GET(req: Request) {
-  let guest;
+  let owner;
   try {
-    guest = resolveGuestSessionFromRequest(req);
+    owner = await resolveLibraryOwner(req);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/packs",
@@ -37,11 +37,37 @@ export async function GET(req: Request) {
     });
   }
 
-  const guestIdHash = hashGuestId(guest.guestId);
+  const guestIdHash = hashGuestId(owner.guestId);
   try {
     const store = getDefaultGameStore();
-    const items = await store.listAdventurePacks(guest.guestId);
-    return jsonWithGuestCookie({ ok: true, items }, 200, guest.setCookieHeader);
+    const url = new URL(req.url);
+    const slug = url.searchParams.get("slug")?.trim();
+    if (slug) {
+      const pack = await store.getAdventurePack(
+        slug,
+        owner.guestId,
+        owner.userId,
+      );
+      if (!pack) {
+        return jsonWithGuestCookie(
+          {
+            ok: false,
+            code: "PACK_NOT_FOUND",
+            messageEs: "Pack de aventura no encontrado para esta sesión.",
+          },
+          404,
+          owner.setCookieHeader,
+        );
+      }
+      return jsonWithGuestCookie(
+        { ok: true, pack },
+        200,
+        owner.setCookieHeader,
+      );
+    }
+
+    const items = await store.listAdventurePacks(owner.guestId, owner.userId);
+    return jsonWithGuestCookie({ ok: true, items }, 200, owner.setCookieHeader);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/packs",
@@ -49,7 +75,7 @@ export async function GET(req: Request) {
       publicMessageEs: "Error interno al listar packs de aventura.",
       status: 500,
       errorCode: "STORE_ERROR",
-      setCookieHeader: guest.setCookieHeader,
+      setCookieHeader: owner.setCookieHeader,
       guestIdHash,
     });
   }
@@ -58,7 +84,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   let guest;
   try {
-    guest = resolveGuestSessionFromRequest(req);
+    guest = await resolveLibraryOwner(req);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/packs",
@@ -192,7 +218,10 @@ export async function POST(req: Request) {
 
   try {
     const store = getDefaultGameStore();
-    const existingPacks = await store.listAdventurePacks(guest.guestId);
+    const existingPacks = await store.listAdventurePacks(
+      guest.guestId,
+      guest.userId,
+    );
     const customPacks = existingPacks.filter((p) => !p.builtin);
     const isUpdatingExisting = customPacks.some((p) => p.id === parsed.data.id);
     if (!isUpdatingExisting && customPacks.length >= MAX_CUSTOM_PACKS_PER_GUEST) {
@@ -206,7 +235,11 @@ export async function POST(req: Request) {
         guest.setCookieHeader,
       );
     }
-    const summary = await store.upsertAdventurePack(guest.guestId, parsed.data);
+    const summary = await store.upsertAdventurePack(
+      guest.guestId,
+      parsed.data,
+      guest.userId,
+    );
     return jsonWithGuestCookie(
       {
         ok: true,
@@ -233,7 +266,7 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   let guest;
   try {
-    guest = resolveGuestSessionFromRequest(req);
+    guest = await resolveLibraryOwner(req);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/packs",
@@ -278,6 +311,7 @@ export async function DELETE(req: Request) {
     const deleted = await store.deleteAdventurePack(
       parsed.data.slug,
       guest.guestId,
+      guest.userId,
     );
     if (!deleted) {
       return jsonWithGuestCookie(

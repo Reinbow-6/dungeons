@@ -544,4 +544,97 @@ describe('SRD 5.2.1 Progression, XP, Feats & Level-Up', () => {
     expect(res.nextState.characters.pc_brenna?.xp).toBe(300);
     expect(res.nextState.characters.pc_lira?.xp).toBe(300);
   });
+
+  it('validates newSpells on resolveLevelUp (non-caster, empty, duplicates, and slot level cap)', () => {
+    const fighterState = makeFighterState();
+    const ctx = makeContext(77);
+
+    // Non-spellcaster rejected with INVALID_INPUT
+    const nonCaster = resolveLevelUp(
+      fighterState,
+      { actorId: 'pc_brenna', milestone: true, newSpells: ['fire-bolt'] },
+      ctx,
+    );
+    expect(nonCaster.ok).toBe(false);
+    if (!nonCaster.ok) expect(nonCaster.code).toBe('INVALID_INPUT');
+
+    // Wizard Lv 1 -> 2 (max slot level 1)
+    const base = createAguasQuietasInitialState({ ruleset: '5e-full' });
+    const wizBuilt = buildCustomCharacter(
+      {
+        id: 'pc_wiz_val',
+        name: 'Alden',
+        speciesId: 'human',
+        classId: 'wizard',
+        abilityMethod: 'standard-array',
+        baseAbilities: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 },
+        backgroundBonuses: { int: 2, con: 1 },
+        chosenSkills: ['arcana', 'investigation'],
+      },
+      'digital',
+    );
+    if (!wizBuilt.ok) throw new Error(wizBuilt.messageEs);
+    const wizState: GameState = {
+      ...base,
+      characters: { pc_wiz_val: wizBuilt.character },
+    };
+
+    // Whitespace-only spell rejected
+    const blankSpell = resolveLevelUp(
+      wizState,
+      { actorId: 'pc_wiz_val', milestone: true, newSpells: ['   '] },
+      ctx,
+    );
+    expect(blankSpell.ok).toBe(false);
+    if (!blankSpell.ok) expect(blankSpell.code).toBe('INVALID_INPUT');
+
+    // Duplicate in newSpells rejected
+    const dupInInput = resolveLevelUp(
+      wizState,
+      {
+        actorId: 'pc_wiz_val',
+        milestone: true,
+        newSpells: ['thunderwave', 'thunderwave'],
+      },
+      ctx,
+    );
+    expect(dupInInput.ok).toBe(false);
+    if (!dupInInput.ok) expect(dupInInput.code).toBe('INVALID_INPUT');
+
+    // Already known spell rejected
+    const alreadyKnown = resolveLevelUp(
+      wizState,
+      { actorId: 'pc_wiz_val', milestone: true, newSpells: ['magic-missile'] },
+      ctx,
+    );
+    expect(alreadyKnown.ok).toBe(false);
+    if (!alreadyKnown.ok) expect(alreadyKnown.code).toBe('INVALID_INPUT');
+
+    // Level 2 spell rejected at character level 2 (maxSlotLevel = 1)
+    const tooHighSpell = resolveLevelUp(
+      wizState,
+      { actorId: 'pc_wiz_val', milestone: true, newSpells: ['scorching-ray'] },
+      ctx,
+    );
+    expect(tooHighSpell.ok).toBe(false);
+    if (!tooHighSpell.ok) expect(tooHighSpell.code).toBe('INVALID_INPUT');
+
+    // Cantrip (level 0) + 1st-level spell accepted
+    const validLearn = resolveLevelUp(
+      wizState,
+      {
+        actorId: 'pc_wiz_val',
+        milestone: true,
+        newSpells: ['prestidigitation', 'thunderwave'],
+      },
+      ctx,
+    );
+    expect(validLearn.ok).toBe(true);
+    if (validLearn.ok) {
+      expect(validLearn.newSpellsLearned).toEqual([
+        'prestidigitation',
+        'thunderwave',
+      ]);
+    }
+  });
 });

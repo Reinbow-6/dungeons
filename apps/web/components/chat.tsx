@@ -5,6 +5,7 @@ import {
   AGUAS_QUIETAS_PACK,
   getAdventureProgress,
   type AdventurePack,
+  type Character,
   type Combatant,
   type GameEvent,
   type GameState,
@@ -26,6 +27,7 @@ import { ContextMeter } from "@/components/game/context-meter"
 import { EpilogueCard } from "@/components/game/epilogue-card"
 import { GameSidebar } from "@/components/game/game-sidebar"
 import { HybridCheckCard } from "@/components/game/hybrid-check-card"
+import { LibraryDialog, type LibraryTab } from "@/components/game/library-dialog"
 import { JoinRoomDialog, RoomManageDialog } from "@/components/game/room-dialog"
 import { type BoardClientAction } from "@/components/game/tactical-board"
 import { TensionMeter } from "@/components/game/tension-meter"
@@ -94,6 +96,7 @@ import { formatTypingLabel } from "@/lib/game/typing-presence"
 import type { CharacterPresetInfo } from "@/lib/game/presets"
 import type {
   CampaignSummary,
+  SavedCharacterItem,
   SessionSummaryItem,
   StoredMemoryFact,
 } from "@/lib/game/store"
@@ -175,6 +178,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   const [adventurePacks, setAdventurePacks] = React.useState<
     AdventurePackSummary[]
   >([])
+  const [savedCharacters, setSavedCharacters] = React.useState<
+    SavedCharacterItem[]
+  >([])
+  const [libraryOpen, setLibraryOpen] = React.useState(false)
+  const [libraryTab, setLibraryTab] = React.useState<LibraryTab>("characters")
   const [selectedAdventureId, setSelectedAdventureId] =
     React.useState<string>("aguas-quietas")
   const [gameState, setGameState] = React.useState<GameState | null>(null)
@@ -523,6 +531,92 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     }
   }, [])
 
+  const fetchSavedCharacters = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/game/characters")
+      if (!res.ok) return
+      const data = (await res.json()) as { items?: SavedCharacterItem[] }
+      if (Array.isArray(data.items)) {
+        setSavedCharacters(data.items)
+      }
+    } catch {
+      // Non-fatal saved character list fetch
+    }
+  }, [])
+
+  const handleImportCharacter = React.useCallback(
+    async (
+      rawCharacter: unknown
+    ): Promise<{ ok: boolean; errorEs?: string }> => {
+      try {
+        const res = await fetch("/api/game/characters", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(rawCharacter),
+        })
+        const data = (await res.json()) as {
+          ok?: boolean
+          item?: SavedCharacterItem
+          messageEs?: string
+          errors?: string[]
+        }
+        if (!res.ok || !data.ok) {
+          const detail = data.errors?.[0]
+          return {
+            ok: false,
+            errorEs: detail
+              ? `${data.messageEs ?? "Personaje inválido"} (${detail})`
+              : (data.messageEs ?? "No se pudo guardar el personaje."),
+          }
+        }
+        await fetchSavedCharacters()
+        return { ok: true }
+      } catch {
+        return { ok: false, errorEs: "Error de red al guardar el personaje." }
+      }
+    },
+    [fetchSavedCharacters]
+  )
+
+  const handleSaveCharacterToLibrary = React.useCallback(
+    async (character: Character) => {
+      const res = await handleImportCharacter({ character })
+      if (res.ok) {
+        playSound("notification.success")
+        pushToast({
+          title: "Personaje guardado en biblioteca",
+          description: `${character.name} (Nv. ${character.level}) listo para usar en otras mesas.`,
+          tone: "emerald",
+        })
+      } else {
+        playSound("notification.warning")
+        pushToast({
+          title: "No se pudo guardar en biblioteca",
+          description: res.errorEs,
+          tone: "rose",
+        })
+      }
+    },
+    [handleImportCharacter, playSound]
+  )
+
+  const handleDeleteSavedCharacter = React.useCallback(
+    async (id: string): Promise<boolean> => {
+      try {
+        const res = await fetch(
+          `/api/game/characters?id=${encodeURIComponent(id)}`,
+          { method: "DELETE" }
+        )
+        if (!res.ok) return false
+        await fetchSavedCharacters()
+        return true
+      } catch {
+        return false
+      }
+    },
+    [fetchSavedCharacters]
+  )
+
   const {
     messages,
     setMessages,
@@ -845,9 +939,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     setWelcomeResetKey((prev) => prev + 1)
     void fetchCampaignsList()
     void fetchAdventurePacks()
+    void fetchSavedCharacters()
   }, [
     fetchAdventurePacks,
     fetchCampaignsList,
+    fetchSavedCharacters,
     resetToEmptyCampaign,
     setSidebarOpen,
   ])
@@ -947,9 +1043,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         }
       }
 
-      const [listRes, packsRes] = await Promise.all([
+      const [listRes, packsRes, charsRes] = await Promise.all([
         fetch("/api/game/campaigns?list=1&limit=20"),
         fetch("/api/game/packs"),
+        fetch("/api/game/characters"),
       ])
       if (listRes.ok && !cancelled) {
         const listData = (await listRes.json()) as {
@@ -969,6 +1066,14 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         }
         if (Array.isArray(packsData.items)) {
           setAdventurePacks(packsData.items)
+        }
+      }
+      if (charsRes.ok && !cancelled) {
+        const charsData = (await charsRes.json()) as {
+          items?: SavedCharacterItem[]
+        }
+        if (Array.isArray(charsData.items)) {
+          setSavedCharacters(charsData.items)
         }
       }
     }
@@ -1141,6 +1246,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     handleToggleMode,
     handleAddPartyMember,
     handleAddCustomPartyMember,
+    handleAddSavedPartyMember,
     handleLevelUp,
     handleEconomyAction,
     handleRemovePartyMember,
@@ -1361,6 +1467,10 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     handleKickMember,
     handleLeaveRoom,
     handleJoinRoom,
+    handleCreateJoinRequest,
+    handleCancelJoinRequest,
+    handleApproveJoinRequest,
+    handleRejectJoinRequest,
     handleTogglePausedMode,
     handleRemovePausedEntry,
     handleClearPaused,
@@ -2094,6 +2204,13 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         onDeleteCampaign={handleDeleteCampaign}
         onDeleteAllCampaigns={handleDeleteAllCampaigns}
         onOpenJoinRoom={() => setJoinDialogOpen(true)}
+        savedCharacterCount={savedCharacters.length}
+        onOpenLibrary={() => {
+          setLibraryTab("characters")
+          setLibraryOpen(true)
+          void fetchSavedCharacters()
+          void fetchAdventurePacks()
+        }}
         panelOpen={sidebarOpen}
         activeSurface={activeSurface}
         onSelectSurface={selectRightSurface}
@@ -2174,11 +2291,18 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               campaigns={campaignsList}
               presets={presets}
               adventurePacks={adventurePacks}
+              savedCharacters={savedCharacters}
               selectedAdventureId={selectedAdventureId}
               onSelectAdventure={(id) => {
                 setSelectedAdventureId(id)
               }}
               onImportPack={handleImportPack}
+              onOpenLibrary={(tab) => {
+                setLibraryTab(tab ?? "characters")
+                setLibraryOpen(true)
+                void fetchSavedCharacters()
+                void fetchAdventurePacks()
+              }}
               onResumeCampaign={handleSelectCampaign}
               onOpenCampaignsDrawer={() => {
                 setLeftNavCollapsed(false)
@@ -2787,6 +2911,9 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           onAddCustomPartyMember={
             isHost ? handleAddCustomPartyMember : undefined
           }
+          onAddSavedPartyMember={isHost ? handleAddSavedPartyMember : undefined}
+          onSaveCharacterToLibrary={handleSaveCharacterToLibrary}
+          savedCharacters={savedCharacters}
           onRemovePartyMember={isHost ? handleRemovePartyMember : undefined}
           onLevelUp={canModifyActiveCharSheet ? handleLevelUp : undefined}
           onEconomyAction={
@@ -2848,6 +2975,11 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         onKickMember={handleKickMember}
         onLeaveRoom={handleLeaveRoom}
         onRemoveQueuedEntry={handleRemoveQueuedAction}
+        savedCharacters={savedCharacters}
+        onCreateJoinRequest={handleCreateJoinRequest}
+        onCancelJoinRequest={handleCancelJoinRequest}
+        onApproveJoinRequest={handleApproveJoinRequest}
+        onRejectJoinRequest={handleRejectJoinRequest}
         availableModels={models.map((m) => ({ id: m.id, label: m.name }))}
         currentModelId={effectiveModel}
         currentReasoningEffort={effectiveReasoningEffort}
@@ -2903,7 +3035,30 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           setJoinInitialCode("")
         }}
         initialCode={joinInitialCode}
+        savedCharacters={savedCharacters}
         onJoin={handleJoinRoom}
+      />
+
+      <LibraryDialog
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        initialTab={libraryTab}
+        savedCharacters={savedCharacters}
+        adventurePacks={adventurePacks}
+        activeAdventurePack={adventurePack}
+        onImportCharacter={handleImportCharacter}
+        onDeleteCharacter={handleDeleteSavedCharacter}
+        onImportPack={handleImportPack}
+        onSaveActivePackToLibrary={
+          adventurePack && adventurePack.id !== "aguas-quietas"
+            ? () => handleImportPack(adventurePack)
+            : undefined
+        }
+        onDeletePack={handleDeletePack}
+        onSelectPackForNewCampaign={(slug) => {
+          setSelectedAdventureId(slug)
+          handleGoToWelcome()
+        }}
       />
     </div>
   )

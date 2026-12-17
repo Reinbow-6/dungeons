@@ -1,3 +1,4 @@
+import { isStandardArmorId, STANDARD_ARMORS } from './economy.js';
 import { parseDiceExpression, rollDice, type Rng } from './rng.js';
 import type {
   Ability,
@@ -85,6 +86,7 @@ export function buildRollTags(params: {
   skill?: string;
   ability?: Ability;
   attackKind?: 'melee' | 'ranged';
+  isSpellAttack?: boolean;
   requiresSight?: boolean;
   conditions?: readonly Condition5e[];
   inCombat?: boolean;
@@ -108,6 +110,7 @@ export function buildRollTags(params: {
     }
   }
   if (params.attackKind) tags.add(`attack:${params.attackKind}`);
+  if (params.isSpellAttack) tags.add('spell_attack');
   if (params.requiresSight) tags.add('sight');
   for (const c of params.conditions ?? []) {
     tags.add(`condition:${c}`);
@@ -361,12 +364,56 @@ export function getEffectiveAc(
   };
 }
 
+const ZERO_SPEED_CONDITIONS: ReadonlySet<Condition5e> = new Set([
+  'grappled',
+  'restrained',
+  'paralyzed',
+  'petrified',
+  'stunned',
+  'unconscious',
+]);
+
+const ZERO_SPEED_LABELS_ES: Partial<Record<Condition5e, string>> = {
+  grappled: 'Agarrado (velocidad 0)',
+  restrained: 'Apresado (velocidad 0)',
+  paralyzed: 'Paralizado (velocidad 0)',
+  petrified: 'Petrificado (velocidad 0)',
+  stunned: 'Aturdido (velocidad 0)',
+  unconscious: 'Inconsciente (velocidad 0)',
+};
+
 export function getEffectiveSpeed(actor: {
   speed: number;
   conditions: readonly Condition5e[];
   exhaustionLevel?: number;
   activeEffects?: readonly ActiveEffect[];
+  equippedArmorId?: string | null;
+  abilities?: { str: number };
 }): { baseSpeed: number; effectiveSpeed: number; breakdown: ResolvedModifierEntry[] } {
+  const zeroConditions = actor.conditions.filter((c) =>
+    ZERO_SPEED_CONDITIONS.has(c),
+  );
+  if (zeroConditions.length > 0) {
+    return {
+      baseSpeed: actor.speed,
+      effectiveSpeed: 0,
+      breakdown: [
+        {
+          slug: 'speed:base',
+          labelEs: 'Velocidad base',
+          value: actor.speed,
+          type: 'untyped',
+        },
+        ...zeroConditions.map((cond, idx) => ({
+          slug: `condition:${cond}`,
+          labelEs: ZERO_SPEED_LABELS_ES[cond] ?? `${cond} (velocidad 0)`,
+          value: idx === 0 ? -actor.speed : 0,
+          type: 'status' as const,
+        })),
+      ],
+    };
+  }
+
   const exLevel =
     actor.exhaustionLevel && actor.exhaustionLevel > 0
       ? Math.min(6, actor.exhaustionLevel)
@@ -390,6 +437,22 @@ export function getEffectiveSpeed(actor: {
       value: -5 * exLevel,
       type: 'status',
     });
+  }
+  if (actor.equippedArmorId && isStandardArmorId(actor.equippedArmorId)) {
+    const armor = STANDARD_ARMORS[actor.equippedArmorId];
+    if (
+      armor.minStr !== null &&
+      actor.abilities &&
+      actor.abilities.str < armor.minStr
+    ) {
+      baseModifiers.push({
+        slug: 'armor:str_penalty',
+        labelEs: 'Armadura pesada (FUE insuficiente)',
+        target: 'speed',
+        value: -10,
+        type: 'untyped',
+      });
+    }
   }
   const res = resolveModifiers({
     baseModifiers,

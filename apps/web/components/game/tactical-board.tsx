@@ -4,8 +4,11 @@ import {
   ensureCombatBoard,
   formatGridCoord,
   formatMetersLabelEs,
+  getEffectiveAc,
+  getEffectiveSpeed,
   measureGridDistance,
   type BoardTileKind,
+  type Character,
   type Combatant,
   type CombatState,
   type GridPosition,
@@ -44,6 +47,8 @@ export type BoardClientAction =
 
 export interface TacticalBoardProps {
   combat: CombatState | null | undefined;
+  characters?: Record<string, Character>;
+  initialSelectedId?: string | null;
   isHost?: boolean;
   isRemoteRoom?: boolean;
   roomState?: RoomState | null;
@@ -111,6 +116,8 @@ function bandLabelEs(band: "same" | "melee" | "near" | "far"): string {
 
 export function TacticalBoard({
   combat,
+  characters,
+  initialSelectedId = null,
   isHost = true,
   isRemoteRoom = false,
   roomState = null,
@@ -133,7 +140,9 @@ export function TacticalBoard({
     x: 0,
     y: 0,
   });
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(
+    initialSelectedId,
+  );
   const [showFallen, setShowFallen] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [notice, setNotice] = React.useState<{
@@ -1245,38 +1254,64 @@ export function TacticalBoard({
               );
             })()
           ) : selectedCombatant ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="truncate font-serif font-semibold text-foreground">
-                {selectedCombatant.name}
-              </span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {selectedCombatant.position
-                  ? formatGridCoord(selectedCombatant.position)
-                  : "—"}{" "}
-                · PG {selectedCombatant.hp.current}/{selectedCombatant.hp.max} ·
-                CA {selectedCombatant.ac} · Vel{" "}
-                {formatMetersLabelEs(
-                  Math.round((selectedCombatant.speed ?? 30) / 5),
-                )}
-              </span>
-              {selectedCombatant.position && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTool("measure");
-                    setMeasureState({
-                      from: { ...selectedCombatant.position! },
-                      to: { ...selectedCombatant.position! },
-                      active: false,
-                    });
-                    setSelectedId(null);
-                  }}
-                  className="rounded-none border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted"
-                >
-                  Medir desde acá
-                </button>
-              )}
-            </div>
+            (() => {
+              const selectedChar =
+                selectedCombatant.kind === "pc"
+                  ? characters?.[selectedCombatant.actorId ?? selectedCombatant.id]
+                  : undefined;
+              const effectiveAc = getEffectiveAc({
+                ac: selectedChar?.ac ?? selectedCombatant.ac,
+                activeEffects:
+                  selectedChar?.activeEffects ?? selectedCombatant.activeEffects,
+              }).effectiveAc;
+              const effectiveSpeed = getEffectiveSpeed({
+                speed: selectedChar?.speed ?? selectedCombatant.speed ?? 30,
+                conditions:
+                  selectedChar?.conditions ?? selectedCombatant.conditions ?? [],
+                exhaustionLevel: selectedChar?.exhaustionLevel,
+                activeEffects:
+                  selectedChar?.activeEffects ?? selectedCombatant.activeEffects,
+                ...(selectedChar
+                  ? {
+                      equippedArmorId: selectedChar.equippedArmorId,
+                      abilities: selectedChar.abilities,
+                    }
+                  : {}),
+              }).effectiveSpeed;
+
+              return (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="truncate font-serif font-semibold text-foreground">
+                    {selectedCombatant.name}
+                  </span>
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {selectedCombatant.position
+                      ? formatGridCoord(selectedCombatant.position)
+                      : "—"}{" "}
+                    · PG {selectedCombatant.hp.current}/{selectedCombatant.hp.max}{" "}
+                    · CA {effectiveAc} · Vel{" "}
+                    {formatMetersLabelEs(Math.round(effectiveSpeed / 5))}
+                  </span>
+                  {selectedCombatant.position && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTool("measure");
+                        setMeasureState({
+                          from: { ...selectedCombatant.position! },
+                          to: { ...selectedCombatant.position! },
+                          active: false,
+                        });
+                        setSelectedId(null);
+                      }}
+                      className="rounded-none border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted"
+                    >
+                      Medir desde acá
+                    </button>
+                  )}
+                </div>
+              );
+            })()
           ) : (
             <span className="text-[11px] text-muted-foreground">
               {activeCombatant

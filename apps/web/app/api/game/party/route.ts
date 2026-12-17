@@ -9,6 +9,11 @@ import { z } from "zod";
 
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { resolveLibraryOwner } from "@/lib/auth/library-owner";
+import {
+  prepareCharacterForCampaign,
+  resolveCharacterSource,
+} from "@/lib/game/character-exchange";
 import { assertHostPermission } from "@/lib/game/permissions";
 import {
   createPresetCharacter,
@@ -52,6 +57,28 @@ const AddMemberBodySchema = z.union([
         !Array.isArray(obj.custom),
       "Personaje personalizado inválido.",
     ),
+  z
+    .object({
+      campaignId: z.string().min(1),
+      savedCharacterId: z.string().trim().min(1).max(64),
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      campaignId: z.string().min(1),
+      character: z.unknown(),
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict()
+    .refine(
+      (obj) =>
+        obj.character !== undefined &&
+        obj.character !== null &&
+        typeof obj.character === "object" &&
+        !Array.isArray(obj.character),
+      "Personaje importado inválido.",
+    ),
 ]);
 
 const RemoveMemberBodySchema = z.object({
@@ -63,7 +90,7 @@ const RemoveMemberBodySchema = z.object({
 export async function POST(req: Request) {
   let guest;
   try {
-    guest = resolveGuestSessionFromRequest(req);
+    guest = await resolveLibraryOwner(req);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/party",
@@ -130,7 +157,7 @@ export async function POST(req: Request) {
       character = createPresetCharacter(parsed.data.presetId, tableMode, {
         playerName: parsed.data.playerName,
       });
-    } else {
+    } else if ("custom" in parsed.data) {
       const resolved = resolveCustomPartyMember(
         parsed.data.custom,
         tableMode,
@@ -147,6 +174,32 @@ export async function POST(req: Request) {
         );
       }
       character = resolved.character;
+    } else {
+      const resolvedChar = await resolveCharacterSource({
+        store,
+        owner: guest,
+        savedCharacterId:
+          "savedCharacterId" in parsed.data
+            ? parsed.data.savedCharacterId
+            : undefined,
+        rawCharacter:
+          "character" in parsed.data ? parsed.data.character : undefined,
+      });
+      if (!resolvedChar.ok) {
+        return Response.json(
+          {
+            ok: false,
+            code: resolvedChar.code,
+            messageEs: resolvedChar.messageEs,
+          },
+          { status: resolvedChar.status },
+        );
+      }
+      character = prepareCharacterForCampaign(resolvedChar.character, {
+        tableMode,
+        playerName: parsed.data.playerName,
+        existingIds: Object.keys(loaded.state.characters),
+      });
     }
 
     const result = addPartyMember(

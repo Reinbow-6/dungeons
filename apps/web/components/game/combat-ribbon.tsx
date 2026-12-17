@@ -1,6 +1,11 @@
 "use client";
 
-import type { CombatState, GameEvent } from "@dungeons/rules";
+import type {
+  Character,
+  CombatState,
+  GameEvent,
+  RulesetProfile,
+} from "@dungeons/rules";
 import { Grid3x3Icon, SwordsIcon } from "lucide-react";
 
 import type { CombatStartToolOutput } from "@/agent/types";
@@ -8,24 +13,50 @@ import { Avatar } from "@/components/game/avatar";
 import { cn } from "@/lib/utils";
 
 /**
- * Finds the next non-defeated combatant index after `combat.turnIndex` without
- * mutating or rotating the fixed initiative order.
+ * Finds the next eligible combatant index after `combat.turnIndex` without
+ * mutating or rotating the fixed initiative order (skips defeated, neutral,
+ * and stable 0-HP PCs in `5e-full`, matching `isEligibleTurnCombatant`).
  */
-export function findNextCombatantIndex(combat: CombatState): number | null {
+export function findNextCombatantIndex(
+  combat: CombatState,
+  options?: {
+    characters?: Record<string, Character>;
+    ruleset?: RulesetProfile;
+  },
+): number | null {
   const count = combat.combatants.length;
   if (count <= 1) return null;
+  const ruleset = options?.ruleset ?? "5e-full";
   for (let offset = 1; offset < count; offset += 1) {
     const idx = (combat.turnIndex + offset) % count;
     const candidate = combat.combatants[idx];
-    if (candidate && !candidate.defeated) {
-      return idx;
+    if (!candidate || candidate.defeated || candidate.kind === "neutral") {
+      continue;
     }
+    if (
+      ruleset === "5e-full" &&
+      candidate.kind === "pc" &&
+      options?.characters
+    ) {
+      const pc = options.characters[candidate.actorId ?? candidate.id];
+      if (
+        pc &&
+        pc.hp.current <= 0 &&
+        Boolean(pc.deathSaves?.stable) &&
+        (pc.deathSaves?.failures ?? 0) < 3
+      ) {
+        continue;
+      }
+    }
+    return idx;
   }
   return null;
 }
 
 export interface CombatRibbonProps {
   combat: CombatState | null | undefined;
+  characters?: Record<string, Character>;
+  ruleset?: RulesetProfile;
   onNextTurn?: () => void;
   advancingTurn?: boolean;
   onSelectActor?: (actorId: string) => void;
@@ -43,6 +74,8 @@ export interface CombatRibbonProps {
  */
 export function CombatRibbon({
   combat,
+  characters,
+  ruleset,
   onNextTurn,
   advancingTurn = false,
   onSelectActor,
@@ -54,7 +87,7 @@ export function CombatRibbon({
     return null;
   }
 
-  const nextIdx = findNextCombatantIndex(combat);
+  const nextIdx = findNextCombatantIndex(combat, { characters, ruleset });
   const active = combat.combatants[combat.turnIndex];
   const next = nextIdx === null ? null : (combat.combatants[nextIdx] ?? null);
   const activeKey = active?.actorId ?? active?.id ?? "";

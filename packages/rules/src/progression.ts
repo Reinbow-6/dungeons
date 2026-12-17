@@ -10,6 +10,7 @@ import {
 import { getAbilityModifier, getProficiencyBonus } from './modifiers.js';
 import type { ResolverContext } from './resolvers.js';
 import { rollDice } from './rng.js';
+import { CORE_SPELLS_521 } from './spells.js';
 import {
   AbilitySchema,
   SkillSchema,
@@ -444,6 +445,12 @@ export const CLASS_PROGRESSION_SPECS: Record<
           descriptionEs:
             'Canalizás magia de la naturaleza usando Sabiduría desde nivel 1 (SRD 5.2.1).',
         },
+        {
+          id: 'weapon_mastery',
+          nameEs: 'Maestría con armas',
+          descriptionEs:
+            'Dominás las propiedades de maestría de 2 armas con las que seas competente.',
+        },
       ],
       2: [
         {
@@ -544,6 +551,12 @@ export const CLASS_PROGRESSION_SPECS: Record<
           nameEs: 'Jerga de ladrones',
           descriptionEs:
             'Dominás códigos secretos, señales y dialectos del submundo.',
+        },
+        {
+          id: 'weapon_mastery',
+          nameEs: 'Maestría con armas',
+          descriptionEs:
+            'Dominás las propiedades de maestría de 2 tipos de armas.',
         },
       ],
       2: [
@@ -2125,19 +2138,6 @@ export function resolveLevelUp(
     max: levelAfter,
   };
 
-  const isSpellcaster = Boolean(
-    classSpec?.spellcastingAbility ||
-      actor.spellcastingAbility ||
-      Object.keys(actor.spellSlots).length > 0,
-  );
-  if (input.newSpells && input.newSpells.length > 0 && !isSpellcaster) {
-    return {
-      ok: false,
-      code: 'NOT_A_SPELLCASTER',
-      messageEs: `${actor.name} (${actor.className}) no posee lanzamiento de conjuros.`,
-    };
-  }
-
   let nextSpellSlots: Record<string, SpellSlotPool> | undefined;
   if (classSpec && classSpec.spellcastingAbility) {
     const targetSlots = classSpec.spellSlotsByLevel[levelAfter] ?? {};
@@ -2148,19 +2148,88 @@ export function resolveLevelUp(
     );
   }
 
+  const effectiveSlotsForValidation = nextSpellSlots ?? actor.spellSlots;
+  const maxSlotLevel = Object.entries(effectiveSlotsForValidation).reduce(
+    (max, [lvl, pool]) => {
+      const slotLevelNum = Number(lvl);
+      return pool.max > 0 && Number.isFinite(slotLevelNum) && slotLevelNum > max
+        ? slotLevelNum
+        : max;
+    },
+    0,
+  );
+  const isSpellcaster = Boolean(
+    classSpec?.spellcastingAbility ||
+      actor.spellcastingAbility ||
+      maxSlotLevel > 0,
+  );
+
   const existingSpells = actor.knownSpells ?? [];
   const newSpellsLearned: string[] = [];
   let nextKnownSpells: string[] | undefined;
   if (input.newSpells && input.newSpells.length > 0) {
-    const seenSpells = new Set(existingSpells);
+    if (!isSpellcaster) {
+      return {
+        ok: false,
+        code: 'INVALID_INPUT',
+        messageEs: `${actor.name} (${actor.className}) no posee lanzamiento de conjuros.`,
+      };
+    }
+    const existingSet = new Set(
+      existingSpells.map((s) => s.trim().toLowerCase()),
+    );
+    const seenInInput = new Set<string>();
     const merged = [...existingSpells];
     for (const sp of input.newSpells) {
       const normalized = sp.trim().toLowerCase();
-      if (!seenSpells.has(normalized)) {
-        seenSpells.add(normalized);
-        merged.push(normalized);
-        newSpellsLearned.push(normalized);
+      if (!normalized) {
+        return {
+          ok: false,
+          code: 'INVALID_INPUT',
+          messageEs: 'newSpells no puede contener identificadores vacíos.',
+        };
       }
+      if (seenInInput.has(normalized)) {
+        return {
+          ok: false,
+          code: 'INVALID_INPUT',
+          messageEs: `El conjuro "${normalized}" está repetido en newSpells.`,
+        };
+      }
+      if (existingSet.has(normalized)) {
+        return {
+          ok: false,
+          code: 'INVALID_INPUT',
+          messageEs: `${actor.name} ya conoce el conjuro "${normalized}".`,
+        };
+      }
+      const coreSpell = CORE_SPELLS_521[normalized];
+      if (coreSpell) {
+        if (coreSpell.level > maxSlotLevel) {
+          return {
+            ok: false,
+            code: 'INVALID_INPUT',
+            messageEs: `${actor.name} no puede aprender "${coreSpell.nameEs}" (nivel ${coreSpell.level}) porque su espacio máximo al nivel ${levelAfter} es ${maxSlotLevel}.`,
+          };
+        }
+        const spellClasses = (
+          coreSpell as { classes?: readonly string[] }
+        ).classes;
+        if (
+          spellClasses &&
+          classId &&
+          !spellClasses.includes(classId)
+        ) {
+          return {
+            ok: false,
+            code: 'INVALID_INPUT',
+            messageEs: `El conjuro "${coreSpell.nameEs}" no pertenece a la lista de la clase ${classSpec?.nameEs ?? actor.className}.`,
+          };
+        }
+      }
+      seenInInput.add(normalized);
+      merged.push(normalized);
+      newSpellsLearned.push(normalized);
     }
     nextKnownSpells = merged;
   }

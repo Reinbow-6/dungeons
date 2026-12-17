@@ -45,14 +45,14 @@ import {
 } from "@/lib/models";
 
 describe("Dice v2 two-pass engine & cache stickiness", () => {
-  it("exposes Dice v2 · Beta as a whitelisted-only model pinned to deepseek-v4.1-flash-1017", () => {
+  it("exposes Dice v2 · Beta as a whitelisted-only model pinned to deepseek-v4.1-flash-1214", () => {
     const opt = findModelOption(DICE_ENGINE_MODEL_ID);
     expect(opt).toBeDefined();
     expect(opt?.name).toBe("Dice v2 · Beta");
     expect(opt?.badge).toBe("Beta");
     expect(opt?.engine).toBe("v2");
     expect(opt?.accessTier).toBe("whitelisted");
-    expect(opt?.modelId).toBe("deepseek/deepseek-v4.1-flash-1017");
+    expect(opt?.modelId).toBe("deepseek/deepseek-v4.1-flash-1214");
 
     expect(isDiceEngineModel(DICE_ENGINE_MODEL_ID)).toBe(true);
     expect(isModelAllowed(DICE_ENGINE_MODEL_ID)).toBe(true);
@@ -62,7 +62,7 @@ describe("Dice v2 two-pass engine & cache stickiness", () => {
     );
   });
 
-  it("pins Pass 1 & Pass 2 to deepseek-v4.1-flash-1017 with independent OpenRouter session_id affinity keys", () => {
+  it("pins Pass 1 & Pass 2 to deepseek-v4.1-flash-1214 with independent OpenRouter session_id affinity keys", () => {
     const env = { OPENROUTER_API_KEY: "test-key" };
     const dice = resolveDiceEngineModels(
       {

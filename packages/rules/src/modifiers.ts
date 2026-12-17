@@ -1,3 +1,4 @@
+import { isStandardArmorId, STANDARD_ARMORS } from './economy.js';
 import { buildRollTags, resolveModifiers } from './effects.js';
 import { rollD20, type Rng, type RollMode } from './rng.js';
 import {
@@ -252,6 +253,24 @@ export function getCheckModifier(
     declaredBonusDieRoll: options?.declaredBonusDieRoll,
   });
 
+  const stealthArmor =
+    target === 'stealth' &&
+    character.equippedArmorId &&
+    isStandardArmorId(character.equippedArmorId) &&
+    STANDARD_ARMORS[character.equippedArmorId].stealthDisadvantage
+      ? STANDARD_ARMORS[character.equippedArmorId]
+      : undefined;
+
+  const breakdown = [...resolved.breakdown];
+  if (stealthArmor) {
+    breakdown.push({
+      slug: `armor:stealth_disadvantage:${stealthArmor.id}`,
+      labelEs: `${stealthArmor.nameEs} (desventaja en Sigilo)`,
+      value: 0,
+      type: 'item',
+    });
+  }
+
   return {
     ability,
     abilityMod,
@@ -259,9 +278,11 @@ export function getCheckModifier(
     conditionMod,
     totalMod: resolved.totalMod,
     imposesDisadvantage:
-      conditions.imposesDisadvantageOnChecks || resolved.imposesDisadvantage,
+      conditions.imposesDisadvantageOnChecks ||
+      resolved.imposesDisadvantage ||
+      Boolean(stealthArmor),
     grantsAdvantage: resolved.grantsAdvantage,
-    breakdown: resolved.breakdown,
+    breakdown,
     diceBonusRange: resolved.diceBonusRange,
     consumedEffectIds: resolved.consumedEffectIds,
   };

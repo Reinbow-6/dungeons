@@ -6,7 +6,7 @@ Lista viva de bugs, features y deuda. Cada ítem tiene **evidencia** (archivo:l�
 Convenciones: tamaño **S** < 1 día · **M** 1–3 días · **L** 3–7 días · **XL** > 1 semana.
 Estado: `nuevo` · `en curso` · `bloqueado` · `hecho` · `descartado`.
 
-Última actualización: **2026-12-12** — **Tanda 5 completa:** `PACK-01` (cajas de lectura por llamada dedicada, probado con Strahd por $0.0093), `PACK-02` (fixtures + fix de `findAbilityTableInPage`) y `PACK-03` (bestiario único desde el pack) en `hecho`. Tandas 0–4 completas (`hecho`); **Tanda 6 completa** (`CLS-01`, `CLS-02`, `FEA-04`, `ECO-01` en `hecho`; `FEA-04` cerró con las 8 maestrías tácticas y competencia con armas marciales para `Orden divina` Protector); **`BUG-07` y `BUG-08` resueltos** y **smoke real de `use_feature`/`cast_spell` verificado en mesa** con usuario whitelisted; **`LOOK-01` hecho** (`lookup_rules` con sinónimos ES, fuzzy `hintEs`, `index` determinista y `mode: full`); registrada **Tanda 7** (rediseño HUD RPG, iconografía y sync incremental).
+Última actualización: **2026-12-17** — **Tanda 8 completa (`BUG-09`–`BUG-13` en `hecho`):** cerrado el Bloque A de bugs críticos de mesa 5e y Modo Manual (`rules` y `srd` builds, `typecheck`, `eslint --max-warnings 0`, `pnpm test` 71 archivos / 469 tests, `supabase-store-contract.test.ts` 2/2 en Postgres y `next build` 30/30 en verde). Registrada **Tanda 9** (`RUL-01`–`RUL-06`, completitud de reglas SRD 5.2.1 en `nuevo`); se retiró de *Descartado* el bloqueo de AoE/tablero para diseñarlo en Tanda 9. *(Anteriores: Tandas 0–6 completas en `hecho`; Tanda 7 `UI-07`–`UI-08`/`SYS-02`–`SYS-03` en `nuevo`.)*
 
 ---
 
@@ -397,6 +397,102 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 - **Aceptación:** transcripción real exitosa en producción y epílogo verificado sin errores de consola.
 - **Tamaño:** S.
 
+---
+
+## Tanda 8 — Bugs críticos de mesa 5e y Modo Manual (Bloque A · 2026-12-17)
+
+**Cierre (2026-12-17):** Bloque A completo y verificado tras los últimos cambios con `pnpm.cmd --filter @dungeons/rules build`, `pnpm.cmd --filter @dungeons/srd build`, `pnpm.cmd typecheck`, `pnpm.cmd --filter @dungeons/web exec eslint --max-warnings 0 .`, `pnpm.cmd test` (**71 archivos / 469 tests** verdes: `pdf2pack` 1/12, `rules` 32/196 incluyendo `bloque-a-combat-rules.test.ts`, `srd` 2/28, `web` 36/233 incluyendo `bloque-a-ui.test.ts` y `bloque-a-backend.test.ts`), `vitest run tests/supabase-store-contract.test.ts` (**1/2** en Postgres real) y `pnpm.cmd --filter @dungeons/web build` (**30/30** páginas estáticas).
+
+### BUG-09 · Modo Manual (`player-declared`) inconsistente en tiradas de ruta y conjuros · `hecho`
+- **Evidencia:**
+  - `apps/web/app/api/game/declare-check/route.ts:541-553` (`resolverCtx.rng` usaba un stub `{ next: () => 0.5, nextInt: (min) => min }` que forzaba `1`s cuando `!isAutoRoll`) y `:869-945` (`purpose === "spell"` enviaba `dieResults` como `attackDieResults`, calculaba `success` como `true` sin reflejar `savingThrow`, y omitía `savingThrow` en `spellPayload`).
+  - `apps/web/components/game/hybrid-check-card.tsx:125-149` (`findActiveBonusDie` devolvía `"check"` para todo `purpose === "spell"`), `:284-307` (el parser de dados fallaba con expresiones multi-rayo como `3×(2d6)` de `scorching-ray`) y `:361-371` (enviaba `deferEffect: true` obligando paso `1d20` incluso en conjuros `heal`/`auto_hit`/`save`).
+  - `packages/rules/src/rest-and-death.ts` (`resolveHeal`, `resolveDeathSave`), `packages/rules/src/features.ts` (`resolveUseFeature`), `packages/rules/src/spells.ts` (`resolveCastSpell`) y `apps/web/agent/tools/{heal,use-feature}.ts` (no validaban `rollAuthority === "player-declared"` ni propagaban `source: 'player-declared'` y `declaredTotal`).
+- **Qué hacer:** usar `randomInt` criptográfico siempre en `declare-check/route.ts`; pasar `dieResults` como `effectDieResults` cuando el conjuro no es de ataque y devolver `savingThrow`/`success` reales; ajustar `findActiveBonusDie` (`attack` vs `check`), pedir directamente dados de efecto en conjuros `heal`/`auto_hit`/`save` y parsear `N×(XdY)` en `HybridCheckCard`; devolver `WRONG_MODE` en `resolveHeal` y `resolveUseFeature` (`second_wind`, `breath_weapon`) para actores `player-declared` sin tirada declarada y orientar al DM a usar `declare_check`.
+- **Aceptación:** en modo Manual (`player-declared`), ninguna tirada interna queda fija en `1`, `Bendición` aplica a ataques de conjuro (y `Guía` no), `heal`/`auto_hit`/`save` y `scorching-ray` resuelven sin pedir d20 espurio ni caer a `1d6`, y `resolveHeal`/`use_feature` rechazan auto-tirada con `WRONG_MODE`.
+- **Tamaño:** M.
+
+### BUG-10 · Combate Nv. 1, iniciativa manual y atributos de enemigos · `hecho`
+- **Evidencia:**
+  - `apps/web/agent/tools/combat-start.ts:103-105` (parseaba `'9 m'` literalmente como `9` ft en lugar de `30` ft, y `CombatEnemyDefinition` no propagaba `statBlock.abilities`).
+  - `packages/rules/src/types.ts` (`CombatantSchema` sin `abilities`), `packages/rules/src/combat.ts` (`startCombat` fijando `defeated: char.hp.current <= 0` en `5e-full`, `advanceCombatTurn` devolviendo `ALL_PCS_DEFEATED` aun con aliados `kind === 'ally'` activos, `push` atravesando bordes/obstáculos/ocupantes, y `topple` sin `target.abilities.con`).
+  - `packages/rules/src/resolvers.ts` (`resolveInitiativeRoll` manteniendo `turnIndex` sobre el placeholder inicial en ronda 1).
+  - `packages/rules/src/features.ts` (`breath_weapon` sin `targetComb.abilities.dex` e `innate_sorcery` dando ventaja general sin `predicate: ['spell_attack']`), `packages/rules/src/effects.ts` (`buildRollTags` sin `isSpellAttack`) y `packages/rules/src/spells.ts` (`getSpellcastingStats` sin `+1` Save DC por `feature:innate_sorcery`, y salvaciones de conjuro sin `targetCombatant.abilities`).
+- **Qué hacer:** convertir velocidades métricas (`'9 m'` → `30`, `'7,5 m'` → `25`, `'12 m'` → `40`) y copiar `abilities` a cada enemigo; en `5e-full`, marcar `defeated` solo con `deathSaves.failures >= 3` y no retornar `ALL_PCS_DEFEATED` si sigue en pie un combatiente `ally`; recalcular `turnIndex` al primer combatiente elegible en ronda 1 tras `resolveInitiativeRoll`; avanzar `push` casilla a casilla deteniéndose ante bordes, `'obstacle'` u ocupantes; sumar `Combatant.abilities` en `topple`, `breath_weapon` y salvaciones de `resolveCastSpell`; limitar `innate_sorcery` a `spell_attack` + `+1` Save DC.
+- **Aceptación:** enemigos con `'9 m'` tienen `30` ft; un PJ caído a `0` PG en `5e-full` o un aliado vivo no terminan el combate; la iniciativa manual asigna el turno al primero en el orden; `push` respeta muros y fichas; enemigos aplican sus modificadores en salvaciones; `Hechicería innata` aplica solo a ataques de conjuro y `+1` CD.
+- **Tamaño:** M.
+
+### BUG-11 · Fugas en Creación, Subida de Nivel, Tienda y Presets · `hecho`
+- **Evidencia:**
+  - `apps/web/components/game/level-up-dialog.tsx` (`getLearnableSpells` sin filtrar `CORE_SPELLS_521` por `classId` y checkbox de Hito visible para no-anfitriones) + `apps/web/components/game/game-sidebar.tsx` (que renderiza `LevelUpDialog` y el botón dev de Hito; `character-sheet-dialog.tsx` delega vía `onOpenLevelUp`) y `packages/rules/src/progression.ts` (`resolveLevelUp` aceptando `newSpells` sin validar lanzador ni nivel de hueco).
+  - `packages/rules/src/character-builder.ts` (`rogue` y `ranger` sin 2 maestrías de arma a Nv. 1; `divineOrder === 'thaumaturge'` perdiendo `'thaumaturgy'` si `knownSpells` no estaba vacío) + `apps/web/components/game/character-creator-dialog.tsx`.
+  - `packages/rules/src/economy.ts` (`STANDARD_ARMORS` y catálogo de tienda sin `'hide'`, `'half-plate'`, `'ring-mail'` y `'splint'`) + `apps/web/components/game/shop-dialog.tsx` (`SRD_TO_CANONICAL_ID` incompleto y armas SRD fuera de `STANDARD_5E_WEAPONS` generando 0 ataques).
+  - `apps/web/lib/game/presets.ts` (`pc_brenna` sin velocidad 30 ft, resistencia al veneno, maestrías de arma ni `'fighting_style:defense'`).
+- **Qué hacer:** filtrar `getLearnableSpells` por `classId` y validar `newSpells` en `resolveLevelUp`; añadir `canUseMilestone` (`isHost || !isRemote`) para ocultar Hito a invitados; habilitar 2 maestrías de arma en Nv. 1 para `rogue` y `ranger` y preservar `'thaumaturgy'` en Taumaturgo; añadir las 4 armaduras SRD faltantes en `economy.ts` y `SRD_TO_CANONICAL_ID` de `ShopDialog`, filtrando armas no soportadas por `STANDARD_5E_WEAPONS`; actualizar `pc_brenna` a SRD 5.2.1.
+- **Aceptación:** no se filtran conjuros ajenos a la clase ni en UI ni en `resolveLevelUp`; invitados no ven Hito; Pícaro y Explorador eligen 2 maestrías en Nv. 1 y Taumaturgo conserva `thaumaturgy`; las 4 armaduras nuevas se compran/equipan y la tienda excluye armas sin soporte; `pc_brenna` coincide con SRD 5.2.1.
+- **Tamaño:** M.
+
+### BUG-12 · Reglas ya tipadas sin cablear y bugs de `events.ts` · `hecho`
+- **Evidencia:**
+  - `packages/rules/src/modifiers.ts` (`getCheckModifier` sin revisar `armor.stealthDisadvantage` en `stealth`).
+  - `packages/rules/src/effects.ts:364-405` (`getEffectiveSpeed` sin fijar velocidad `0` ante condiciones inmovilizadoras ni descontar `-10` ft si `abilities.str < armor.minStr`).
+  - `packages/rules/src/resolvers.ts` (`resolveInvestigate` sin comprobar `condEffects.autoFailSightChecks` en `perception`).
+  - `packages/rules/src/events.ts:345-353,902` (`Object.keys(delta.cluesUnlocked ?? {})` sobre un `string[]` rompía el marcado de PNJs `encountered`, y `upsertEffectList` pisaba efectos con igual `slug` de distinto `sourceActorId`).
+- **Qué hacer:** imponer desventaja en `stealth` cuando `STANDARD_ARMORS[equippedArmorId]?.stealthDisadvantage` sea `true`; en `getEffectiveSpeed`, fijar `0` para `grappled`/`restrained`/`paralyzed`/`petrified`/`stunned`/`unconscious` y `-10` ft por FUE insuficiente; fallar automáticamente `perception` en `resolveInvestigate` si `autoFailSightChecks`; mapear `cluesUnlocked` (`string[]`) a escenas reales y comparar `sourceActorId` en `upsertEffectList`.
+- **Aceptación:** tests en `@dungeons/rules` verifican desventaja en Sigilo por armadura, velocidad `0` / `-10` ft, fallo automático de Percepción cegado/inconsciente, PNJs marcados `encountered` al desbloquear pista y efectos de múltiples lanzadores coexistiendo.
+- **Tamaño:** S–M.
+
+### BUG-13 · Seguridad y consistencia de chat, sala, economía y HUD · `hecho`
+- **Evidencia:**
+  - `apps/web/app/api/chat/route.ts:284-343,637,697,742-770` (`store.createCampaign` antes de validar `isModelAllowed`/`isModelAllowedForTier`, y `loaded.room.paused` ignorado cuando `currentState.combat?.active` o al reanudar `lastIncoming?.role === "assistant"`).
+  - `apps/web/app/api/game/declare-check/route.ts:518-523` (`effectiveActionCost !== "free"` salteando `canActInCombat` fuera de turno).
+  - `apps/web/agent/tools/economy-transaction.ts:152-190` (`buy`/`sell` sin verificar `getMerchantContext(state)` y dejando que `input.unitPriceGold` pise precios de catálogo).
+  - `apps/web/lib/game/store/{supabase-store,memory-store}.ts` (`closeRoom` conservando miembros no propietarios y colas/solicitudes pendientes).
+  - `apps/web/components/game/{tactical-board,combat-ribbon,combat-tracker}.tsx` (`tactical-board.tsx:1257` mostrando `ac`/`speed` crudos en vez de `getEffectiveAc`/`getEffectiveSpeed`; `findNextCombatantIndex` en `combat-ribbon.tsx:14` sin saltar `neutral` ni PJs estables a `0` PG en `5e-full`; `combat-tracker.tsx` sin mostrar `char.hp.temp`).
+- **Qué hacer:** validar modelo/tier antes de `createCampaign` y hacer cumplir `room.paused` en combate y reanudaciones del asistente; restringir el bypass fuera de turno solo a `"reaction"` (no `"free"`); exigir `getMerchantContext(state)` y precios de catálogo en `economy-transaction.ts`; depurar miembros no propietarios y colas en `closeRoom`; calcular `getEffectiveAc`/`getEffectiveSpeed` en `tactical-board.tsx`, saltar neutrales/estables en `findNextCombatantIndex` y mostrar `+temp` PG en `CombatTracker`.
+- **Aceptación:** un invitado sin whitelist no crea campaña huérfana al pedir modelo restringido; la pausa frena envíos en combate y del asistente; `actionCost: "free"` fuera de turno da `403`; comercio exige mercader y precio de catálogo; cerrar sala expulsa invitados; tablero, ribbon y tracker muestran valores efectivos.
+- **Tamaño:** M.
+
+---
+
+## Tanda 9 — Completitud de reglas D&D 5e (SRD 5.2.1)
+
+### RUL-01 · `Extra Attack` / `Multiattack` y economía de múltiples ataques · `nuevo`
+- **Evidencia:** `packages/rules/src/combat.ts` y `apps/web/agent/tools/` — la economía de Acción asume un único ataque por turno y avanza el turno automáticamente al consumir `actionUsed`, sin modelar `Extra Attack` (Nv. 5+ marcial) ni `Multiattack` de monstruos.
+- **Qué hacer:** agregar estado de ataques restantes por Acción (`attacksRemaining` según clase/nivel o `Multiattack` del statblock), descontar un ataque por resolución sin cerrar el turno ni marcar la Acción agotada hasta completarlos, y reflejarlo en `CombatTracker` y en las respuestas de tools.
+- **Aceptación:** un PJ con `Extra Attack` o un monstruo con `Multiattack` ejecuta todos sus ataques de la Acción en el mismo turno (en Digital e Híbrido) antes de avanzar turno.
+- **Tamaño:** M–L.
+
+### RUL-02 · Acciones estándar de combate, `Grapple`/`Shove` y Ataques de oportunidad · `nuevo`
+- **Evidencia:** `packages/rules/src/combat.ts`, `packages/rules/src/types.ts` y `apps/web/agent/tools/` — no existen acciones estructuradas para `Dodge`, `Dash`, `Disengage`, `Help`, `Hide`, `Ready`, `Grapple`/`Shove` (SRD 5.2.1 por tirada de salvación) ni detección determinista de `Opportunity Attack` al abandonar el alcance amenazado sin `Disengage`.
+- **Qué hacer:** implementar resolvers deterministas y eventos reversibles para las acciones estándar de combate y `Grapple`/`Shove`, registrar ventana de reacción para `Opportunity Attack` al moverse en tablero, y exponer las acciones al DM y al HUD de combate.
+- **Aceptación:** cada acción estándar consume el recurso debido (`action` o `reaction`), aplica su efecto con expiración al inicio del turno siguiente y habilita ataques de oportunidad sin improvisación del LLM.
+- **Tamaño:** L.
+
+### RUL-03 · Política estricta fuera de `CORE_SPELLS_521`, arreglos de conjuros y diseño AoE/multi-objetivo · `nuevo`
+- **Evidencia:** `packages/rules/src/spells.ts:702-703` (`resolveSpellSpec` asumiendo `saveAbility: 'dex'` y `halfOnSave: fallback.level >= 1` en conjuros fuera de `CORE_SPELLS_521`), fichas actuales de `aid`, `eldritch-blast`, `chill-touch`, `sleep` y `divine-smite` en `CORE_SPELLS_521`, y ausencia de resolución multi-objetivo/AoE en tablero (retirado de *Descartado* el 2026-12-17).
+- **Qué hacer:** eliminar el fallback que adivina salvación `DEX` y mitad de daño fuera de `CORE_SPELLS_521` (usar solo metadatos explícitos SRD o rechazar con mensaje claro); corregir `aid` (PG máx./actuales multi-objetivo), `eldritch-blast` (rayos múltiples por nivel), `chill-touch` (reglas SRD 5.2.1 y bloqueo de curación), `sleep` (SRD 5.2.1) y `divine-smite` (Acción Adicional + slot tras impacto); diseñar en `/plan` o `/grill-me` las plantillas de área y selección multi-objetivo antes de implementarlo.
+- **Aceptación:** ningún conjuro no catalogado inventa salvación ni daño a la mitad; los 5 conjuros citados pasan tests SRD 5.2.1; queda cerrado el diseño de plantillas AoE y multi-objetivo sobre el tablero.
+- **Tamaño:** L.
+
+### RUL-04 · Monstruos y PNJs como actores completos en combate y escena · `nuevo`
+- **Evidencia:** `packages/rules/src/resolvers.ts` (`resolveCheck`, `resolveSave`, `resolveDamageRoll`, `apply_condition`), `packages/rules/src/combat.ts` y `apps/web/agent/tools/combat-start.ts` — las funciones de tirada y aplicación de condiciones se restringen a `state.characters` y los combatientes no-PJ carecen del statblock completo (competencias de salvación/habilidad, resistencias/inmunidades/vulnerabilidades, rasgos y acciones especiales).
+- **Qué hacer:** soportar combatientes no-PJ (`enemy`/`ally`) en `resolveCheck`, `resolveSave`, `resolveDamageRoll` y `apply_condition`, e hidratar los statblocks SRD/bestiario completos al iniciar combate.
+- **Aceptación:** pruebas, salvaciones, resistencias elementales y condiciones sobre monstruos o PNJs se resuelven por motor con su statblock completo en `event_log`.
+- **Tamaño:** L. **Depende de:** `Combatant.abilities` (`BUG-10`).
+
+### RUL-05 · `HUD-03 Fase 2`: movimiento validado, terreno difícil y alcance real · `nuevo`
+- **Evidencia:** `BACKLOG.md` (`HUD-03` Fase 2), `packages/rules/src/board.ts`, `apps/web/app/api/game/board/route.ts` y `apps/web/components/game/tactical-board.tsx` — la fase 1 funciona como pizarra sin descontar `movementRemaining`, sin terreno difícil ni validación de alcance en casillas para ataques/conjuros.
+- **Qué hacer:** validar movimiento en `board.ts` y `/api/game/board` contra `movementRemaining`, obstáculos y casillas de terreno difícil (coste doble), descontando los pies consumidos, y validar alcance efectivo en casillas al atacar o lanzar conjuros en combate.
+- **Aceptación:** un combatiente en combate no excede `movementRemaining` ni atraviesa obstáculos; el terreno difícil duplica coste; ataques o conjuros fuera de alcance quedan validados por distancia en grilla.
+- **Tamaño:** M–L.
+
+### RUL-06 · Progresión Nv. 2–20 real: subclases, rasgos, dotes SRD 5.2.1 y cobertura · `nuevo`
+- **Evidencia:** `packages/rules/src/progression.ts` (entradas `*_subclass` meramente descriptivas y rasgos Nv. 2–20 sin cablear), `packages/rules/src/character-builder.ts` (sin trasfondos ni *Origin Feats* SRD 5.2.1) y ausencia de matriz verificada de cobertura de rasgos.
+- **Qué hacer:** habilitar elección real de subclases SRD 5.2.1, cablear los rasgos pendientes de Nv. 2–20, añadir trasfondos, *Origin Feats* y dotes SRD 5.2.1, y mantener un registro de cobertura (`feature coverage registry`) con test automático que detecte rasgos sin implementación o prueba.
+- **Aceptación:** subclases, dotes y trasfondos SRD 5.2.1 aplican efectos mecánicos reales al crear y subir de nivel, con test de cobertura verde en `@dungeons/rules`.
+- **Tamaño:** XL.
+
 ## Orden propuesto
 
 | Tanda | Contenido | Por qué primero |
@@ -409,6 +505,8 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 | 5 | PACK-01, PACK-02, LOOK-01, PACK-03 | Cerrar la cobertura de `readAloudEs`, blindar el extractor con tests y arreglar el lookup de reglas |
 | 6 | CLS-01, CLS-02, FEA-04, ECO-01 | Completar SRD 5.2.1 (12 clases + rasgos Nv 1 reales) y coherencia de tienda en escena |
 | 7 | UI-07, UI-08, SYS-02, SYS-03 | Rediseño de Game HUD/Ficha (previa sesión de diseño), iconografía y pulido remoto |
+| 8 | BUG-09, BUG-10, BUG-11, BUG-12, BUG-13 | Bloque A: corregir bugs críticos de Modo Manual, combate Nv. 1, creación/tienda, reglas tipadas y seguridad/HUD |
+| 9 | RUL-01, RUL-02, RUL-03, RUL-04, RUL-05, RUL-06 | Completitud de reglas SRD 5.2.1 (Extra Attack, acciones de combate, AoE/conjuros, PNJs, tablero Fase 2 y Nv. 2–20) |
 
 ## Decisiones cerradas
 
@@ -419,11 +517,11 @@ Plan ordenado para resolver los 19 hallazgos de `/ponytail-audit` en bloques chi
 5. **PACK:** el pack se compila por capítulo (M2), no en un monolito con destilado: el destilado comprimía dos veces y perdía las cajas y las compuertas.
 6. **Verificación con Postgres:** `apps/web/tests/supabase-store-contract.test.ts` resuelve `DATABASE_URL` **solo desde `apps/web/.env.local`** (no hace falta exportarla) y se corre antes de cerrar una tanda — **sólo ese archivo**: el resto de la suite asume `InMemoryGameStore` y, si `DATABASE_URL` está exportada en el entorno, falla en masa. Sin `.env.local` el bloque de contrato se saltea en silencio — así se ocultaron dos fallos reales de `SupabaseGameStore` (AUD-05 y BUG-07).
 7. **Registro narrativo:** español **neutro por defecto** (sin `vos`, sin `vosotros`, sin mezclar conjugaciones). Aplicado el 2026-12-12 en los cuatro lugares donde se declaraba el idioma (`instructions.md`, `dice-engine.ts` Pass 2, el bloque de estado en `agent.ts` y el prompt de `tts-script.ts`); las instrucciones internas siguen en voseo y el prompt aclara que ese registro no se imita. El voseo u otro registro se pedirá por campaña con la nota de mesa (FEA-05), no editando el prompt.
+8. **AoE y tablero (2026-12-17):** se retiró *"Tablero con visión, muros o plantillas de área"* de *Descartado*; su diseño (plantillas AoE y resolución multi-objetivo sobre el tablero) se definirá en Tanda 9 (`RUL-03` / `RUL-05`).
 
 ## Descartado / no hacer (para no volver a discutirlo)
 
 - **Registro o resúmenes generados por LLM:** contradicen al motor y cuestan por evento.
-- **Tablero con visión, muros o plantillas de área:** es un VTT (Foundry), no este producto.
 - **Rotar la lista de iniciativa:** se pierde de vista a quién le toca; se fija y se resalta.
 - **Chat de mesa en solitario:** no hay a quién hablarle.
 - **Derivar `readAloudEs` del resumen con el modelo:** el texto deja de ser la voz del módulo. Ya se probó (v3, 10/10 derivados) y se descartó.

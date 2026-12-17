@@ -1,6 +1,19 @@
 import type { GameState } from "@dungeons/rules";
 
+import type { JoinRequestCharacterSummary } from "@/lib/game/character-exchange";
+
 export type RoomMemberRole = "owner" | "player";
+
+export interface RoomJoinRequestSummary {
+  id: string;
+  memberId: string | null;
+  displayName: string | null;
+  status: "pending" | "approved" | "rejected";
+  note: string | null;
+  isMine: boolean;
+  createdAt: string;
+  characterSummary: JoinRequestCharacterSummary;
+}
 
 export interface RoomMemberSummary {
   memberId: string;
@@ -47,6 +60,7 @@ export interface RoomState {
   myActorId: string | null;
   members: RoomMemberSummary[];
   queue: RoomQueueEntry[];
+  joinRequests?: RoomJoinRequestSummary[];
 }
 
 export function isCampaignHost(room: RoomState | null | undefined): boolean {

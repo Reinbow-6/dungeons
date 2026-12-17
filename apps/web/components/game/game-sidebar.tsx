@@ -23,6 +23,7 @@ import {
   resolveEquippedArmorId,
   resolveShieldEquipped,
   type AdventurePack,
+  type Character,
   type Combatant,
   type CustomCharacterInput,
   type GameEvent,
@@ -34,6 +35,7 @@ import { getCondition, getSpell, spellDisplayName } from "@dungeons/srd"
 import {
   ArrowUpCircleIcon,
   BookOpenIcon,
+  BookmarkPlusIcon,
   CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
@@ -55,6 +57,7 @@ import {
   SparklesIcon,
   StoreIcon,
   Trash2Icon,
+  UploadIcon,
   UserIcon,
   UserPlusIcon,
   UsersIcon,
@@ -100,12 +103,25 @@ import {
   RIGHT_SIDEBAR_MIN_WIDTH,
   type WorkspaceSurface,
 } from "@/lib/game/chat-helpers"
+import {
+  downloadJsonFile,
+  readJsonFile,
+  slugifyFilename,
+} from "@/lib/game/browser-files"
+import {
+  parseImportedCharacter,
+  serializeCharacterExport,
+} from "@/lib/game/character-exchange"
 import { VOICE_ARCHETYPES } from "@/lib/tts-models"
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
 import { getActorOwnerMember, type RoomState } from "@/lib/game/permissions"
 import type { CharacterPresetId, CharacterPresetInfo } from "@/lib/game/presets"
-import type { SessionSummaryItem, StoredMemoryFact } from "@/lib/game/store"
+import type {
+  SavedCharacterItem,
+  SessionSummaryItem,
+  StoredMemoryFact,
+} from "@/lib/game/store"
 import { cn, formatFeetAsMeters } from "@/lib/utils"
 
 type DiarioSubTab = "diario" | "log"
@@ -296,6 +312,9 @@ export function GameSidebar({
   onSelectActor,
   onAddPartyMember,
   onAddCustomPartyMember,
+  onAddSavedPartyMember,
+  onSaveCharacterToLibrary,
+  savedCharacters = [],
   onRemovePartyMember,
   onLevelUp,
   onEconomyAction,
@@ -357,6 +376,12 @@ export function GameSidebar({
     custom: CustomCharacterInput,
     playerName?: string
   ) => Promise<void>
+  onAddSavedPartyMember?: (
+    payload: { savedCharacterId?: string; character?: Character },
+    playerName?: string
+  ) => Promise<void>
+  onSaveCharacterToLibrary?: (character: Character) => Promise<void>
+  savedCharacters?: readonly SavedCharacterItem[]
   onRemovePartyMember?: (actorId: string) => Promise<void>
   onLevelUp?: (payload: LevelUpConfirmPayload) => Promise<void>
   onEconomyAction?: (payload: EconomyActionPayload) => Promise<void>
@@ -399,9 +424,16 @@ export function GameSidebar({
 }) {
   const { playSound } = useSensoryUI()
   const [showAddMember, setShowAddMember] = React.useState(false)
-  const [addMode, setAddMode] = React.useState<"preset" | "custom">("preset")
+  const [addMode, setAddMode] = React.useState<"preset" | "custom" | "library">(
+    "preset"
+  )
   const [addPresetId, setAddPresetId] =
     React.useState<CharacterPresetId>("pc_brenna")
+  const [addSavedId, setAddSavedId] = React.useState("")
+  const [addImportedChar, setAddImportedChar] =
+    React.useState<Character | null>(null)
+  const [addLibError, setAddLibError] = React.useState<string | null>(null)
+  const addCharFileRef = React.useRef<HTMLInputElement | null>(null)
   const [addPlayerName, setAddPlayerName] = React.useState("")
   const [partyBusy, setPartyBusy] = React.useState(false)
   const [creatorOpen, setCreatorOpen] = React.useState(false)
@@ -535,6 +567,51 @@ export function GameSidebar({
     }
     await onAddCustomPartyMember(finalCustom, cleanPlayer)
     setShowAddMember(false)
+  }
+
+  async function handleImportMemberFile(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    setAddLibError(null)
+    const parsedFile = await readJsonFile(file)
+    if (!parsedFile.ok) {
+      playSound("notification.warning")
+      setAddLibError(parsedFile.errorEs)
+      return
+    }
+    const parsedChar = parseImportedCharacter(parsedFile.data)
+    if (!parsedChar.ok) {
+      playSound("notification.warning")
+      setAddLibError(parsedChar.messageEs)
+      return
+    }
+    playSound("notification.success")
+    setAddImportedChar(parsedChar.character)
+    setAddSavedId("")
+  }
+
+  async function handleAddLibraryMember() {
+    if (!onAddSavedPartyMember || partyBusy) return
+    const payload = addSavedId
+      ? { savedCharacterId: addSavedId }
+      : addImportedChar
+        ? { character: addImportedChar }
+        : null
+    if (!payload) return
+    setPartyBusy(true)
+    try {
+      await onAddSavedPartyMember(payload, addPlayerName.trim() || undefined)
+      setAddPlayerName("")
+      setAddSavedId("")
+      setAddImportedChar(null)
+      setAddLibError(null)
+      setShowAddMember(false)
+    } finally {
+      setPartyBusy(false)
+    }
   }
 
   async function handleQuickEquipToggle(itemId: string, equipped: boolean) {
@@ -825,6 +902,7 @@ export function GameSidebar({
             <div className="flex min-h-0 flex-1 flex-col">
               <TacticalBoard
                 combat={state?.combat}
+                characters={state?.characters}
                 isHost={isHost}
                 isRemoteRoom={isRemoteRoom}
                 roomState={roomState}
@@ -853,6 +931,8 @@ export function GameSidebar({
                 <div className="p-3">
                   <CombatTracker
                     combat={state.combat}
+                    characters={state.characters}
+                    ruleset={state.ruleset}
                     advancingTurn={advancingCombatTurn}
                     selectedTargetId={selectedTargetId}
                     onSelectTarget={onSelectCombatTarget}
@@ -885,20 +965,55 @@ export function GameSidebar({
                       ? ` · ${activeChar.playerName}`
                       : ""}
                   </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      playSound("interaction.tap")
-                      setSheetModalOpen(true)
-                    }}
-                    className="h-6 shrink-0 rounded-none px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
-                    title="Abrir hoja completa de personaje (habilidades, salvaciones y grimorio)"
-                  >
-                    <Maximize2Icon className="size-3" />
-                    Expandir
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {onSaveCharacterToLibrary && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          playSound("interaction.tap")
+                          void onSaveCharacterToLibrary(activeChar)
+                        }}
+                        className="h-6 shrink-0 rounded-none px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+                        title="Guardar personaje en tu biblioteca"
+                        aria-label="Guardar personaje en biblioteca"
+                      >
+                        <BookmarkPlusIcon className="size-3" />
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        playSound("interaction.tap")
+                        downloadJsonFile(
+                          `${slugifyFilename(activeChar.name)}.character.json`,
+                          serializeCharacterExport(activeChar)
+                        )
+                      }}
+                      className="h-6 shrink-0 rounded-none px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+                      title="Exportar ficha a JSON"
+                      aria-label="Exportar ficha a JSON"
+                    >
+                      <DownloadIcon className="size-3" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        playSound("interaction.tap")
+                        setSheetModalOpen(true)
+                      }}
+                      className="h-6 shrink-0 rounded-none px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+                      title="Abrir hoja completa de personaje (habilidades, salvaciones y grimorio)"
+                    >
+                      <Maximize2Icon className="size-3" />
+                      Expandir
+                    </Button>
+                  </div>
                 </div>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -1017,7 +1132,9 @@ export function GameSidebar({
                     {isRemoteRoom ? "Mesa remota" : "Mesa local"} (
                     {partyChars.length}/{MAX_LOCAL_PARTY_SIZE})
                   </span>
-                  {(onAddPartyMember || onAddCustomPartyMember) &&
+                  {(onAddPartyMember ||
+                    onAddCustomPartyMember ||
+                    onAddSavedPartyMember) &&
                     partyChars.length < MAX_LOCAL_PARTY_SIZE &&
                     !combatActive && (
                       <button
@@ -1026,6 +1143,8 @@ export function GameSidebar({
                           playSound("interaction.subtle")
                           if (unusedPresets.length > 0) {
                             setAddPresetId(unusedPresets[0]!.id)
+                          } else if (onAddSavedPartyMember) {
+                            setAddMode("library")
                           } else {
                             setAddMode("custom")
                           }
@@ -1129,7 +1248,7 @@ export function GameSidebar({
                     <div
                       role="group"
                       aria-label="Tipo de personaje a sumar"
-                      className="grid grid-cols-2 rounded-none border border-border bg-muted/60 p-0.5 text-[11px]"
+                      className="grid grid-cols-3 rounded-none border border-border bg-muted/60 p-0.5 text-[11px]"
                     >
                       <button
                         type="button"
@@ -1141,13 +1260,29 @@ export function GameSidebar({
                           setAddMode("preset")
                         }}
                         className={cn(
-                          "rounded-none px-2 py-1 font-medium transition-colors disabled:opacity-45",
+                          "rounded-none px-1.5 py-1 font-medium transition-colors disabled:opacity-45",
                           addMode === "preset" && unusedPresets.length > 0
                             ? "bg-background text-foreground"
                             : "text-muted-foreground hover:text-foreground"
                         )}
                       >
-                        Elegir preset
+                        Preset
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!onAddSavedPartyMember}
+                        onClick={() => {
+                          playSound("interaction.toggle")
+                          setAddMode("library")
+                        }}
+                        className={cn(
+                          "rounded-none px-1.5 py-1 font-medium transition-colors disabled:opacity-45",
+                          addMode === "library"
+                            ? "bg-background text-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        Biblioteca
                       </button>
                       <button
                         type="button"
@@ -1157,13 +1292,13 @@ export function GameSidebar({
                           setAddMode("custom")
                         }}
                         className={cn(
-                          "rounded-none px-2 py-1 font-medium transition-colors disabled:opacity-45",
-                          addMode === "custom" || unusedPresets.length === 0
+                          "rounded-none px-1.5 py-1 font-medium transition-colors disabled:opacity-45",
+                          addMode === "custom"
                             ? "bg-primary/15 text-primary"
                             : "text-muted-foreground hover:text-foreground"
                         )}
                       >
-                        Crear propio
+                        Crear
                       </button>
                     </div>
 
@@ -1211,6 +1346,90 @@ export function GameSidebar({
                           </Button>
                         </div>
                       </>
+                    ) : addMode === "library" ? (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            className="h-7 min-w-0 flex-1 rounded-none border border-border bg-background px-2 text-[11px]"
+                            value={addSavedId}
+                            onChange={(e) => {
+                              setAddSavedId(e.target.value)
+                              if (e.target.value) setAddImportedChar(null)
+                              setAddLibError(null)
+                            }}
+                          >
+                            <option value="">
+                              {savedCharacters.length > 0
+                                ? "Elegir de tu biblioteca…"
+                                : "Sin personajes guardados"}
+                            </option>
+                            {savedCharacters.map((ch) => (
+                              <option key={ch.id} value={ch.id}>
+                                {ch.name} — {ch.className} Nv. {ch.level}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            ref={addCharFileRef}
+                            type="file"
+                            accept=".json,application/json"
+                            className="hidden"
+                            onChange={(e) => void handleImportMemberFile(e)}
+                          />
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            className="h-7 rounded-none"
+                            onClick={() => addCharFileRef.current?.click()}
+                          >
+                            <UploadIcon className="size-3" />
+                            <span>JSON</span>
+                          </Button>
+                        </div>
+                        {addImportedChar && (
+                          <p className="text-[10.5px] text-primary">
+                            Importado: {addImportedChar.name} (
+                            {addImportedChar.className} Nv.{" "}
+                            {addImportedChar.level})
+                          </p>
+                        )}
+                        {addLibError && (
+                          <p className="text-[10.5px] text-destructive">
+                            {addLibError}
+                          </p>
+                        )}
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={addPlayerName}
+                          onChange={(e) => setAddPlayerName(e.target.value)}
+                          placeholder="Nombre del jugador (opcional)"
+                          className="h-7 rounded-none border border-border bg-background px-2 text-[11px]"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 rounded-none px-2 text-[11px]"
+                            onClick={() => setShowAddMember(false)}
+                          >
+                            Cancelar
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={
+                              partyBusy || (!addSavedId && !addImportedChar)
+                            }
+                            className="h-6 rounded-none px-2.5 text-[11px]"
+                            onClick={() => void handleAddLibraryMember()}
+                          >
+                            {partyBusy ? "Sumando…" : "Agregar a la mesa"}
+                          </Button>
+                        </div>
+                      </div>
                     ) : (
                       <div className="flex flex-col gap-1.5">
                         <p className="text-[11px] leading-snug text-muted-foreground">
@@ -1682,6 +1901,7 @@ export function GameSidebar({
                               </Button>
                             ) : (
                               showDevEventLog &&
+                              (isHost || !isRemoteRoom) &&
                               onLevelUp &&
                               activeChar.level < 20 && (
                                 <Button
@@ -3145,6 +3365,7 @@ export function GameSidebar({
         characters={partyChars}
         onSelectCharacter={onSelectActor}
         ruleset={state?.ruleset ?? "5e-full"}
+        onSaveToLibrary={onSaveCharacterToLibrary}
         onOpenLevelUp={
           onLevelUp
             ? () => {
@@ -3159,6 +3380,7 @@ export function GameSidebar({
         onOpenChange={setLevelUpOpen}
         character={activeChar ?? null}
         busy={levelUpBusy}
+        canUseMilestone={isHost || !isRemoteRoom}
         onConfirm={async (payload) => {
           if (!onLevelUp) return
           setLevelUpBusy(true)

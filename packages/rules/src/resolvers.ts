@@ -39,6 +39,7 @@ import {
   VisibilitySchema,
   type ActiveEffect,
   type Character,
+  type CombatantKind,
   type Condition5e,
   type GameState,
   type ResolvedModifierEntry,
@@ -974,6 +975,7 @@ export type ResolveInvestigateResult =
   | {
       ok: true;
       checkId: string;
+      autoFailed?: boolean;
       total: number;
       naturalRoll: number;
       modifier: number;
@@ -1041,6 +1043,10 @@ export function resolveInvestigate(
 
   const skill = input.skill ?? 'investigation';
   const checkId = input.checkId ?? ctx.createId();
+  const condEffects = getConditionPenalty(actor, state.ruleset);
+  const autoFailed = Boolean(
+    skill === 'perception' && condEffects.autoFailSightChecks,
+  );
   let total: number;
   let naturalRoll: number;
   let modifier: number;
@@ -1050,7 +1056,43 @@ export function resolveInvestigate(
   let source: 'engine' | 'player-declared';
   let declaredTotal: number | null;
 
-  if (input.declared) {
+  if (autoFailed) {
+    if (input.declared && actor.rollAuthority === 'engine-rolled') {
+      return {
+        ok: false,
+        code: 'WRONG_MODE',
+        messageEs: `El personaje "${actor.id}" usa tiradas del motor: usá resolve_check en lugar de declare_check.`,
+        expectedRange: { min: 1, max: 20 },
+      };
+    }
+    if (!input.declared && actor.rollAuthority === 'player-declared') {
+      return {
+        ok: false,
+        code: 'WRONG_MODE',
+        messageEs: `El personaje "${actor.id}" está en Modo Híbrido (dados físicos): pedí la tirada al jugador con declare_check (purpose: "investigate") en lugar de tirar con investigate.`,
+      };
+    }
+    const ability = SKILL_TO_ABILITY[skill];
+    const tags = buildRollTags({
+      kind: 'check',
+      skill,
+      ability,
+      requiresSight: true,
+      conditions: actor.conditions,
+      inCombat: Boolean(state.combat?.active),
+      sceneId: input.sceneId,
+    });
+    const modBreakdown = getCheckModifier(actor, skill, state.ruleset, {
+      tags,
+    });
+    total = 0;
+    naturalRoll = 0;
+    modifier = modBreakdown.totalMod;
+    breakdown = modBreakdown.breakdown;
+    dieResults = [];
+    source = input.declared ? 'player-declared' : 'engine';
+    declaredTotal = null;
+  } else if (input.declared) {
     const lowestDc = scene.clues.reduce(
       (min, clue) => (clue.dc < min ? clue.dc : min),
       12,
@@ -1135,9 +1177,11 @@ export function resolveInvestigate(
   }
 
   const alreadyUnlocked = new Set(state.unlockedClues[input.sceneId] ?? []);
-  const newlyUnlocked = scene.clues.filter(
-    (clue) => clue.dc <= total && !alreadyUnlocked.has(clue.id),
-  );
+  const newlyUnlocked = autoFailed
+    ? []
+    : scene.clues.filter(
+        (clue) => clue.dc <= total && !alreadyUnlocked.has(clue.id),
+      );
   const nextSeq = state.lastSeq + 1;
 
   const stateDelta: GameStateDelta = {
@@ -1161,6 +1205,9 @@ export function resolveInvestigate(
       sceneId: input.sceneId,
       skill,
       total,
+      ...(autoFailed
+        ? { autoFailed: true, autoFailReason: 'CONDITION_AUTO_FAIL' }
+        : {}),
       ...(breakdown ? { breakdown } : {}),
       newlyUnlockedIds: newlyUnlocked.map((c) => c.id),
     },
@@ -1174,6 +1221,7 @@ export function resolveInvestigate(
   return {
     ok: true,
     checkId,
+    ...(autoFailed ? { autoFailed: true } : {}),
     total,
     naturalRoll,
     modifier,
@@ -2172,17 +2220,53 @@ export function resolveInitiativeRoll(
     );
     if (existingIdx !== -1) {
       const activeId = state.combat.combatants[state.combat.turnIndex]?.id;
+      const kindRank = (kind: CombatantKind) =>
+        kind === 'pc' ? 0 : kind === 'ally' ? 1 : 2;
       const updatedCombatants = state.combat.combatants
         .map((c, idx) =>
           idx === existingIdx ? { ...c, initiative: total } : c,
         )
-        .sort((a, b) => b.initiative - a.initiative);
-      const nextTurnIndex = activeId
-        ? Math.max(
-            0,
-            updatedCombatants.findIndex((c) => c.id === activeId),
-          )
-        : state.combat.turnIndex;
+        .sort((a, b) => {
+          if (b.initiative !== a.initiative) {
+            return b.initiative - a.initiative;
+          }
+          const kindDiff = kindRank(a.kind) - kindRank(b.kind);
+          if (kindDiff !== 0) {
+            return kindDiff;
+          }
+          return a.id.localeCompare(b.id, 'en');
+        });
+      const round1Untouched =
+        state.combat.round === 1 &&
+        state.combat.combatants.every(
+          (c) => !c.actionUsed && !c.bonusActionUsed,
+        );
+      let nextTurnIndex: number;
+      if (round1Untouched) {
+        const firstEligibleIdx = updatedCombatants.findIndex((c) => {
+          if (c.defeated || c.kind === 'neutral') return false;
+          if (state.ruleset === '5e-full' && c.kind === 'pc') {
+            const pc = state.characters[c.actorId ?? c.id];
+            if (
+              pc &&
+              pc.hp.current <= 0 &&
+              Boolean(pc.deathSaves?.stable) &&
+              (pc.deathSaves?.failures ?? 0) < 3
+            ) {
+              return false;
+            }
+          }
+          return true;
+        });
+        nextTurnIndex = firstEligibleIdx >= 0 ? firstEligibleIdx : 0;
+      } else {
+        nextTurnIndex = activeId
+          ? Math.max(
+              0,
+              updatedCombatants.findIndex((c) => c.id === activeId),
+            )
+          : state.combat.turnIndex;
+      }
       nextCombat = {
         ...state.combat,
         combatants: updatedCombatants,

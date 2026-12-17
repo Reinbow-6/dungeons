@@ -5,6 +5,7 @@ import {
   CLASS_PROGRESSION_SPECS,
   MAX_LOCAL_PARTY_SIZE,
   SPECIES_SPECS,
+  type Character,
   type CustomCharacterInput,
   type RulesetProfile,
 } from "@dungeons/rules";
@@ -16,6 +17,7 @@ import {
   CompassIcon,
   DicesIcon,
   FolderOpenIcon,
+  LibraryIcon,
   PencilIcon,
   ScrollTextIcon,
   SparklesIcon,
@@ -34,13 +36,15 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import type { AdventurePackSummary } from "@/lib/game/adventure-packs";
+import { readJsonFile } from "@/lib/game/browser-files";
+import { parseImportedCharacter } from "@/lib/game/character-exchange";
 import {
   isPresetPartyMember,
   type CharacterPresetId,
   type CharacterPresetInfo,
   type PartyMemberSpec,
 } from "@/lib/game/presets";
-import type { CampaignSummary } from "@/lib/game/store";
+import type { CampaignSummary, SavedCharacterItem } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 
 type WelcomeStep = 1 | 2 | 3 | 4;
@@ -61,9 +65,11 @@ export function WelcomeScreen({
   campaigns = [],
   presets = [],
   adventurePacks = [],
+  savedCharacters = [],
   selectedAdventureId,
   onSelectAdventure,
   onImportPack,
+  onOpenLibrary,
   onResumeCampaign,
   onOpenCampaignsDrawer,
   onOpenJoinRoom,
@@ -74,11 +80,13 @@ export function WelcomeScreen({
   campaigns?: readonly CampaignSummary[];
   presets?: readonly CharacterPresetInfo[];
   adventurePacks?: readonly AdventurePackSummary[];
+  savedCharacters?: readonly SavedCharacterItem[];
   selectedAdventureId?: string;
   onSelectAdventure?: (adventureId: string) => void;
   onImportPack?: (
     rawPack: unknown,
   ) => Promise<{ ok: boolean; errorEs?: string }>;
+  onOpenLibrary?: (tab?: "characters" | "packs") => void;
   onResumeCampaign?: (campaignId: string) => Promise<void>;
   onOpenCampaignsDrawer?: () => void;
   onOpenJoinRoom?: () => void;
@@ -110,7 +118,12 @@ export function WelcomeScreen({
     ok: boolean;
     text: string;
   } | null>(null);
+  const [selectedLibraryCharId, setSelectedLibraryCharId] = React.useState("");
+  const [partyImportError, setPartyImportError] = React.useState<string | null>(
+    null,
+  );
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const charImportInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const effectiveAdventureId =
     selectedAdventureId ?? adventurePacks[0]?.id ?? "aguas-quietas";
@@ -132,14 +145,13 @@ export function WelcomeScreen({
       : [{ presetId: presets[0]!.id }];
   }, [presets, selectedParty]);
 
+  const editingRawEntry =
+    editingCustomIndex !== null ? selectedParty[editingCustomIndex] : undefined;
   const editingCustomEntry =
-    editingCustomIndex !== null &&
-    selectedParty[editingCustomIndex] &&
-    !isPresetPartyMember(selectedParty[editingCustomIndex]!)
-      ? (selectedParty[editingCustomIndex] as {
-          custom: CustomCharacterInput;
-          playerName?: string;
-        })
+    editingRawEntry &&
+    !isPresetPartyMember(editingRawEntry) &&
+    "custom" in editingRawEntry
+      ? editingRawEntry
       : null;
 
   function goToStep(nextStep: WelcomeStep) {
@@ -186,6 +198,12 @@ export function WelcomeScreen({
     setSelectedParty((prev) =>
       prev.map((m, idx) => {
         if (idx !== customIndex || isPresetPartyMember(m)) return m;
+        if ("character" in m) {
+          return {
+            character: m.character,
+            playerName: sliced,
+          };
+        }
         const nextCustom: CustomCharacterInput = { ...m.custom };
         if (sliced.trim()) {
           nextCustom.playerName = sliced;
@@ -198,6 +216,49 @@ export function WelcomeScreen({
         };
       }),
     );
+  }
+
+  function addLibraryCharacterToParty(character: Character) {
+    setPartyImportError(null);
+    setSelectedParty((prev) => {
+      if (prev.length >= MAX_PARTY_MEMBERS) {
+        playSound("notification.warning");
+        setPartyImportError(
+          `La mesa admite hasta ${MAX_PARTY_MEMBERS} personajes.`,
+        );
+        return prev;
+      }
+      playSound("interaction.tap");
+      return [
+        ...prev,
+        {
+          character,
+          ...(character.playerName ? { playerName: character.playerName } : {}),
+        },
+      ];
+    });
+  }
+
+  async function handleImportCharacterToParty(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setPartyImportError(null);
+    const parsedFile = await readJsonFile(file);
+    if (!parsedFile.ok) {
+      playSound("notification.warning");
+      setPartyImportError(parsedFile.errorEs);
+      return;
+    }
+    const parsedChar = parseImportedCharacter(parsedFile.data);
+    if (!parsedChar.ok) {
+      playSound("notification.warning");
+      setPartyImportError(parsedChar.messageEs);
+      return;
+    }
+    addLibraryCharacterToParty(parsedChar.character);
   }
 
   function removeCustomMember(customIndex: number) {
@@ -232,6 +293,8 @@ export function WelcomeScreen({
         if (isUpdatingExisting && idx === editingCustomIndex) return;
         if (isPresetPartyMember(m)) {
           reservedIds.add(m.presetId);
+        } else if ("character" in m) {
+          reservedIds.add(m.character.id);
         } else {
           const builtOther = buildCustomCharacter(m.custom, mode);
           const otherId =
@@ -325,6 +388,12 @@ export function WelcomeScreen({
         if (isPresetPartyMember(m)) {
           return {
             presetId: m.presetId,
+            ...(playerName ? { playerName } : {}),
+          };
+        }
+        if ("character" in m) {
+          return {
+            character: m.character,
             ...(playerName ? { playerName } : {}),
           };
         }
@@ -561,31 +630,49 @@ export function WelcomeScreen({
                   JSON.
                 </p>
               </div>
-              {onImportPack && (
-                <>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden"
-                    onChange={(e) => void handleFileChange(e)}
-                  />
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onOpenLibrary && (
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={importingPack || disabled}
+                    disabled={disabled}
                     onClick={() => {
-                      playSound("interaction.subtle");
-                      fileInputRef.current?.click();
+                      playSound("overlay.open");
+                      onOpenLibrary("packs");
                     }}
-                    className="shrink-0 rounded-none"
+                    className="rounded-none"
                   >
-                    <UploadIcon className="size-3" />
-                    <span>{importingPack ? "Importando…" : "Importar JSON"}</span>
+                    <LibraryIcon className="size-3" />
+                    <span>Biblioteca</span>
                   </Button>
-                </>
-              )}
+                )}
+                {onImportPack && (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={(e) => void handleFileChange(e)}
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={importingPack || disabled}
+                      onClick={() => {
+                        playSound("interaction.subtle");
+                        fileInputRef.current?.click();
+                      }}
+                      className="shrink-0 rounded-none"
+                    >
+                      <UploadIcon className="size-3" />
+                      <span>{importingPack ? "Importando…" : "Importar JSON"}</span>
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
 
             {importFeedback && (
@@ -822,9 +909,74 @@ export function WelcomeScreen({
                 );
               })}
 
-              {/* Personajes personalizados creados por el jugador */}
+              {/* Personajes personalizados o importados de biblioteca */}
               {validParty.map((member, seatIndex) => {
                 if (isPresetPartyMember(member)) return null;
+                const selectedIndexInState = selectedParty.indexOf(member);
+
+                if ("character" in member) {
+                  const ch = member.character;
+                  return (
+                    <div
+                      key={`lib-${ch.id}-${seatIndex}`}
+                      className="flex flex-col gap-1.5 rounded-none border border-primary/55 border-l-2 border-l-primary bg-primary/[0.08] p-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-foreground">
+                              {ch.name}
+                            </span>
+                            <span className="shrink-0 rounded-none border border-primary/40 bg-primary/15 px-1 py-0.5 text-[9.5px] font-medium text-primary">
+                              Biblioteca
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[10.5px] text-muted-foreground">
+                            {ch.species} · {ch.className} Nv. {ch.level} · PG{" "}
+                            {ch.hp.max} · CA {ch.ac}
+                          </p>
+                        </div>
+                        <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-none border border-primary bg-primary px-1 font-mono text-[10px] font-semibold text-primary-foreground">
+                          J{seatIndex + 1}
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        value={member.playerName ?? ""}
+                        maxLength={40}
+                        onChange={(e) => {
+                          if (selectedIndexInState >= 0) {
+                            updateCustomPlayerName(
+                              selectedIndexInState,
+                              e.target.value,
+                            );
+                          }
+                        }}
+                        placeholder={`Jugador ${seatIndex + 1} (nombre opcional)`}
+                        aria-label={`Nombre del jugador para ${ch.name}`}
+                        className="h-7 w-full rounded-none border border-border bg-background/85 px-2 text-[11px] text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={validParty.length <= 1}
+                          onClick={() => {
+                            if (selectedIndexInState >= 0) {
+                              removeCustomMember(selectedIndexInState);
+                            }
+                          }}
+                          className="h-6 gap-1 rounded-none px-2 text-[10.5px] text-muted-foreground hover:text-rose-500"
+                        >
+                          <Trash2Icon className="size-2.5" />
+                          Quitar
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                }
+
                 const speciesName =
                   SPECIES_SPECS[member.custom.speciesId]?.nameEs ??
                   member.custom.speciesId;
@@ -832,7 +984,6 @@ export function WelcomeScreen({
                   CLASS_PROGRESSION_SPECS[member.custom.classId]?.nameEs ??
                   member.custom.classId;
                 const preview = buildCustomCharacter(member.custom, mode);
-                const selectedIndexInState = selectedParty.indexOf(member);
 
                 return (
                   <div
@@ -914,6 +1065,77 @@ export function WelcomeScreen({
                   </div>
                 );
               })}
+
+              {/* Sumar desde biblioteca o JSON */}
+              <div className="flex flex-col gap-1.5 rounded-none border border-border bg-background/60 p-2.5 sm:col-span-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                  Desde tu biblioteca o archivo JSON
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={selectedLibraryCharId}
+                    disabled={disabled || validParty.length >= MAX_PARTY_MEMBERS}
+                    onChange={(e) => setSelectedLibraryCharId(e.target.value)}
+                    className="h-8 min-w-[180px] flex-1 rounded-none border border-border bg-background px-2 text-[11px] text-foreground"
+                  >
+                    <option value="">
+                      {savedCharacters.length > 0
+                        ? "Elegí un personaje guardado…"
+                        : "No hay personajes guardados todavía"}
+                    </option>
+                    {savedCharacters.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.name} — {ch.className} Nv. {ch.level}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={
+                      disabled ||
+                      !selectedLibraryCharId ||
+                      validParty.length >= MAX_PARTY_MEMBERS
+                    }
+                    className="h-8 rounded-none"
+                    onClick={() => {
+                      const found = savedCharacters.find(
+                        (c) => c.id === selectedLibraryCharId,
+                      );
+                      if (found) {
+                        addLibraryCharacterToParty(found.sheet);
+                        setSelectedLibraryCharId("");
+                      }
+                    }}
+                  >
+                    Sumar guardado
+                  </Button>
+                  <input
+                    ref={charImportInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => void handleImportCharacterToParty(e)}
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={disabled || validParty.length >= MAX_PARTY_MEMBERS}
+                    className="h-8 rounded-none"
+                    onClick={() => charImportInputRef.current?.click()}
+                  >
+                    <UploadIcon className="size-3" />
+                    <span>Importar JSON</span>
+                  </Button>
+                </div>
+                {partyImportError && (
+                  <p className="text-[10.5px] text-destructive">
+                    {partyImportError}
+                  </p>
+                )}
+              </div>
 
               {/* Botón interactivo para crear personaje desde cero */}
               <button
@@ -1060,6 +1282,34 @@ export function WelcomeScreen({
                             {member.playerName?.trim() && (
                               <span className="text-[11px] text-muted-foreground">
                                 ({member.playerName.trim()})
+                              </span>
+                            )}
+                          </li>
+                        );
+                      }
+
+                      if ("character" in member) {
+                        const ch = member.character;
+                        const pName =
+                          member.playerName?.trim() || ch.playerName?.trim();
+                        return (
+                          <li
+                            key={`sum-lib-${ch.id}-${idx}`}
+                            className="flex flex-wrap items-center gap-1.5 text-xs text-foreground"
+                          >
+                            <span className="rounded-none border border-primary/40 bg-primary/10 px-1 font-mono text-[10px] font-semibold text-primary">
+                              J{idx + 1}
+                            </span>
+                            <span className="font-medium">{ch.name}</span>
+                            <span className="text-[11px] text-muted-foreground">
+                              · {ch.species} · {ch.className} Nv. {ch.level}
+                            </span>
+                            <span className="rounded-none border border-primary/35 bg-primary/10 px-1 py-0.5 font-mono text-[9.5px] text-primary">
+                              Biblioteca
+                            </span>
+                            {pName && (
+                              <span className="text-[11px] text-muted-foreground">
+                                ({pName})
                               </span>
                             )}
                           </li>

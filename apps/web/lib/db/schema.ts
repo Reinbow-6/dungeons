@@ -403,6 +403,7 @@ export const adventurePacks = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     ownerGuestId: text("owner_guest_id").notNull(),
+    ownerUserId: text("owner_user_id"),
     slug: text("slug").notNull(),
     title: text("title").notNull(),
     rulesetRecommended: rulesetProfileEnum("ruleset_recommended")
@@ -424,6 +425,69 @@ export const adventurePacks = pgTable(
     index("adventure_packs_owner_updated_idx").on(
       table.ownerGuestId,
       table.updatedAt,
+    ),
+    index("adventure_packs_user_updated_idx")
+      .on(table.ownerUserId, table.updatedAt)
+      .where(sql`${table.ownerUserId} IS NOT NULL`),
+  ],
+);
+
+export const savedCharacters = pgTable(
+  "saved_characters",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerGuestId: text("owner_guest_id").notNull(),
+    ownerUserId: text("owner_user_id"),
+    name: text("name").notNull(),
+    classId: text("class_id").notNull(),
+    speciesId: text("species_id"),
+    level: integer("level").notNull().default(1),
+    sheet: jsonb("sheet").$type<Character>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("saved_characters_guest_updated_idx").on(
+      table.ownerGuestId,
+      table.updatedAt,
+    ),
+    index("saved_characters_user_updated_idx")
+      .on(table.ownerUserId, table.updatedAt)
+      .where(sql`${table.ownerUserId} IS NOT NULL`),
+  ],
+);
+
+export const roomJoinRequests = pgTable(
+  "room_join_requests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    campaignId: uuid("campaign_id")
+      .notNull()
+      .references(() => campaigns.id, { onDelete: "cascade" }),
+    guestId: text("guest_id").notNull(),
+    userId: text("user_id"),
+    displayName: text("display_name"),
+    savedCharacterId: uuid("saved_character_id"),
+    characterSnapshot: jsonb("character_snapshot").$type<Character>().notNull(),
+    status: text("status").notNull().default("pending"),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("room_join_requests_campaign_guest_pending_uidx")
+      .on(table.campaignId, table.guestId)
+      .where(sql`${table.status} = 'pending'`),
+    index("room_join_requests_campaign_status_idx").on(
+      table.campaignId,
+      table.status,
+      table.createdAt,
     ),
   ],
 );

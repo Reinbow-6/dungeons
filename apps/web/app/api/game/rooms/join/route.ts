@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { resolveLibraryOwner } from "@/lib/auth/library-owner";
+import { resolveCharacterSource } from "@/lib/game/character-exchange";
 import { serializeCampaignPayload } from "@/lib/game/operations";
 import { getDefaultGameStore } from "@/lib/game/store";
 import {
@@ -16,6 +18,8 @@ export const runtime = "nodejs";
 const JoinRoomBodySchema = z.object({
   roomCode: z.string().trim().min(4).max(20),
   displayName: z.string().trim().max(40).optional(),
+  savedCharacterId: z.string().trim().min(1).max(64).optional(),
+  character: z.unknown().optional(),
 });
 
 const LeaveRoomBodySchema = z.object({
@@ -25,7 +29,7 @@ const LeaveRoomBodySchema = z.object({
 export async function POST(req: Request) {
   let guest;
   try {
-    guest = resolveGuestSessionFromRequest(req);
+    guest = await resolveLibraryOwner(req);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/rooms/join",
@@ -94,6 +98,38 @@ export async function POST(req: Request) {
 
   try {
     const store = getDefaultGameStore();
+
+    let requestedChar:
+      | { character: import("@dungeons/rules").Character; savedCharacterId: string | null }
+      | null = null;
+    if (
+      parsed.data.savedCharacterId ||
+      parsed.data.character !== undefined
+    ) {
+      const resolvedChar = await resolveCharacterSource({
+        store,
+        owner: guest,
+        savedCharacterId: parsed.data.savedCharacterId,
+        rawCharacter: parsed.data.character,
+      });
+      if (!resolvedChar.ok) {
+        return jsonWithGuestCookie(
+          {
+            ok: false,
+            code: resolvedChar.code,
+            messageEs: resolvedChar.messageEs,
+            ...(resolvedChar.errors ? { errors: resolvedChar.errors } : {}),
+          },
+          resolvedChar.status,
+          guest.setCookieHeader,
+        );
+      }
+      requestedChar = {
+        character: resolvedChar.character,
+        savedCharacterId: resolvedChar.savedCharacterId,
+      };
+    }
+
     const joined = await store.joinRoomByCode(
       parsed.data.roomCode,
       guest.guestId,
@@ -109,10 +145,33 @@ export async function POST(req: Request) {
       );
     }
 
+    let finalCampaign = joined.campaign;
+    if (requestedChar) {
+      const reqRes = await store.createRoomJoinRequest(
+        joined.campaign.campaignId,
+        guest.guestId,
+        {
+          userId: guest.userId,
+          displayName: parsed.data.displayName,
+          savedCharacterId: requestedChar.savedCharacterId,
+          character: requestedChar.character,
+        },
+      );
+      if (reqRes.ok) {
+        const reloaded = await store.loadCampaign(
+          joined.campaign.campaignId,
+          guest.guestId,
+        );
+        if (reloaded) {
+          finalCampaign = reloaded;
+        }
+      }
+    }
+
     return jsonWithGuestCookie(
       {
         ok: true,
-        ...serializeCampaignPayload(joined.campaign),
+        ...serializeCampaignPayload(finalCampaign),
       },
       200,
       guest.setCookieHeader,

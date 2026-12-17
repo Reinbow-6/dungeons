@@ -270,26 +270,15 @@ export async function POST(req: Request) {
       ? await store.loadCampaign(requestedCampaignId.trim(), guest.guestId)
       : await store.getLatestCampaignForGuest(guest.guestId);
 
-    if (!loaded) {
-      if (hasExplicitCampaignId) {
-        return jsonWithGuestCookie(
-          {
-            error: "La campaña solicitada no existe o fue eliminada.",
-            code: "CAMPAIGN_NOT_FOUND",
-          },
-          404,
-          guest.setCookieHeader,
-        );
-      }
-      loaded = await store.createCampaign({
-        guestId: guest.guestId,
-        presetId: "pc_kael",
-        mode: "digital",
-        ruleset: "5e-full",
-        engine: isDiceEngineModel(rawRequestedModelId ?? defaultModel)
-          ? "v2"
-          : "v1",
-      });
+    if (!loaded && hasExplicitCampaignId) {
+      return jsonWithGuestCookie(
+        {
+          error: "La campaña solicitada no existe o fue eliminada.",
+          code: "CAMPAIGN_NOT_FOUND",
+        },
+        404,
+        guest.setCookieHeader,
+      );
     }
   } catch (err) {
     return serverErrorResponse({
@@ -305,6 +294,7 @@ export async function POST(req: Request) {
   }
 
   const hostSharedRoomModelId =
+    loaded &&
     isRemoteRoomActive(loaded.room) &&
     loaded.room.settings?.shareHostModel === true
       ? loaded.room.settings.modelId &&
@@ -319,7 +309,7 @@ export async function POST(req: Request) {
   const reasoningEffort =
     rawReasoningEffort === undefined &&
     hostSharedRoomModelId !== null &&
-    loaded.room.settings?.reasoningEffort
+    loaded?.room.settings?.reasoningEffort
       ? normalizeReasoningEffort(loaded.room.settings.reasoningEffort)
       : normalizeReasoningEffort(rawReasoningEffort);
 
@@ -361,6 +351,29 @@ export async function POST(req: Request) {
       403,
       guest.setCookieHeader,
     );
+  }
+
+  if (!loaded) {
+    try {
+      loaded = await store.createCampaign({
+        guestId: guest.guestId,
+        presetId: "pc_kael",
+        mode: "digital",
+        ruleset: "5e-full",
+        engine: useDiceEngine ? "v2" : "v1",
+      });
+    } catch (err) {
+      return serverErrorResponse({
+        route: "/api/chat",
+        err,
+        publicMessageEs: "Error interno al cargar el estado de la campaña.",
+        status: 500,
+        errorCode: "STORE_ERROR",
+        setCookieHeader: guest.setCookieHeader,
+        correlationId: requestId,
+        guestIdHash,
+      });
+    }
   }
 
   let currentState = loaded.state;
@@ -634,7 +647,7 @@ export async function POST(req: Request) {
         );
       }
     } else if (continueNarration) {
-      if (loaded.room.paused && !currentState.combat?.active) {
+      if (loaded.room.paused) {
         return jsonWithGuestCookie(
           {
             error:
@@ -694,7 +707,7 @@ export async function POST(req: Request) {
         }
       }
     } else if (lastIncoming?.role === "user") {
-      if (loaded.room.paused && !currentState.combat?.active) {
+      if (loaded.room.paused) {
         return jsonWithGuestCookie(
           {
             error:
@@ -740,6 +753,18 @@ export async function POST(req: Request) {
         );
       }
     } else if (lastIncoming?.role === "assistant") {
+      if (loaded.room.paused) {
+        return jsonWithGuestCookie(
+          {
+            error:
+              "La sala está en pausa grupal. Reanudá el DM para continuar la narración.",
+            code: "ROOM_PAUSED",
+          },
+          409,
+          guest.setCookieHeader,
+        );
+      }
+
       if (
         clientStateVersion !== undefined &&
         clientStateVersion < loaded.room.stateVersion
@@ -766,6 +791,29 @@ export async function POST(req: Request) {
           403,
           guest.setCookieHeader,
         );
+      }
+
+      if (
+        currentState.combat?.active ||
+        (!isCampaignHost(loaded.room) && requestedActiveActorId)
+      ) {
+        const actorForPerm =
+          requestedActiveActorId ?? loaded.room.myActorId ?? undefined;
+        const perm = canActInCombat(currentState, loaded.room, actorForPerm, {
+          allowHostOverride: hostOverride,
+        });
+        if (!perm.allowed) {
+          return jsonWithGuestCookie(
+            {
+              error:
+                perm.messageEs ??
+                "No tenés permiso para actuar con este personaje en este turno.",
+              code: perm.code ?? "ACTOR_NOT_OWNED",
+            },
+            403,
+            guest.setCookieHeader,
+          );
+        }
       }
     }
 

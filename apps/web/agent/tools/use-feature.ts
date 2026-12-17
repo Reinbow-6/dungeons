@@ -41,6 +41,15 @@ export function createUseFeatureTool(rt: DmToolRuntime) {
       });
 
       if (!res.ok) {
+        if (res.code === "WRONG_MODE") {
+          const actorName =
+            state.characters[input.actorId]?.name ?? input.actorId;
+          return {
+            ok: false,
+            code: "WRONG_MODE",
+            messageEs: `${actorName} juega en modo Manual (player-declared): pedile la tirada física al jugador mediante declare_check en lugar de tirar dados en el servidor.`,
+          };
+        }
         return { ok: false, code: res.code, messageEs: res.messageEs };
       }
 

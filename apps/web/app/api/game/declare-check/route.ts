@@ -518,8 +518,7 @@ export async function POST(req: Request) {
     if (
       loaded.state.combat?.active &&
       (purpose === "attack" || purpose === "spell" || purpose === "damage") &&
-      effectiveActionCost !== "reaction" &&
-      effectiveActionCost !== "free"
+      effectiveActionCost !== "reaction"
     ) {
       const perm = canActInCombat(loaded.state, loaded.room, actorId, {
         allowHostOverride: true,
@@ -539,15 +538,10 @@ export async function POST(req: Request) {
     }
 
     const resolverCtx = {
-      rng: isAutoRoll
-        ? {
-            next: () => randomInt(0, 1_000_000) / 1_000_000,
-            nextInt: (min: number, max: number) => randomInt(min, max + 1),
-          }
-        : {
-            next: () => 0.5,
-            nextInt: (min: number) => min,
-          },
+      rng: {
+        next: () => randomInt(0, 1_000_000) / 1_000_000,
+        nextInt: (min: number, max: number) => randomInt(min, max + 1),
+      },
       createId: () => randomUUID(),
       now: () => new Date().toISOString(),
     };
@@ -823,6 +817,9 @@ export async function POST(req: Request) {
           ? resolvedSpell.spell
           : undefined;
       const coreSpellSpec = CORE_SPELLS_521[canonicalSpellId];
+      const isAttackSpell = coreSpellSpec
+        ? coreSpellSpec.kind === "attack"
+        : Boolean(srdFallback?.attackType);
       const canonicalSpellActionCost: "action" | "bonus_action" | "reaction" =
         coreSpellSpec
           ? coreSpellSpec.castingAction === "bonus_action" ||
@@ -869,16 +866,15 @@ export async function POST(req: Request) {
           ...(!isAutoRoll
             ? {
                 declared: {
-                  ...(dieResults.length > 0 && !effectDieResults
+                  ...(isAttackSpell && dieResults.length > 0
                     ? { attackDieResults: dieResults }
                     : {}),
-                  ...(dieResults.length > 0 && effectDieResults
-                    ? { attackDieResults: dieResults, effectDieResults }
-                    : {}),
-                  ...(dieResults.length === 0 && effectDieResults
+                  ...(effectDieResults && effectDieResults.length > 0
                     ? { effectDieResults }
-                    : {}),
-                  ...(deferEffect ? { deferEffect: true } : {}),
+                    : !isAttackSpell && dieResults.length > 0
+                      ? { effectDieResults: dieResults }
+                      : {}),
+                  ...(deferEffect && isAttackSpell ? { deferEffect: true } : {}),
                 },
               }
             : {}),
@@ -936,14 +932,23 @@ export async function POST(req: Request) {
           spellRes.healingRolls ??
           dieResults,
         naturalRoll: spellRes.attackRoll?.naturalRoll ?? 0,
-        expectedModifier: spellRes.spellAttackBonus,
-        success: spellRes.attackRoll ? spellRes.attackRoll.hit : true,
+        expectedModifier: spellRes.attackRoll
+          ? spellRes.spellAttackBonus
+          : spellRes.savingThrow
+            ? spellRes.spellSaveDc
+            : 0,
+        success: spellRes.attackRoll
+          ? spellRes.attackRoll.hit
+          : spellRes.savingThrow
+            ? !spellRes.savingThrow.saved
+            : true,
         ...(spellRes.attackRoll
           ? {
               hit: spellRes.attackRoll.hit,
               isCritical: spellRes.attackRoll.isCritical,
             }
           : {}),
+        ...(spellRes.savingThrow ? { savingThrow: spellRes.savingThrow } : {}),
         margin: spellRes.attackRoll
           ? spellRes.attackRoll.total - spellRes.attackRoll.targetAc
           : (spellRes.damageApplied ?? spellRes.healingApplied ?? 0),

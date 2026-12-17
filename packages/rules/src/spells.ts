@@ -487,12 +487,17 @@ export function getSpellcastingStats(
 
   const abilityMod = getAbilityModifier(character.abilities[ability]);
   const proficiencyBonus = getProficiencyBonus(character.level);
+  const innateSorceryBonus = (character.activeEffects ?? []).some(
+    (e) => e.slug === 'feature:innate_sorcery',
+  )
+    ? 1
+    : 0;
   return {
     ability,
     abilityMod,
     proficiencyBonus,
     spellAttackBonus: proficiencyBonus + abilityMod,
-    spellSaveDc: 8 + proficiencyBonus + abilityMod,
+    spellSaveDc: 8 + proficiencyBonus + abilityMod + innateSorceryBonus,
   };
 }
 
@@ -1061,6 +1066,7 @@ export function resolveCastSpell(
     const spellAttackTags = buildRollTags({
       kind: 'attack',
       attackKind: spec.attackType,
+      isSpellAttack: true,
       conditions: caster.conditions,
       inCombat: Boolean(activeCombat),
       sceneId: input.sceneId,
@@ -1248,7 +1254,11 @@ export function resolveCastSpell(
           tags: targetSaveTags,
           rng: ctx.rng,
         });
-    const saveMod = targetSaveRes.totalMod;
+    const npcAbilitySaveMod =
+      !targetChar && targetCombatant?.abilities
+        ? getAbilityModifier(targetCombatant.abilities[saveAbility])
+        : 0;
+    const saveMod = targetSaveRes.totalMod + npcAbilitySaveMod;
     for (const effId of targetSaveRes.consumedEffectIds) {
       consumedAttackEffects.push({
         targetId: targetChar?.id ?? targetCombatant?.id ?? resolvedTargetId!,
@@ -1644,6 +1654,13 @@ export function resolveCastSpell(
     }
   }
 
+  const declaredTotal = input.declared
+    ? attackRollSummary?.total ??
+      rawDamage ??
+      healingApplied ??
+      savingThrowSummary?.total ??
+      null
+    : null;
   const nextSeq = state.lastSeq + 1;
   const event: GameEvent = {
     id: ctx.createId(),
@@ -1651,11 +1668,11 @@ export function resolveCastSpell(
     sessionId: state.sessionId,
     seq: nextSeq,
     type: 'SPELL_CAST',
-    source: 'engine',
+    source: input.declared ? 'player-declared' : 'engine',
     visibility: input.visibility ?? 'public',
     actor: caster.id,
     checkId: null,
-    declaredTotal: null,
+    declaredTotal,
     dieResults,
     payload: {
       sceneId: input.sceneId,

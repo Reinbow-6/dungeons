@@ -35,6 +35,8 @@ import {
   memoryFacts,
   messages,
   roomActionQueue,
+  roomJoinRequests,
+  savedCharacters,
   sessions,
 } from "@/lib/db/schema"
 import {
@@ -75,19 +77,61 @@ import {
   type CreateCampaignInput,
   type GameStore,
   type JoinRoomResult,
+  type LibraryOwnerRef,
   type LoadedCampaign,
   type MemoryFactCategory,
   type PaginatedCampaignList,
+  type RoomJoinRequestMutationResult,
+  type RoomJoinRequestRecord,
   type RoomMutationResult,
   type RoomQueueEntry,
   type RoomQueueMutationResult,
   type RoomState,
   type RoomSyncSnapshot,
   type SaveMemoryFactInput,
+  type SavedCharacterItem,
   type StoreRollbackResult,
   type StoredMemoryFact,
   type StoredMessage,
 } from "./types"
+
+function mapJoinRequestRow(
+  r: typeof roomJoinRequests.$inferSelect
+): RoomJoinRequestRecord {
+  return {
+    id: r.id,
+    campaignId: r.campaignId,
+    guestId: r.guestId,
+    userId: r.userId ?? null,
+    displayName: r.displayName ?? null,
+    savedCharacterId: r.savedCharacterId ?? null,
+    characterSnapshot: r.characterSnapshot,
+    status:
+      r.status === "approved" || r.status === "rejected" ? r.status : "pending",
+    note: r.note ?? null,
+    createdAt: r.createdAt.toISOString(),
+    resolvedAt: r.resolvedAt ? r.resolvedAt.toISOString() : null,
+  }
+}
+
+function mapSavedCharacterRow(
+  r: typeof savedCharacters.$inferSelect
+): SavedCharacterItem {
+  return {
+    id: r.id,
+    name: r.name,
+    classId: r.classId,
+    className: r.sheet.className,
+    ...(r.speciesId ? { speciesId: r.speciesId } : {}),
+    species: r.sheet.species,
+    level: r.level,
+    hpMax: r.sheet.hp.max,
+    ac: r.sheet.ac,
+    sheet: r.sheet,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  }
+}
 
 function isUniqueViolation(err: unknown, constraintHint: string): boolean {
   const code =
@@ -172,16 +216,70 @@ function buildInitialFromRows(params: {
 }
 
 export class SupabaseGameStore implements GameStore {
+  private packOwnerWhere(guestId: string, ownerUserId?: string | null) {
+    return ownerUserId
+      ? or(
+          eq(adventurePacks.ownerUserId, ownerUserId),
+          eq(adventurePacks.ownerGuestId, guestId)
+        )
+      : eq(adventurePacks.ownerGuestId, guestId)
+  }
+
+  private savedCharacterOwnerWhere(owner: LibraryOwnerRef) {
+    return owner.userId
+      ? or(
+          eq(savedCharacters.ownerUserId, owner.userId),
+          eq(savedCharacters.ownerGuestId, owner.guestId)
+        )
+      : eq(savedCharacters.ownerGuestId, owner.guestId)
+  }
+
   async upsertAdventurePack(
     guestId: string,
-    pack: AdventurePack
+    pack: AdventurePack,
+    ownerUserId?: string | null
   ): Promise<AdventurePackSummary> {
     const db = getDb()
     const now = new Date()
+    const normalizedUserId = ownerUserId ?? null
+
+    if (normalizedUserId) {
+      const [existingByUser] = await db
+        .select({
+          id: adventurePacks.id,
+          ownerGuestId: adventurePacks.ownerGuestId,
+        })
+        .from(adventurePacks)
+        .where(
+          and(
+            eq(adventurePacks.slug, pack.id),
+            eq(adventurePacks.ownerUserId, normalizedUserId)
+          )
+        )
+        .limit(1)
+      if (existingByUser) {
+        const [updated] = await db
+          .update(adventurePacks)
+          .set({
+            title: pack.titleEs,
+            rulesetRecommended: pack.recommendedRuleset,
+            pack,
+            updatedAt: now,
+          })
+          .where(eq(adventurePacks.id, existingByUser.id))
+          .returning({ updatedAt: adventurePacks.updatedAt })
+        return summarizeAdventurePack(pack, {
+          builtin: false,
+          updatedAt: (updated?.updatedAt ?? now).toISOString(),
+        })
+      }
+    }
+
     const [row] = await db
       .insert(adventurePacks)
       .values({
         ownerGuestId: guestId,
+        ownerUserId: normalizedUserId,
         slug: pack.id,
         title: pack.titleEs,
         rulesetRecommended: pack.recommendedRuleset,
@@ -191,6 +289,7 @@ export class SupabaseGameStore implements GameStore {
       .onConflictDoUpdate({
         target: [adventurePacks.ownerGuestId, adventurePacks.slug],
         set: {
+          ...(normalizedUserId ? { ownerUserId: normalizedUserId } : {}),
           title: pack.titleEs,
           rulesetRecommended: pack.recommendedRuleset,
           pack,
@@ -205,7 +304,10 @@ export class SupabaseGameStore implements GameStore {
     })
   }
 
-  async listAdventurePacks(guestId: string): Promise<AdventurePackSummary[]> {
+  async listAdventurePacks(
+    guestId: string,
+    ownerUserId?: string | null
+  ): Promise<AdventurePackSummary[]> {
     const db = getDb()
     const rows = await db
       .select({
@@ -213,23 +315,29 @@ export class SupabaseGameStore implements GameStore {
         updatedAt: adventurePacks.updatedAt,
       })
       .from(adventurePacks)
-      .where(eq(adventurePacks.ownerGuestId, guestId))
+      .where(this.packOwnerWhere(guestId, ownerUserId))
       .orderBy(desc(adventurePacks.updatedAt))
 
-    return [
-      ...listBuiltinAdventurePackSummaries(),
-      ...rows.map((r) =>
+    const seenSlugs = new Set<string>()
+    const custom: AdventurePackSummary[] = []
+    for (const r of rows) {
+      if (seenSlugs.has(r.pack.id)) continue
+      seenSlugs.add(r.pack.id)
+      custom.push(
         summarizeAdventurePack(r.pack, {
           builtin: false,
           updatedAt: r.updatedAt.toISOString(),
         })
-      ),
-    ]
+      )
+    }
+
+    return [...listBuiltinAdventurePackSummaries(), ...custom]
   }
 
   async getAdventurePack(
     id: string,
-    guestId: string
+    guestId: string,
+    ownerUserId?: string | null
   ): Promise<AdventurePack | null> {
     const builtin = getBuiltinAdventurePack(id)
     if (builtin) return builtin
@@ -240,26 +348,131 @@ export class SupabaseGameStore implements GameStore {
       .from(adventurePacks)
       .where(
         and(
-          eq(adventurePacks.ownerGuestId, guestId),
+          this.packOwnerWhere(guestId, ownerUserId),
           eq(adventurePacks.slug, id)
         )
       )
+      .orderBy(desc(adventurePacks.updatedAt))
       .limit(1)
 
     return row?.pack ?? null
   }
 
-  async deleteAdventurePack(slug: string, guestId: string): Promise<boolean> {
+  async deleteAdventurePack(
+    slug: string,
+    guestId: string,
+    ownerUserId?: string | null
+  ): Promise<boolean> {
     const db = getDb()
     const deleted = await db
       .delete(adventurePacks)
       .where(
         and(
-          eq(adventurePacks.ownerGuestId, guestId),
+          this.packOwnerWhere(guestId, ownerUserId),
           eq(adventurePacks.slug, slug)
         )
       )
       .returning({ id: adventurePacks.id })
+    return deleted.length > 0
+  }
+
+  async listSavedCharacters(
+    owner: LibraryOwnerRef
+  ): Promise<SavedCharacterItem[]> {
+    const db = getDb()
+    const rows = await db
+      .select()
+      .from(savedCharacters)
+      .where(this.savedCharacterOwnerWhere(owner))
+      .orderBy(desc(savedCharacters.updatedAt))
+    return rows.map(mapSavedCharacterRow)
+  }
+
+  async getSavedCharacter(
+    id: string,
+    owner: LibraryOwnerRef
+  ): Promise<SavedCharacterItem | null> {
+    if (!UUID_REGEX.test(id)) return null
+    const db = getDb()
+    const [row] = await db
+      .select()
+      .from(savedCharacters)
+      .where(
+        and(
+          eq(savedCharacters.id, id),
+          this.savedCharacterOwnerWhere(owner)
+        )
+      )
+      .limit(1)
+    return row ? mapSavedCharacterRow(row) : null
+  }
+
+  async upsertSavedCharacter(
+    owner: LibraryOwnerRef,
+    input: { id?: string; sheet: Character }
+  ): Promise<SavedCharacterItem> {
+    const db = getDb()
+    const now = new Date()
+    const normalizedUserId = owner.userId ?? null
+    const sheet = structuredClone(input.sheet)
+
+    if (input.id && UUID_REGEX.test(input.id)) {
+      const [updated] = await db
+        .update(savedCharacters)
+        .set({
+          ...(normalizedUserId ? { ownerUserId: normalizedUserId } : {}),
+          name: sheet.name,
+          classId: sheet.classId ?? "fighter",
+          speciesId: sheet.speciesId ?? null,
+          level: sheet.level,
+          sheet,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(savedCharacters.id, input.id),
+            this.savedCharacterOwnerWhere(owner)
+          )
+        )
+        .returning()
+      if (updated) {
+        return mapSavedCharacterRow(updated)
+      }
+    }
+
+    const [inserted] = await db
+      .insert(savedCharacters)
+      .values({
+        ownerGuestId: owner.guestId,
+        ownerUserId: normalizedUserId,
+        name: sheet.name,
+        classId: sheet.classId ?? "fighter",
+        speciesId: sheet.speciesId ?? null,
+        level: sheet.level,
+        sheet,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+
+    return mapSavedCharacterRow(inserted!)
+  }
+
+  async deleteSavedCharacter(
+    id: string,
+    owner: LibraryOwnerRef
+  ): Promise<boolean> {
+    if (!UUID_REGEX.test(id)) return false
+    const db = getDb()
+    const deleted = await db
+      .delete(savedCharacters)
+      .where(
+        and(
+          eq(savedCharacters.id, id),
+          this.savedCharacterOwnerWhere(owner)
+        )
+      )
+      .returning({ id: savedCharacters.id })
     return deleted.length > 0
   }
 
@@ -272,7 +485,8 @@ export class SupabaseGameStore implements GameStore {
     const requestedAdventureId = input.adventureId?.trim() || "aguas-quietas"
     const resolvedPack = await this.getAdventurePack(
       requestedAdventureId,
-      input.guestId
+      input.guestId,
+      input.ownerUserId
     )
     if (!resolvedPack && input.adventureId?.trim()) {
       throw new Error(`ADVENTURE_PACK_NOT_FOUND:${requestedAdventureId}`)
@@ -734,6 +948,7 @@ export class SupabaseGameStore implements GameStore {
       memberRows,
       queueRows,
       snapshotRows,
+      joinRequestRows,
     ] = await Promise.all([
       db
         .select()
@@ -782,6 +997,16 @@ export class SupabaseGameStore implements GameStore {
         .from(gameStateSnapshots)
         .where(eq(gameStateSnapshots.campaignId, campaign.id))
         .limit(1),
+      db
+        .select()
+        .from(roomJoinRequests)
+        .where(
+          and(
+            eq(roomJoinRequests.campaignId, campaign.id),
+            inArray(roomJoinRequests.status, ["pending", "rejected"])
+          )
+        )
+        .orderBy(desc(roomJoinRequests.createdAt)),
     ])
 
     const pack =
@@ -838,6 +1063,7 @@ export class SupabaseGameStore implements GameStore {
         text: q.text,
         createdAt: q.createdAt.toISOString(),
       })),
+      joinRequests: joinRequestRows.map(mapJoinRequestRow),
     })
 
     return {
@@ -1675,7 +1901,7 @@ export class SupabaseGameStore implements GameStore {
       .limit(1)
     if (!campaign) return null
 
-    const [memberRows, queueRows] = await Promise.all([
+    const [memberRows, queueRows, joinRequestRows] = await Promise.all([
       db
         .select()
         .from(campaignMembers)
@@ -1686,6 +1912,16 @@ export class SupabaseGameStore implements GameStore {
         .from(roomActionQueue)
         .where(eq(roomActionQueue.campaignId, campaignId))
         .orderBy(asc(roomActionQueue.createdAt)),
+      db
+        .select()
+        .from(roomJoinRequests)
+        .where(
+          and(
+            eq(roomJoinRequests.campaignId, campaignId),
+            inArray(roomJoinRequests.status, ["pending", "rejected"])
+          )
+        )
+        .orderBy(desc(roomJoinRequests.createdAt)),
     ])
 
     const hasAccess =
@@ -1721,6 +1957,7 @@ export class SupabaseGameStore implements GameStore {
         text: q.text,
         createdAt: q.createdAt.toISOString(),
       })),
+      joinRequests: joinRequestRows.map(mapJoinRequestRow),
     })
   }
 
@@ -1806,22 +2043,46 @@ export class SupabaseGameStore implements GameStore {
   ): Promise<RoomState | null> {
     if (!UUID_REGEX.test(campaignId)) return null
     const db = getDb()
-    const updated = await db
-      .update(campaigns)
-      .set({
-        roomCode: null,
-        roomChannelSecret: null,
-        roomPaused: false,
-        stateVersion: sql`${campaigns.stateVersion} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(campaigns.id, campaignId),
-          eq(campaigns.ownerGuestId, ownerGuestId)
+    const updated = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(campaigns)
+        .set({
+          roomCode: null,
+          roomChannelSecret: null,
+          roomPaused: false,
+          stateVersion: sql`${campaigns.stateVersion} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(campaigns.id, campaignId),
+            eq(campaigns.ownerGuestId, ownerGuestId)
+          )
         )
-      )
-      .returning({ id: campaigns.id })
+        .returning({ id: campaigns.id })
+      if (rows.length === 0) return rows
+
+      await tx
+        .delete(campaignMembers)
+        .where(
+          and(
+            eq(campaignMembers.campaignId, campaignId),
+            ne(campaignMembers.role, "owner")
+          )
+        )
+      await tx
+        .delete(roomActionQueue)
+        .where(eq(roomActionQueue.campaignId, campaignId))
+      await tx
+        .delete(roomJoinRequests)
+        .where(
+          and(
+            eq(roomJoinRequests.campaignId, campaignId),
+            eq(roomJoinRequests.status, "pending")
+          )
+        )
+      return rows
+    })
     if (updated.length === 0) return null
     return this.loadRoomState(campaignId, ownerGuestId)
   }
@@ -2252,6 +2513,15 @@ export class SupabaseGameStore implements GameStore {
             eq(roomActionQueue.guestId, target.guestId)
           )
         )
+      await tx
+        .delete(roomJoinRequests)
+        .where(
+          and(
+            eq(roomJoinRequests.campaignId, campaignId),
+            eq(roomJoinRequests.guestId, target.guestId),
+            eq(roomJoinRequests.status, "pending")
+          )
+        )
       await tx.delete(campaignMembers).where(eq(campaignMembers.id, target.id))
       const shouldRotateSecret = isHost && target.guestId !== guestId
       await tx
@@ -2287,6 +2557,298 @@ export class SupabaseGameStore implements GameStore {
         }),
       }
     }
+
+    const room = await this.loadRoomState(campaignId, guestId)
+    if (!room) {
+      return { ok: false, code: "NOT_FOUND", messageEs: "Sala no encontrada." }
+    }
+    return { ok: true, room }
+  }
+
+  async createRoomJoinRequest(
+    campaignId: string,
+    guestId: string,
+    input: {
+      userId?: string | null
+      displayName?: string
+      savedCharacterId?: string | null
+      character: Character
+    }
+  ): Promise<RoomJoinRequestMutationResult> {
+    if (!UUID_REGEX.test(campaignId)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Sala no encontrada.",
+      }
+    }
+    const db = getDb()
+    const [campaign] = await db
+      .select()
+      .from(campaigns)
+      .where(eq(campaigns.id, campaignId))
+      .limit(1)
+    if (!campaign) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Campaña no encontrada.",
+      }
+    }
+    const [member] = await db
+      .select({ id: campaignMembers.id })
+      .from(campaignMembers)
+      .where(
+        and(
+          eq(campaignMembers.campaignId, campaignId),
+          eq(campaignMembers.guestId, guestId)
+        )
+      )
+      .limit(1)
+    if (!member && campaign.ownerGuestId !== guestId) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Sala no encontrada para esta sesión.",
+      }
+    }
+
+    const now = new Date()
+    const cleanName = input.displayName?.trim().slice(0, 40) || null
+    const snapshot = structuredClone(input.character)
+    const validSavedId =
+      input.savedCharacterId && UUID_REGEX.test(input.savedCharacterId)
+        ? input.savedCharacterId
+        : null
+
+    const savedRow = await db.transaction(async (tx) => {
+      const [existingPending] = await tx
+        .select()
+        .from(roomJoinRequests)
+        .where(
+          and(
+            eq(roomJoinRequests.campaignId, campaignId),
+            eq(roomJoinRequests.guestId, guestId),
+            eq(roomJoinRequests.status, "pending")
+          )
+        )
+        .limit(1)
+
+      let row: typeof roomJoinRequests.$inferSelect
+      if (existingPending) {
+        const [updated] = await tx
+          .update(roomJoinRequests)
+          .set({
+            userId: input.userId ?? existingPending.userId,
+            displayName: cleanName ?? existingPending.displayName,
+            savedCharacterId: validSavedId,
+            characterSnapshot: snapshot,
+            createdAt: now,
+          })
+          .where(eq(roomJoinRequests.id, existingPending.id))
+          .returning()
+        row = updated!
+      } else {
+        const [inserted] = await tx
+          .insert(roomJoinRequests)
+          .values({
+            campaignId,
+            guestId,
+            userId: input.userId ?? null,
+            displayName: cleanName,
+            savedCharacterId: validSavedId,
+            characterSnapshot: snapshot,
+            status: "pending",
+            createdAt: now,
+          })
+          .returning()
+        row = inserted!
+      }
+
+      await tx
+        .update(campaigns)
+        .set({
+          stateVersion: sql`${campaigns.stateVersion} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(campaigns.id, campaignId))
+
+      return row
+    })
+
+    const room = await this.loadRoomState(campaignId, guestId)
+    if (!room) {
+      return { ok: false, code: "NOT_FOUND", messageEs: "Sala no encontrada." }
+    }
+    return {
+      ok: true,
+      request: mapJoinRequestRow(savedRow),
+      room,
+    }
+  }
+
+  async getRoomJoinRequest(
+    campaignId: string,
+    requestId: string
+  ): Promise<RoomJoinRequestRecord | null> {
+    if (!UUID_REGEX.test(campaignId) || !UUID_REGEX.test(requestId)) {
+      return null
+    }
+    const db = getDb()
+    const [row] = await db
+      .select()
+      .from(roomJoinRequests)
+      .where(
+        and(
+          eq(roomJoinRequests.id, requestId),
+          eq(roomJoinRequests.campaignId, campaignId)
+        )
+      )
+      .limit(1)
+    return row ? mapJoinRequestRow(row) : null
+  }
+
+  async resolveRoomJoinRequest(
+    campaignId: string,
+    ownerGuestId: string,
+    requestId: string,
+    decision: { status: "approved" | "rejected"; note?: string }
+  ): Promise<RoomMutationResult> {
+    if (!UUID_REGEX.test(campaignId) || !UUID_REGEX.test(requestId)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Solicitud no encontrada.",
+      }
+    }
+    const db = getDb()
+    const [campaign] = await db
+      .select()
+      .from(campaigns)
+      .where(eq(campaigns.id, campaignId))
+      .limit(1)
+    if (!campaign) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Campaña no encontrada.",
+      }
+    }
+    if (campaign.ownerGuestId !== ownerGuestId) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs: "Solo el anfitrión puede resolver solicitudes de ingreso.",
+      }
+    }
+
+    const [target] = await db
+      .select()
+      .from(roomJoinRequests)
+      .where(
+        and(
+          eq(roomJoinRequests.id, requestId),
+          eq(roomJoinRequests.campaignId, campaignId)
+        )
+      )
+      .limit(1)
+    if (!target) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Solicitud no encontrada.",
+      }
+    }
+    if (target.status !== "pending") {
+      return {
+        ok: false,
+        code: "INVALID_ACTION",
+        messageEs: "La solicitud ya fue resuelta anteriormente.",
+      }
+    }
+
+    const now = new Date()
+    await db.transaction(async (tx) => {
+      await tx
+        .update(roomJoinRequests)
+        .set({
+          status: decision.status,
+          note: decision.note?.trim().slice(0, 160) || null,
+          resolvedAt: now,
+        })
+        .where(eq(roomJoinRequests.id, target.id))
+      await tx
+        .update(campaigns)
+        .set({
+          stateVersion: sql`${campaigns.stateVersion} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(campaigns.id, campaignId))
+    })
+
+    const room = await this.loadRoomState(campaignId, ownerGuestId)
+    if (!room) {
+      return { ok: false, code: "NOT_FOUND", messageEs: "Sala no encontrada." }
+    }
+    return { ok: true, room }
+  }
+
+  async cancelRoomJoinRequest(
+    campaignId: string,
+    guestId: string,
+    requestId: string
+  ): Promise<RoomMutationResult> {
+    if (!UUID_REGEX.test(campaignId) || !UUID_REGEX.test(requestId)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Solicitud no encontrada.",
+      }
+    }
+    const db = getDb()
+    const [target] = await db
+      .select()
+      .from(roomJoinRequests)
+      .where(
+        and(
+          eq(roomJoinRequests.id, requestId),
+          eq(roomJoinRequests.campaignId, campaignId)
+        )
+      )
+      .limit(1)
+    if (!target) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Solicitud no encontrada.",
+      }
+    }
+    if (target.guestId !== guestId) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs: "Solo podés cancelar tu propia solicitud.",
+      }
+    }
+    if (target.status !== "pending") {
+      return {
+        ok: false,
+        code: "INVALID_ACTION",
+        messageEs: "Solo se pueden cancelar solicitudes pendientes.",
+      }
+    }
+
+    const now = new Date()
+    await db.transaction(async (tx) => {
+      await tx.delete(roomJoinRequests).where(eq(roomJoinRequests.id, target.id))
+      await tx
+        .update(campaigns)
+        .set({
+          stateVersion: sql`${campaigns.stateVersion} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(campaigns.id, campaignId))
+    })
 
     const room = await this.loadRoomState(campaignId, guestId)
     if (!room) {

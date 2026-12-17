@@ -3,6 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import {
   STANDARD_SHOP_ITEMS,
+  StandardWeaponIdSchema,
   type Character,
   type ShopItemCategory,
 } from "@dungeons/rules";
@@ -61,10 +62,15 @@ const SRD_TO_CANONICAL_ID: Record<string, string> = {
   "padded-armor": "padded",
   "leather-armor": "leather",
   "studded-leather-armor": "studded-leather",
+  "hide-armor": "hide",
+  "half-plate-armor": "half-plate",
+  "splint-armor": "splint",
   "plate-armor": "plate",
   rope: "rope-hempen",
   arrows: "arrows-20",
 };
+
+const SUPPORTED_WEAPON_IDS = new Set<string>(StandardWeaponIdSchema.options);
 
 const CONSUMABLE_SRD_IDS = new Set([
   "acid",
@@ -122,7 +128,7 @@ function normalizeSearch(value: string): string {
     .trim();
 }
 
-function buildMergedShopCatalog(): {
+export function buildMergedShopCatalog(): {
   items: MergedShopEntry[];
   byKey: Map<string, MergedShopEntry>;
 } {
@@ -152,6 +158,14 @@ function buildMergedShopCatalog(): {
     if (byKey.has(canonicalKey)) {
       continue;
     }
+    const filterCategory = mapSrdCategoryToFilter(rawId, srd.categoryEs);
+    if (
+      filterCategory === "weapon" &&
+      srd.damageDice !== null &&
+      !SUPPORTED_WEAPON_IDS.has(canonicalKey)
+    ) {
+      continue;
+    }
     const entry: MergedShopEntry = {
       id: srd.index,
       canonicalKey,
@@ -159,7 +173,7 @@ function buildMergedShopCatalog(): {
       searchAlias: normalizeSearch(
         `${srd.index} ${srd.name} ${srd.nameEs} ${srd.categoryEs}`,
       ),
-      filterCategory: mapSrdCategoryToFilter(rawId, srd.categoryEs),
+      filterCategory,
       categoryLabelEs: srd.categoryEs,
       goldPrice: Math.max(1, Math.round(srd.goldPrice)),
       descriptionEs: srd.descriptionEs,

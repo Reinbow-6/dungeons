@@ -4,6 +4,7 @@ import {
   CLASS_PROGRESSION_SPECS,
   createDefaultAuthority,
   CustomCharacterInputSchema,
+  FIGHTING_STYLE_SPECS,
   MAX_LOCAL_PARTY_SIZE,
   seedNpcsFromAdventurePack,
   SPECIES_SPECS,
@@ -16,6 +17,8 @@ import {
   type GameState,
   type RulesetProfile,
 } from "@dungeons/rules";
+
+import { prepareCharacterForCampaign } from "@/lib/game/character-exchange";
 
 export type CharacterPresetId =
   | "pc_kael"
@@ -46,7 +49,7 @@ export const CHARACTER_PRESETS: CharacterPresetInfo[] = [
     name: "Brenna de Piedrafría",
     species: "Enana de las Colinas",
     className: "Guerrera",
-    summaryEs: "PG 13 · CA 16 · Atletismo +5 · Supervivencia/Intimidación",
+    summaryEs: "PG 13 · CA 17 · Atletismo +5 · Supervivencia/Intimidación",
   },
   {
     id: "pc_lira",
@@ -100,6 +103,10 @@ export type PartyMemberSpec =
     }
   | {
       custom: CustomCharacterInput;
+      playerName?: string;
+    }
+  | {
+      character: Character;
       playerName?: string;
     };
 
@@ -231,10 +238,12 @@ function buildPresetCharacterBase(
       },
       savingThrowProficiencies: ["str", "con"],
       hp: { current: 13, max: 13, temp: 0 },
-      ac: 16,
-      speed: 25,
+      ac: 17,
+      speed: 30,
       conditions: [],
       exhaustionLevel: 0,
+      resistances: ["poison"],
+      weaponMasteries: ["longsword", "handaxe", "shortbow"],
       inventory: [
         { itemId: "longsword", name: "Espada larga", quantity: 1, equipped: true },
         { itemId: "chain-shirt", name: "Camisote de mallas", quantity: 1, equipped: true },
@@ -247,7 +256,17 @@ function buildPresetCharacterBase(
       spellSlots: {},
       hitDice: { die: "d10", current: 1, max: 1 },
       concentratingOn: null,
-      features: buildPresetFeatures("fighter", "hill_dwarf"),
+      features: buildPresetFeatures("fighter", "hill_dwarf").map((f) =>
+        f.id === "fighting_style"
+          ? {
+              id: "fighting_style:defense",
+              nameEs: `Estilo de combate: ${FIGHTING_STYLE_SPECS.defense.nameEs}`,
+              source: "class" as const,
+              level: 1,
+              descriptionEs: FIGHTING_STYLE_SPECS.defense.descriptionEs,
+            }
+          : f,
+      ),
       featureUses: {
         second_wind: { current: 2, max: 2, recharge: "short" },
       },
@@ -566,7 +585,14 @@ export function buildInitialPartyCampaignState(params: {
         throw new Error(`DUPLICATE_ACTOR_ID:${ch.id}`);
       }
       characters[ch.id] = ch;
-    } else {
+    } else if ("character" in member && member.character) {
+      const prepared = prepareCharacterForCampaign(member.character, {
+        tableMode: params.mode,
+        playerName: member.playerName,
+        existingIds: Object.keys(characters),
+      });
+      characters[prepared.id] = prepared;
+    } else if ("custom" in member) {
       const resolved = resolveCustomPartyMember(
         member.custom,
         params.mode,

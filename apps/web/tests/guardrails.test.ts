@@ -213,10 +213,10 @@ describe("rate limiter, IP extraction & daily spend cap guardrails", () => {
 
 describe("provider config, error sanitization & Drizzle schema", () => {
   it("defaults to DeepSeek V4.1 Flash and exposes curated OpenRouter-only catalog without Groq chat models", () => {
-    expect(DEFAULT_MODEL).toBe("openrouter:deepseek/deepseek-v4.1-flash-1017");
+    expect(DEFAULT_MODEL).toBe("openrouter:deepseek/deepseek-v4.1-flash-1214");
     expect(GUEST_DEFAULT_MODEL).toBe("openrouter:openrouter/free");
     expect(MODELS.map((m) => m.id)).toEqual([
-      "openrouter:deepseek/deepseek-v4.1-flash-1017",
+      "openrouter:deepseek/deepseek-v4.1-flash-1214",
       "dice:v2",
       "openrouter:openrouter/free",
     ]);
@@ -229,8 +229,8 @@ describe("provider config, error sanitization & Drizzle schema", () => {
 
     const cfg = getModelConfig({});
     expect(cfg.provider).toBe("openrouter");
-    expect(cfg.modelId).toBe("deepseek/deepseek-v4.1-flash-1017");
-    expect(cfg.selectionId).toBe("openrouter:deepseek/deepseek-v4.1-flash-1017");
+    expect(cfg.modelId).toBe("deepseek/deepseek-v4.1-flash-1214");
+    expect(cfg.selectionId).toBe("openrouter:deepseek/deepseek-v4.1-flash-1214");
     expect(cfg.mechanicsModel).toBe(cfg.modelId);
     expect(cfg.narrativeModel).toBe(cfg.modelId);
 
@@ -249,23 +249,26 @@ describe("provider config, error sanitization & Drizzle schema", () => {
     expect(isModelAllowed("groq:llama-3.1-8b-instant")).toBe(false);
     expect(isModelAllowed("groq:llama-3.3-70b-versatile")).toBe(false);
     expect(isModelAllowed("openrouter:mistralai/mistral-nemo")).toBe(false);
+    expect(
+      isModelAllowed("openrouter:deepseek/deepseek-v4.1-flash-1017"),
+    ).toBe(false);
 
     // Curated OpenRouter models are allowlisted
     expect(
-      isModelAllowed("openrouter:deepseek/deepseek-v4.1-flash-1017"),
+      isModelAllowed("openrouter:deepseek/deepseek-v4.1-flash-1214"),
     ).toBe(true);
     expect(isModelAllowed("openrouter:openrouter/free")).toBe(true);
 
     // Tier-based model gating
     expect(
       isModelAllowedForTier(
-        "openrouter:deepseek/deepseek-v4.1-flash-1017",
+        "openrouter:deepseek/deepseek-v4.1-flash-1214",
         "guest",
       ),
     ).toBe(false);
     expect(
       isModelAllowedForTier(
-        "openrouter:deepseek/deepseek-v4.1-flash-1017",
+        "openrouter:deepseek/deepseek-v4.1-flash-1214",
         "whitelisted",
       ),
     ).toBe(true);
@@ -297,7 +300,7 @@ describe("provider config, error sanitization & Drizzle schema", () => {
     ).toThrow(ProviderConfigError);
 
     expect(() =>
-      resolveLanguageModel("openrouter:deepseek/deepseek-v4.1-flash-1017", {}),
+      resolveLanguageModel("openrouter:deepseek/deepseek-v4.1-flash-1214", {}),
     ).toThrow(ProviderConfigError);
     expect(() =>
       resolveLanguageModel("openrouter:openrouter/free", {}),
@@ -307,11 +310,11 @@ describe("provider config, error sanitization & Drizzle schema", () => {
 
     // Default DeepSeek V4.1 Flash with reasoning off ("none")
     const deepseekNone = resolveLanguageModel(
-      "openrouter:deepseek/deepseek-v4.1-flash-1017",
+      "openrouter:deepseek/deepseek-v4.1-flash-1214",
       env,
     );
     expect(deepseekNone.provider).toBe("openrouter");
-    expect(deepseekNone.modelId).toBe("deepseek/deepseek-v4.1-flash-1017");
+    expect(deepseekNone.modelId).toBe("deepseek/deepseek-v4.1-flash-1214");
     expect(deepseekNone.reasoningEffort).toBe("none");
     const deepseekNoneSettings = (
       deepseekNone.model as { settings?: OpenRouterChatSettings }
@@ -327,7 +330,7 @@ describe("provider config, error sanitization & Drizzle schema", () => {
 
     // DeepSeek V4.1 Flash with reasoning high
     const deepseekHigh = resolveLanguageModel(
-      "openrouter:deepseek/deepseek-v4.1-flash-1017",
+      "openrouter:deepseek/deepseek-v4.1-flash-1214",
       env,
       { reasoningEffort: "high" },
     );

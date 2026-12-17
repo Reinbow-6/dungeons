@@ -4,6 +4,7 @@ import type { useChat } from "@ai-sdk/react";
 import {
   AGUAS_QUIETAS_PACK,
   type AdventurePack,
+  type Character,
   type CustomCharacterInput,
   type GameEvent,
   type GameState,
@@ -779,6 +780,53 @@ export function useCampaignActions({
     notifyPeers({ reason: "party_changed" });
   }
 
+  async function handleAddSavedPartyMember(
+    payload: { savedCharacterId?: string; character?: Character },
+    playerName?: string,
+  ) {
+    if (!campaignId) return;
+    const res = await fetch("/api/game/party", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignId,
+        ...(payload.savedCharacterId
+          ? { savedCharacterId: payload.savedCharacterId }
+          : { character: payload.character }),
+        ...(playerName ? { playerName } : {}),
+      }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      state?: GameState;
+      event?: GameEvent;
+      memoryFacts?: StoredMemoryFact[];
+      messageEs?: string;
+    };
+    if (!res.ok || !data.ok || !data.state) {
+      const msg =
+        data.messageEs ?? "No se pudo incorporar el personaje a la mesa.";
+      pushToast({
+        title: "No se pudo sumar personaje",
+        description: msg,
+        tone: "rose",
+      });
+      throw new Error(msg);
+    }
+    setGameState(data.state);
+    if (data.event) {
+      setEvents((prev) => [...prev, data.event!]);
+      notifyNewEvents([data.event], false);
+      setSelectedActorId(data.event.actor);
+    }
+    if (Array.isArray(data.memoryFacts)) {
+      setMemoryFacts(data.memoryFacts);
+    } else {
+      void refreshCampaignMemoryFacts(campaignId);
+    }
+    notifyPeers({ reason: "party_changed" });
+  }
+
   async function handleLevelUp(payload: LevelUpConfirmPayload) {
     if (!campaignId) return;
     const res = await fetch("/api/game/level-up", {
@@ -1309,6 +1357,7 @@ export function useCampaignActions({
     handleToggleMode,
     handleAddPartyMember,
     handleAddCustomPartyMember,
+    handleAddSavedPartyMember,
     handleLevelUp,
     handleEconomyAction,
     handleRemovePartyMember,

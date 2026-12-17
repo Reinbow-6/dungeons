@@ -28,7 +28,9 @@ import {
   AwardIcon,
   BackpackIcon,
   BookOpenIcon,
+  BookmarkPlusIcon,
   CoinsIcon,
+  DownloadIcon,
   HeartPulseIcon,
   ShieldIcon,
   SparklesIcon,
@@ -40,6 +42,11 @@ import { Avatar } from "@/components/game/avatar";
 import { DieIcon, parseDieType } from "@/components/game/die-icon";
 import { SpellCard } from "@/components/game/spell-card";
 import { Button } from "@/components/ui/button";
+import {
+  downloadJsonFile,
+  slugifyFilename,
+} from "@/lib/game/browser-files";
+import { serializeCharacterExport } from "@/lib/game/character-exchange";
 import { cn, formatFeetAsMeters } from "@/lib/utils";
 
 const ABILITY_ORDER: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
@@ -115,6 +122,7 @@ export interface CharacterSheetDialogProps {
   onSelectCharacter?: (actorId: string) => void;
   ruleset: RulesetProfile;
   onOpenLevelUp?: (actorId: string) => void;
+  onSaveToLibrary?: (character: Character) => Promise<void>;
 }
 
 export function CharacterSheetDialog({
@@ -125,6 +133,7 @@ export function CharacterSheetDialog({
   onSelectCharacter,
   ruleset,
   onOpenLevelUp,
+  onSaveToLibrary,
 }: CharacterSheetDialogProps) {
   if (!character) return null;
 
@@ -203,12 +212,43 @@ export function CharacterSheetDialog({
               </p>
               </div>
             </div>
-            <Dialog.Close
-              aria-label="Cerrar ficha expandida"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-border/70 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <XIcon className="size-4" />
-            </Dialog.Close>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onSaveToLibrary && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void onSaveToLibrary(character)}
+                  className="rounded-none"
+                  title="Guardar copia en tu biblioteca personal"
+                >
+                  <BookmarkPlusIcon className="size-3" />
+                  <span className="hidden sm:inline">Guardar</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  downloadJsonFile(
+                    `${slugifyFilename(character.name)}.character.json`,
+                    serializeCharacterExport(character),
+                  )
+                }
+                className="rounded-none"
+                title="Exportar ficha a JSON"
+              >
+                <DownloadIcon className="size-3" />
+                <span className="hidden sm:inline">Exportar JSON</span>
+              </Button>
+              <Dialog.Close
+                aria-label="Cerrar ficha expandida"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-border/70 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <XIcon className="size-4" />
+              </Dialog.Close>
+            </div>
           </div>
 
           {/* Party switcher */}

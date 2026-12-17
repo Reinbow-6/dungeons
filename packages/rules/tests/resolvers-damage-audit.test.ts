@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildCustomCharacter,
   createAguasQuietasInitialState,
   reduceEvents,
   resolveDamageRoll,
+  resolveInitiativeRoll,
+  resolveInvestigate,
   resolveSave,
+  startCombat,
   type ActiveEffect,
   type Character,
   type GameState,
@@ -359,5 +363,159 @@ describe('resolveSave: autoridad por campo (authority.savingThrows)', () => {
     if (!res.ok) return;
     expect(res.naturalRoll).toBe(12);
     expect(res.event.source).toBe('engine');
+  });
+});
+
+describe('resolveInvestigate (autoFailSightChecks) & resolveInitiativeRoll (tie-breakers + round 1 turnIndex)', () => {
+  it('auto-fails perception investigate checks when blinded/unconscious in both digital and declared modes', () => {
+    const base = createAguasQuietasInitialState({ ruleset: '5e-full' });
+    const blindedDigital: GameState = {
+      ...base,
+      characters: {
+        pc_kael: {
+          ...base.characters.pc_kael!,
+          conditions: ['blinded'],
+        },
+      },
+    };
+    const resDigital = resolveInvestigate(
+      blindedDigital,
+      { sceneId: 'escena_01_orilla', actorId: 'pc_kael', skill: 'perception' },
+      makeFixedContext([20]),
+    );
+    expect(resDigital.ok).toBe(true);
+    if (resDigital.ok) {
+      expect(resDigital.autoFailed).toBe(true);
+      expect(resDigital.total).toBe(0);
+      expect(resDigital.unlockedClues).toEqual([]);
+      expect(resDigital.event.dieResults).toEqual([]);
+    }
+
+    const blindedHybrid: GameState = {
+      ...base,
+      characters: {
+        pc_kael: {
+          ...base.characters.pc_kael!,
+          rollAuthority: 'player-declared',
+          conditions: ['unconscious'],
+        },
+      },
+    };
+    const resHybrid = resolveInvestigate(
+      blindedHybrid,
+      {
+        sceneId: 'escena_01_orilla',
+        actorId: 'pc_kael',
+        skill: 'perception',
+        declared: { dieResults: [20], declaredTotal: 25 },
+      },
+      makeFixedContext([]),
+    );
+    expect(resHybrid.ok).toBe(true);
+    if (resHybrid.ok) {
+      expect(resHybrid.autoFailed).toBe(true);
+      expect(resHybrid.total).toBe(0);
+      expect(resHybrid.unlockedClues).toEqual([]);
+    }
+
+    // Investigation (non-perception) while blinded still resolves normally
+    const resInvestigation = resolveInvestigate(
+      blindedDigital,
+      {
+        sceneId: 'escena_01_orilla',
+        actorId: 'pc_kael',
+        skill: 'investigation',
+      },
+      makeFixedContext([20]),
+    );
+    expect(resInvestigation.ok).toBe(true);
+    if (resInvestigation.ok) {
+      expect(resInvestigation.autoFailed).toBeUndefined();
+      expect(resInvestigation.total).toBeGreaterThan(0);
+    }
+  });
+
+  it('sorts resolveInitiativeRoll with PC-before-enemy tie-breaker and sets round-1 turnIndex to first eligible combatant', () => {
+    const base = createAguasQuietasInitialState({ ruleset: '5e-full' });
+    const ally = buildCustomCharacter({
+      id: 'pc_lyra',
+      name: 'Lyra',
+      speciesId: 'human',
+      classId: 'rogue',
+      abilityMethod: 'standard-array',
+      baseAbilities: { str: 8, dex: 10, con: 14, int: 12, wis: 13, cha: 15 },
+      backgroundBonuses: { cha: 2, con: 1 },
+      chosenSkills: ['stealth', 'acrobatics', 'perception', 'deception'],
+    });
+    if (!ally.ok) throw new Error(ally.messageEs);
+
+    const stateWithTwoPcs: GameState = {
+      ...base,
+      characters: {
+        pc_kael: { ...base.characters.pc_kael!, rollAuthority: 'player-declared' },
+        pc_lyra: { ...ally.character, rollAuthority: 'player-declared' },
+      },
+    };
+
+    // Start combat: kael placeholder=1, lyra placeholder=1, goblin rolls 12 -> goblin starts at turnIndex 0
+    const started = startCombat(
+      stateWithTwoPcs,
+      {
+        sceneId: 'escena_01_orilla',
+        enemies: [
+          {
+            id: 'goblin_1',
+            name: 'Trasgo',
+            hp: 7,
+            ac: 13,
+            dexMod: 2,
+            attacks: [
+              {
+                id: 'scimitar',
+                nameEs: 'Cimitarra',
+                attackBonus: 4,
+                damageDice: '1d6+2',
+                damageType: 'slashing',
+              },
+            ],
+          },
+        ],
+      },
+      makeFixedContext([10]), // goblin: 10 + 2 = 12
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    // Kael declares nat 10 + dexMod(+2) = 12 (ties goblin's 12): PC must sort before enemy, and turnIndex becomes 0
+    const kaelInit = resolveInitiativeRoll(
+      started.nextState,
+      {
+        sceneId: 'escena_01_orilla',
+        actorId: 'pc_kael',
+        declared: { dieResults: [10] },
+      },
+      makeFixedContext([]),
+    );
+    expect(kaelInit.ok).toBe(true);
+    if (!kaelInit.ok) return;
+    const combatAfterKael = kaelInit.nextState.combat!;
+    expect(combatAfterKael.combatants[0]!.id).toBe('pc_kael');
+    expect(combatAfterKael.turnIndex).toBe(0);
+
+    // Lyra declares nat 18 + dexMod(0) = 18: Lyra becomes first and round-1 turnIndex stays 0 (Lyra's turn)
+    const lyraInit = resolveInitiativeRoll(
+      kaelInit.nextState,
+      {
+        sceneId: 'escena_01_orilla',
+        actorId: 'pc_lyra',
+        declared: { dieResults: [18] },
+      },
+      makeFixedContext([]),
+    );
+    expect(lyraInit.ok).toBe(true);
+    if (!lyraInit.ok) return;
+    const combatAfterLyra = lyraInit.nextState.combat!;
+    expect(combatAfterLyra.combatants[0]!.id).toBe('pc_lyra');
+    expect(combatAfterLyra.turnIndex).toBe(0);
   });
 });

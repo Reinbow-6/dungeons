@@ -1,5 +1,6 @@
 import type {
   AdventurePack,
+  Character,
   CustomCharacterInput,
   GameEvent,
   GameState,
@@ -10,6 +11,7 @@ import type {
 import type { AdventurePackSummary } from "@/lib/game/adventure-packs"
 import type { CampaignEngine } from "@/lib/models"
 import type {
+  RoomJoinRequestSummary,
   RoomMemberRole,
   RoomMemberSummary,
   RoomQueueEntry,
@@ -18,12 +20,55 @@ import type {
 } from "@/lib/game/permissions"
 
 export type {
+  RoomJoinRequestSummary,
   RoomMemberRole,
   RoomMemberSummary,
   RoomQueueEntry,
   RoomSettings,
   RoomState,
 }
+
+export interface LibraryOwnerRef {
+  guestId: string
+  userId?: string | null
+}
+
+export interface SavedCharacterItem {
+  id: string
+  name: string
+  classId: string
+  className: string
+  speciesId?: string
+  species: string
+  level: number
+  hpMax: number
+  ac: number
+  sheet: Character
+  createdAt: string
+  updatedAt: string
+}
+
+export interface RoomJoinRequestRecord {
+  id: string
+  campaignId: string
+  guestId: string
+  userId: string | null
+  displayName: string | null
+  savedCharacterId: string | null
+  characterSnapshot: Character
+  status: "pending" | "approved" | "rejected"
+  note: string | null
+  createdAt: string
+  resolvedAt: string | null
+}
+
+export type RoomJoinRequestMutationResult =
+  | { ok: true; request: RoomJoinRequestRecord; room: RoomState }
+  | {
+      ok: false
+      code: "NOT_FOUND" | "FORBIDDEN" | "INVALID_ACTION"
+      messageEs: string
+    }
 
 export interface StoredMessage {
   id: string
@@ -177,11 +222,13 @@ export interface RoomSyncSnapshot {
 
 export interface CreateCampaignInput {
   guestId: string
+  ownerUserId?: string | null
   adventureId?: string
   presetId?: string
   party?: Array<
     | { presetId: string; playerName?: string }
     | { custom: CustomCharacterInput; playerName?: string }
+    | { character: Character; playerName?: string }
   >
   mode?: "digital" | "hybrid"
   ruleset?: RulesetProfile
@@ -305,11 +352,33 @@ export interface GameStore {
   ): Promise<boolean>
   upsertAdventurePack(
     guestId: string,
-    pack: AdventurePack
+    pack: AdventurePack,
+    ownerUserId?: string | null
   ): Promise<AdventurePackSummary>
-  listAdventurePacks(guestId: string): Promise<AdventurePackSummary[]>
-  getAdventurePack(id: string, guestId: string): Promise<AdventurePack | null>
-  deleteAdventurePack(slug: string, guestId: string): Promise<boolean>
+  listAdventurePacks(
+    guestId: string,
+    ownerUserId?: string | null
+  ): Promise<AdventurePackSummary[]>
+  getAdventurePack(
+    id: string,
+    guestId: string,
+    ownerUserId?: string | null
+  ): Promise<AdventurePack | null>
+  deleteAdventurePack(
+    slug: string,
+    guestId: string,
+    ownerUserId?: string | null
+  ): Promise<boolean>
+  listSavedCharacters(owner: LibraryOwnerRef): Promise<SavedCharacterItem[]>
+  getSavedCharacter(
+    id: string,
+    owner: LibraryOwnerRef
+  ): Promise<SavedCharacterItem | null>
+  upsertSavedCharacter(
+    owner: LibraryOwnerRef,
+    input: { id?: string; sheet: Character }
+  ): Promise<SavedCharacterItem>
+  deleteSavedCharacter(id: string, owner: LibraryOwnerRef): Promise<boolean>
   // Remote multiplayer room operations
   openRoom(campaignId: string, ownerGuestId: string): Promise<RoomState | null>
   regenerateRoomCode(
@@ -346,6 +415,31 @@ export interface GameStore {
     campaignId: string,
     guestId: string,
     targetMemberId?: string
+  ): Promise<RoomMutationResult>
+  createRoomJoinRequest(
+    campaignId: string,
+    guestId: string,
+    input: {
+      userId?: string | null
+      displayName?: string
+      savedCharacterId?: string | null
+      character: Character
+    }
+  ): Promise<RoomJoinRequestMutationResult>
+  getRoomJoinRequest(
+    campaignId: string,
+    requestId: string
+  ): Promise<RoomJoinRequestRecord | null>
+  resolveRoomJoinRequest(
+    campaignId: string,
+    ownerGuestId: string,
+    requestId: string,
+    decision: { status: "approved" | "rejected"; note?: string }
+  ): Promise<RoomMutationResult>
+  cancelRoomJoinRequest(
+    campaignId: string,
+    guestId: string,
+    requestId: string
   ): Promise<RoomMutationResult>
   clearActorFromRoom(campaignId: string, actorId: string): Promise<void>
   enqueueRoomAction(

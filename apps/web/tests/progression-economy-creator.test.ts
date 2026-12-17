@@ -488,7 +488,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
         ),
       ).toBe(true);
 
-      // Unequip shield on Brenna -> AC 16 -> 14
+      // Unequip shield on Brenna -> AC 17 (with Defense fighting style) -> 15
       const unequipRes = await economyPost(
         new Request("http://localhost/api/game/economy", {
           method: "POST",
@@ -504,8 +504,8 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
       expect(unequipRes.status).toBe(200);
       expect(await unequipRes.json()).toMatchObject({
         ok: true,
-        acBefore: 16,
-        acAfter: 14,
+        acBefore: 17,
+        acAfter: 15,
         shieldEquipped: false,
       });
 
@@ -671,6 +671,18 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
     });
     expect(goldOut.ok).toBe(true);
     expect(state.characters.pc_kael?.gold).toBe(65);
+
+    const npcMerchant = resolveNpcUpdate(
+      state,
+      { name: "Mercader ribereño", roleEs: "Mercader fluvial" },
+      {
+        rng: createRng("dm-p3-merchant"),
+        createId: () => randomUUID(),
+        now: () => new Date().toISOString(),
+      },
+    );
+    if (!npcMerchant.ok) throw new Error(npcMerchant.messageEs);
+    await rt.commitEvent(npcMerchant.event, npcMerchant.state, headSeq);
 
     const buyArmorOut = await execTool(tools.economy_transaction, {
       sceneId: state.sceneId,

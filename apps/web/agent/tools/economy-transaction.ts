@@ -1,4 +1,5 @@
 import {
+  getMerchantContext,
   getShopItemSpec,
   resolveCurrencyChange,
   resolveEquipItem,
@@ -164,14 +165,20 @@ export function createEconomyTransactionTool(rt: DmToolRuntime) {
             messageEs: "Debés indicar `itemId` para completar el comercio.",
           };
         }
+        const merchantContext = getMerchantContext(state);
+        if (!merchantContext.available) {
+          return {
+            ok: false,
+            code: "NO_MERCHANT_PRESENT",
+            messageEs: merchantContext.reasonEs,
+          };
+        }
         const catalog = lookupShopCatalogFallback(input.itemId);
-        const unitPriceGold =
-          input.unitPriceGold ??
-          (catalog
-            ? input.kind === "buy"
-              ? catalog.buyGold
-              : catalog.sellGold
-            : undefined);
+        const unitPriceGold = catalog
+          ? input.kind === "buy"
+            ? catalog.buyGold
+            : catalog.sellGold
+          : input.unitPriceGold;
         const itemName = input.itemName ?? catalog?.nameEs;
 
         const res = resolveTrade(

@@ -1,6 +1,12 @@
 "use client";
 
-import { getEffectiveAc, type Combatant, type CombatState } from "@dungeons/rules";
+import {
+  getEffectiveAc,
+  type Character,
+  type Combatant,
+  type CombatState,
+  type RulesetProfile,
+} from "@dungeons/rules";
 import { ChevronRight, Crosshair, Shield, Skull, Swords } from "lucide-react";
 
 import { findNextCombatantIndex } from "@/components/game/combat-ribbon";
@@ -44,12 +50,16 @@ function getKindBadge(kind: Combatant["kind"]): {
 
 export function CombatTracker({
   combat,
+  characters,
+  ruleset,
   onNextTurn,
   advancingTurn = false,
   selectedTargetId = null,
   onSelectTarget,
 }: {
   combat: CombatState | null | undefined;
+  characters?: Record<string, Character>;
+  ruleset?: RulesetProfile;
   onNextTurn?: () => void;
   advancingTurn?: boolean;
   selectedTargetId?: string | null;
@@ -60,7 +70,7 @@ export function CombatTracker({
   }
 
   const activeCombatant = combat.combatants[combat.turnIndex];
-  const nextIndex = findNextCombatantIndex(combat);
+  const nextIndex = findNextCombatantIndex(combat, { characters, ruleset });
 
   return (
     <section
@@ -113,6 +123,9 @@ export function CombatTracker({
               ? Math.max(0, Math.min(100, Math.round((c.hp.current / c.hp.max) * 100)))
               : 0;
           const kindBadge = getKindBadge(c.kind);
+          const pc =
+            c.kind === "pc" ? characters?.[c.actorId ?? c.id] : undefined;
+          const tempHp = pc?.hp.temp ?? 0;
           const effAc = getEffectiveAc(c);
           const acModified = effAc.effectiveAc !== c.ac;
           const acTooltip = acModified
@@ -191,7 +204,11 @@ export function CombatTracker({
                   />
                 </div>
                 <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums">
-                  {c.hp.current}/{c.hp.max} PG
+                  {c.hp.current}/{c.hp.max}
+                  {tempHp > 0 ? (
+                    <span className="ml-0.5 text-dice">+{tempHp}</span>
+                  ) : null}{" "}
+                  PG
                 </span>
                 <span
                   className={[

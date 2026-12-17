@@ -6,6 +6,7 @@ import {
   ChevronRightIcon,
   FolderOpenIcon,
   Grid3x3Icon,
+  LibraryIcon,
   ListOrderedIcon,
   PanelLeftIcon,
   PlusIcon,
@@ -70,6 +71,8 @@ export interface AppSidebarProps {
   onDeleteCampaign?: (campaignId: string) => Promise<void>;
   onDeleteAllCampaigns?: () => Promise<void>;
   onOpenJoinRoom?: () => void;
+  savedCharacterCount?: number;
+  onOpenLibrary?: () => void;
   panelOpen: boolean;
   activeSurface: WorkspaceSurface;
   onSelectSurface: (surface: WorkspaceSurface) => void;
@@ -95,6 +98,8 @@ export function AppSidebar({
   onDeleteCampaign,
   onDeleteAllCampaigns,
   onOpenJoinRoom,
+  savedCharacterCount = 0,
+  onOpenLibrary,
   panelOpen,
   activeSurface,
   onSelectSurface,
@@ -336,6 +341,38 @@ export function AppSidebar({
               <span className="truncate font-semibold">Nueva campaña</span>
             )}
           </button>
+
+          {onOpenLibrary && (
+            <button
+              type="button"
+              onClick={() => {
+                playSound("overlay.open");
+                onOpenLibrary();
+                onMobileOpenChange(false);
+              }}
+              title="Biblioteca de personajes y módulos"
+              aria-label="Abrir biblioteca personal"
+              className={cn(
+                "flex shrink-0 items-center justify-between gap-2 rounded-none border border-border bg-background/60 font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                desktopCollapsed
+                  ? "size-9 justify-center p-0"
+                  : "h-8 w-full px-2.5 text-xs",
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <LibraryIcon className="size-4 shrink-0 text-primary" />
+                {!desktopCollapsed && (
+                  <span className="truncate">Biblioteca</span>
+                )}
+              </span>
+              {!desktopCollapsed &&
+                savedCharacterCount + customPacks.length > 0 && (
+                  <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                    {savedCharacterCount + customPacks.length}
+                  </span>
+                )}
+            </button>
+          )}
 
           {/* Cargar partida + lista de campañas */}
           <div className="flex w-full flex-col gap-1">

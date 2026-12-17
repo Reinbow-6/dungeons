@@ -256,12 +256,22 @@ export function useRoomActions({
     async (
       roomCode: string,
       displayName?: string,
+      characterAttach?: { savedCharacterId?: string; character?: unknown },
     ): Promise<{ ok: boolean; errorEs?: string }> => {
       try {
         const res = await fetch("/api/game/rooms/join", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomCode, displayName }),
+          body: JSON.stringify({
+            roomCode,
+            displayName,
+            ...(characterAttach?.savedCharacterId
+              ? { savedCharacterId: characterAttach.savedCharacterId }
+              : {}),
+            ...(characterAttach?.character !== undefined
+              ? { character: characterAttach.character }
+              : {}),
+          }),
         });
         const data = (await res.json()) as CampaignApiPayload & {
           ok?: boolean;
@@ -279,9 +289,22 @@ export function useRoomActions({
         setPausedQueue([]);
         setHostOverrideActive(false);
         void fetchCampaignsList();
+        const hasPendingReq = Boolean(
+          data.room?.joinRequests?.some(
+            (r) => r.isMine && r.status === "pending",
+          ),
+        );
+        if (hasPendingReq) {
+          notifyPeers({
+            reason: "join_request_created",
+            version: data.room?.stateVersion,
+          });
+        }
         pushToast({
           title: "Conectado a la sala remota",
-          description: data.title ?? "Elegí tu personaje para empezar.",
+          description: hasPendingReq
+            ? "Tu solicitud con personaje propio quedó pendiente de aprobación."
+            : (data.title ?? "Elegí tu personaje para empezar."),
           tone: "emerald",
         });
         if (data.room && !data.room.myActorId && data.room.myRole !== "owner") {
@@ -295,11 +318,165 @@ export function useRoomActions({
     [
       applyCampaignPayload,
       fetchCampaignsList,
+      notifyPeers,
       setHostOverrideActive,
       setPausedMode,
       setPausedQueue,
       setRoomDialogOpen,
     ],
+  );
+
+  const handleCreateJoinRequest = React.useCallback(
+    async (payload: {
+      savedCharacterId?: string;
+      character?: unknown;
+      displayName?: string;
+    }): Promise<{ ok: boolean; errorEs?: string }> => {
+      if (!campaignId) return { ok: false, errorEs: "Sin campaña activa." };
+      const res = await fetch("/api/game/rooms/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          campaignId,
+          ...payload,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        room?: RoomState;
+        messageEs?: string;
+      };
+      if (!res.ok || !data.ok || !data.room) {
+        pushToast({
+          title: "No se pudo enviar la solicitud",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return { ok: false, errorEs: data.messageEs };
+      }
+      setRoomState(data.room);
+      notifyPeers({
+        reason: "join_request_created",
+        version: data.room.stateVersion,
+      });
+      playSound("notification.success");
+      pushToast({
+        title: "Solicitud enviada al anfitrión",
+        tone: "emerald",
+      });
+      return { ok: true };
+    },
+    [campaignId, notifyPeers, playSound, setRoomState],
+  );
+
+  const handleCancelJoinRequest = React.useCallback(
+    async (requestId: string) => {
+      if (!campaignId) return;
+      const res = await fetch("/api/game/rooms/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "cancel",
+          campaignId,
+          requestId,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        room?: RoomState;
+        messageEs?: string;
+      };
+      if (!res.ok || !data.ok || !data.room) {
+        pushToast({
+          title: "No se pudo cancelar la solicitud",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return;
+      }
+      setRoomState(data.room);
+      notifyPeers({
+        reason: "join_request_cancelled",
+        version: data.room.stateVersion,
+      });
+      playSound("interaction.tap");
+    },
+    [campaignId, notifyPeers, playSound, setRoomState],
+  );
+
+  const handleApproveJoinRequest = React.useCallback(
+    async (requestId: string) => {
+      if (!campaignId) return;
+      const res = await fetch("/api/game/rooms/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "approve",
+          campaignId,
+          requestId,
+        }),
+      });
+      const data = (await res.json()) as CampaignApiPayload & {
+        ok?: boolean;
+        messageEs?: string;
+      };
+      if (!res.ok || !data.ok || !data.campaignId) {
+        pushToast({
+          title: "No se pudo aprobar la solicitud",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return;
+      }
+      applyCampaignPayload(data, false, false);
+      notifyPeers({
+        reason: "join_request_approved",
+        version: data.room?.stateVersion,
+      });
+      playSound("notification.success");
+      pushToast({
+        title: "Personaje incorporado a la mesa",
+        tone: "emerald",
+      });
+    },
+    [applyCampaignPayload, campaignId, notifyPeers, playSound],
+  );
+
+  const handleRejectJoinRequest = React.useCallback(
+    async (requestId: string, note?: string) => {
+      if (!campaignId) return;
+      const res = await fetch("/api/game/rooms/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reject",
+          campaignId,
+          requestId,
+          ...(note?.trim() ? { note: note.trim() } : {}),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        room?: RoomState;
+        messageEs?: string;
+      };
+      if (!res.ok || !data.ok || !data.room) {
+        pushToast({
+          title: "No se pudo rechazar la solicitud",
+          description: data.messageEs,
+          tone: "rose",
+        });
+        return;
+      }
+      setRoomState(data.room);
+      notifyPeers({
+        reason: "join_request_rejected",
+        version: data.room.stateVersion,
+      });
+      playSound("interaction.tap");
+    },
+    [campaignId, notifyPeers, playSound, setRoomState],
   );
 
   const handleTogglePausedMode = React.useCallback(async () => {
@@ -404,6 +581,10 @@ export function useRoomActions({
     handleKickMember,
     handleLeaveRoom,
     handleJoinRoom,
+    handleCreateJoinRequest,
+    handleCancelJoinRequest,
+    handleApproveJoinRequest,
+    handleRejectJoinRequest,
     handleTogglePausedMode,
     handleRemovePausedEntry,
     handleClearPaused,

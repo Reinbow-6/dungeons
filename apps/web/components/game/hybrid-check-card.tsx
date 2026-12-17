@@ -1,7 +1,18 @@
 "use client"
 
-import type { Character, GameEvent, GameState } from "@dungeons/rules"
-import { spellDisplayName } from "@dungeons/srd"
+import {
+  CORE_SPELLS_521,
+  type Character,
+  type CoreSpellSpec,
+  type GameEvent,
+  type GameState,
+} from "@dungeons/rules"
+import {
+  getSpell,
+  resolveSpellQuery,
+  spellDisplayName,
+  type SrdSpell,
+} from "@dungeons/srd"
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -108,7 +119,82 @@ const SKILL_LABELS: Record<string, string> = {
   cha: "Carisma",
 }
 
-function findActiveBonusDie(
+function resolveCardSpell(
+  spellId?: string,
+  skill?: string,
+): { core: CoreSpellSpec | undefined; srd: SrdSpell | undefined } {
+  const raw = (spellId ?? skill ?? "").trim()
+  if (!raw) return { core: undefined, srd: undefined }
+  const norm = raw.toLowerCase().replace(/[\s_]+/g, "-")
+  const directCore = CORE_SPELLS_521[norm]
+  const directSrd = getSpell(norm)
+  if (directCore || directSrd) {
+    return { core: directCore, srd: directSrd }
+  }
+  const queried = resolveSpellQuery(raw)
+  if (queried.ok) {
+    return {
+      core: CORE_SPELLS_521[queried.spell.index],
+      srd: queried.spell,
+    }
+  }
+  return { core: undefined, srd: undefined }
+}
+
+/**
+ * Parses standard dice expressions (`2d6`, `1d8+3`) and multi-ray expressions
+ * (`3×(2d6)`, `3x(1d4+1)`) into total dice count, sides, and a clean label.
+ */
+export function parseDiceSpec(rawExpr: string): {
+  count: number
+  sides: number
+  label: string
+} {
+  const expr = rawExpr.trim()
+  const multiMatch =
+    /^\s*(\d+)\s*[×x*]\s*\(\s*(\d+)?\s*d(\d+)(?:\s*[+-]\s*\d+)?\s*\)\s*$/i.exec(
+      expr,
+    )
+  if (multiMatch) {
+    const projectiles = Math.max(1, Number(multiMatch[1]))
+    const perCount = multiMatch[2] ? Math.max(1, Number(multiMatch[2])) : 1
+    const sides = Math.max(2, Math.min(100, Number(multiMatch[3])))
+    const totalCount = Math.max(1, Math.min(40, projectiles * perCount))
+    return { count: totalCount, sides, label: `${totalCount}d${sides}` }
+  }
+
+  const m = /^\s*(\d+)?\s*d(\d+)/i.exec(expr)
+  const count = m && m[1] ? Math.max(1, Math.min(40, Number(m[1]))) : 1
+  const sides = m ? Math.max(2, Math.min(100, Number(m[2]))) : 6
+  return { count, sides, label: `${count}d${sides}` }
+}
+
+function scaleCantripDiceExpr(baseDice: string, casterLevel: number): string {
+  const tier =
+    casterLevel >= 17 ? 4 : casterLevel >= 11 ? 3 : casterLevel >= 5 ? 2 : 1
+  if (tier === 1) return baseDice
+  const match = /^(\d+)d(\d+)([+-]\d+)?$/i.exec(baseDice.trim())
+  if (!match) return baseDice
+  const count = Number(match[1]) * tier
+  return `${count}d${match[2]}${match[3] ?? ""}`
+}
+
+function addUpcastDiceExpr(
+  baseDice: string,
+  upcastDicePerLevel: string | undefined,
+  extraLevels: number,
+): string {
+  if (!upcastDicePerLevel || extraLevels <= 0) return baseDice
+  const baseMatch = /^(\d+)d(\d+)([+-]\d+)?$/i.exec(baseDice.trim())
+  const upMatch = /^(\d+)d(\d+)$/i.exec(upcastDicePerLevel.trim())
+  if (baseMatch && upMatch && baseMatch[2] === upMatch[2]) {
+    const totalCount = Number(baseMatch[1]) + Number(upMatch[1]) * extraLevels
+    return `${totalCount}d${baseMatch[2]}${baseMatch[3] ?? ""}`
+  }
+  return baseDice
+}
+
+export function findActiveBonusDie(
   actor: Character | null | undefined,
   purpose:
     | "check"
@@ -121,6 +207,8 @@ function findActiveBonusDie(
     | "spell"
     | "short_rest"
     | undefined,
+  spellId?: string,
+  skill?: string,
 ): { label: string; dice: string; maxSides: number } | null {
   if (
     !actor?.activeEffects?.length ||
@@ -129,8 +217,18 @@ function findActiveBonusDie(
   ) {
     return null
   }
-  const targetKind =
+  let targetKind: "save" | "attack" | "check" =
     purpose === "save" ? "save" : purpose === "attack" ? "attack" : "check"
+  if (purpose === "spell") {
+    const { core, srd } = resolveCardSpell(spellId, skill)
+    const isSpellAttack = core
+      ? core.kind === "attack"
+      : Boolean(srd?.attackType)
+    if (!isSpellAttack) {
+      return null
+    }
+    targetKind = "attack"
+  }
   for (const eff of actor.activeEffects) {
     for (const mod of eff.modifiers) {
       if (!mod.dice) continue
@@ -213,9 +311,69 @@ export function HybridCheckCard({
   const [verifiedCheck, setVerifiedCheck] =
     React.useState<VerifiedCheck | null>(null)
   const [continuing, setContinuing] = React.useState(false)
+  const { core: resolvedCoreSpell, srd: resolvedSrdSpell } = React.useMemo(
+    () => resolveCardSpell(spellId, skill),
+    [spellId, skill],
+  )
+  const isSpellAttack =
+    purpose === "spell" &&
+    (resolvedCoreSpell
+      ? resolvedCoreSpell.kind === "attack"
+      : Boolean(resolvedSrdSpell?.attackType))
+  const isSingleStepSpellEffect =
+    purpose === "spell" &&
+    !pendingSecondStep &&
+    (resolvedCoreSpell
+      ? resolvedCoreSpell.kind === "heal" ||
+        resolvedCoreSpell.kind === "auto_hit" ||
+        resolvedCoreSpell.kind === "save"
+      : !isSpellAttack &&
+        Boolean(resolvedSrdSpell?.damageAtSlotLevel || diceExpression))
+  const spellEffectExpression = React.useMemo(() => {
+    if (!isSingleStepSpellEffect) return null
+    if (resolvedCoreSpell?.baseDice) {
+      const effectiveLevel =
+        resolvedCoreSpell.level >= 1
+          ? Math.max(resolvedCoreSpell.level, slotLevel ?? resolvedCoreSpell.level)
+          : 0
+      const extraLevels =
+        resolvedCoreSpell.level >= 1
+          ? Math.max(0, effectiveLevel - resolvedCoreSpell.level)
+          : 0
+      const singleExpr =
+        resolvedCoreSpell.level === 0 && resolvedCoreSpell.cantripScales
+          ? scaleCantripDiceExpr(resolvedCoreSpell.baseDice, actor?.level ?? 1)
+          : addUpcastDiceExpr(
+              resolvedCoreSpell.baseDice,
+              resolvedCoreSpell.upcastDicePerLevel,
+              extraLevels,
+            )
+      const projectiles =
+        (resolvedCoreSpell.baseProjectiles ?? 1) +
+        (resolvedCoreSpell.projectilesPerUpcast ?? 0) * extraLevels
+      return projectiles > 1 ? `${projectiles}×(${singleExpr})` : singleExpr
+    }
+    if (resolvedSrdSpell?.damageAtSlotLevel) {
+      const key = String(slotLevel ?? resolvedSrdSpell.level)
+      return (
+        resolvedSrdSpell.damageAtSlotLevel[key] ??
+        Object.values(resolvedSrdSpell.damageAtSlotLevel)[0] ??
+        diceExpression ??
+        "1d6"
+      )
+    }
+    return diceExpression ?? "1d6"
+  }, [
+    actor?.level,
+    diceExpression,
+    isSingleStepSpellEffect,
+    resolvedCoreSpell,
+    resolvedSrdSpell,
+    slotLevel,
+  ])
   const activeBonusDie = React.useMemo(
-    () => findActiveBonusDie(actor, purpose),
-    [actor, purpose],
+    () => findActiveBonusDie(actor, purpose, spellId, skill),
+    [actor, purpose, skill, spellId],
   )
   const cancelTriggeredRef = React.useRef(false)
   const submittingRef = React.useRef(false)
@@ -283,17 +441,13 @@ export function HybridCheckCard({
 
   function resolveAutoRollSpec(): { count: number; sides: number; label: string } {
     if (pendingSecondStep) {
-      const m = /^\s*(\d+)?\s*d(\d+)/i.exec(pendingSecondStep.damageExpression)
-      const count = m && m[1] ? Math.max(1, Math.min(20, Number(m[1]))) : 1
-      const sides = m ? Math.max(2, Math.min(100, Number(m[2]))) : 6
-      return { count, sides, label: `${count}d${sides}` }
+      return parseDiceSpec(pendingSecondStep.damageExpression)
     }
     if (purpose === "damage") {
-      const raw = diceExpression ?? damageDice ?? "1d6"
-      const m = /^\s*(\d+)?\s*d(\d+)/i.exec(raw)
-      const count = m && m[1] ? Math.max(1, Math.min(20, Number(m[1]))) : 1
-      const sides = m ? Math.max(2, Math.min(100, Number(m[2]))) : 6
-      return { count, sides, label: `${count}d${sides}` }
+      return parseDiceSpec(diceExpression ?? damageDice ?? "1d6")
+    }
+    if (isSingleStepSpellEffect) {
+      return parseDiceSpec(spellEffectExpression ?? diceExpression ?? "1d6")
     }
     if (purpose === "short_rest") {
       const count = Math.max(1, Math.min(20, hitDiceToSpend ?? 1))
@@ -363,12 +517,16 @@ export function HybridCheckCard({
                   dieResults: pendingSecondStep.attackDieResults,
                   effectDieResults: dieResults,
                 }
-              : {
-                  ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
-                  ...(purpose === "attack" ? { deferDamage: true } : {}),
-                  ...(purpose === "spell" ? { deferEffect: true } : {}),
-                  dieResults,
-                }),
+              : isSingleStepSpellEffect
+                ? {
+                    effectDieResults: dieResults,
+                  }
+                : {
+                    ...(bonusDieRoll !== undefined ? { bonusDieRoll } : {}),
+                    ...(purpose === "attack" ? { deferDamage: true } : {}),
+                    ...(purpose === "spell" ? { deferEffect: true } : {}),
+                    dieResults,
+                  }),
           mode,
           ...(checkId ? { checkId } : {}),
         }),
@@ -490,7 +648,8 @@ export function HybridCheckCard({
     if (
       pendingSecondStep ||
       purpose === "damage" ||
-      purpose === "short_rest"
+      purpose === "short_rest" ||
+      isSingleStepSpellEffect
     ) {
       const tokens = die1
         .trim()
@@ -541,7 +700,8 @@ export function HybridCheckCard({
     const isMultiDiceStep =
       Boolean(pendingSecondStep) ||
       purpose === "damage" ||
-      purpose === "short_rest"
+      purpose === "short_rest" ||
+      isSingleStepSpellEffect
     if (isMultiDiceStep) {
       const rolled = Array.from({ length: spec.count }, () => rollDie(spec.sides))
       setDie1(rolled.join(", "))
@@ -569,11 +729,18 @@ export function HybridCheckCard({
     ? parseDieType(pendingSecondStep.damageExpression)
     : purpose === "damage"
       ? parseDieType(diceExpression ?? damageDice)
-      : purpose === "short_rest"
-        ? parseDieType(actor?.hitDice?.die ?? "d8")
-        : "d20"
-  const spellMeta = spellId ? resolveSpellIconMeta(spellId) : null
-  const spellLabel = spellId ? spellDisplayName(spellId) : "Conjuro"
+      : isSingleStepSpellEffect
+        ? parseDieType(spellEffectExpression ?? diceExpression)
+        : purpose === "short_rest"
+          ? parseDieType(actor?.hitDice?.die ?? "d8")
+          : "d20"
+  const effectiveSpellSlug = spellId ?? (purpose === "spell" ? skill : undefined)
+  const spellMeta = effectiveSpellSlug
+    ? resolveSpellIconMeta(effectiveSpellSlug)
+    : null
+  const spellLabel = effectiveSpellSlug
+    ? spellDisplayName(effectiveSpellSlug)
+    : "Conjuro"
   const autoRollSpec = resolveAutoRollSpec()
 
   const headerTitle =
@@ -620,9 +787,11 @@ export function HybridCheckCard({
           ? `CA ${targetAc}`
           : "Combate"
         : purpose === "spell"
-          ? targetAc !== undefined
-            ? `CA ${targetAc}`
-            : "Conjuro"
+          ? isSingleStepSpellEffect && spellEffectExpression
+            ? spellEffectExpression
+            : targetAc !== undefined
+              ? `CA ${targetAc}`
+              : "Conjuro"
           : purpose === "initiative"
             ? "d20 + DES"
             : purpose === "damage"
@@ -870,34 +1039,77 @@ export function HybridCheckCard({
               Desglose de la tirada
             </p>
             <div className="grid grid-cols-3 divide-x divide-border border border-border bg-muted/20">
-              <div className="p-3">
-                <p className="text-[10px] text-muted-foreground">
-                  Dado{needsTwoDice ? " elegido" : " físico"}
-                </p>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="font-mono text-xl font-bold tabular-nums">
-                    {verifiedCheck.result.naturalRoll}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground">d20</span>
-                </div>
-              </div>
-              <div className="p-3">
-                <p className="text-[10px] text-muted-foreground">Modificador</p>
-                <p className="mt-1 font-mono text-xl font-bold tabular-nums">
-                  {verifiedCheck.result.expectedModifier > 0 ? "+" : ""}
-                  {verifiedCheck.result.expectedModifier}
-                </p>
-              </div>
-              <div className="p-3">
-                <p className="text-[10px] text-muted-foreground">
-                  {verifiedCheck.result.purpose === "attack"
-                    ? "CA objetivo"
-                    : "Clase de dificultad"}
-                </p>
-                <p className="mt-1 font-mono text-xl font-bold tabular-nums">
-                  {verifiedCheck.result.dc}
-                </p>
-              </div>
+              {verifiedCheck.result.purpose === "spell" &&
+              verifiedCheck.result.hit === undefined ? (
+                <>
+                  <div className="p-3">
+                    <p className="text-[10px] text-muted-foreground">
+                      Dados físicos
+                    </p>
+                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
+                      {verifiedCheck.result.dieResults.join(", ") || "—"}
+                    </p>
+                  </div>
+                  <div className="p-3">
+                    <p className="text-[10px] text-muted-foreground">
+                      Modificador
+                    </p>
+                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
+                      {verifiedCheck.result.expectedModifier > 0 ? "+" : ""}
+                      {verifiedCheck.result.expectedModifier}
+                    </p>
+                  </div>
+                  <div className="p-3">
+                    <p className="text-[10px] text-muted-foreground">
+                      {verifiedCheck.result.dc > 0
+                        ? "CD salvación"
+                        : "Efecto"}
+                    </p>
+                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
+                      {verifiedCheck.result.dc > 0
+                        ? verifiedCheck.result.dc
+                        : verifiedCheck.result.healingApplied !== undefined
+                          ? `+${verifiedCheck.result.healingApplied}`
+                          : verifiedCheck.result.declaredTotal}
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="p-3">
+                    <p className="text-[10px] text-muted-foreground">
+                      Dado{needsTwoDice ? " elegido" : " físico"}
+                    </p>
+                    <div className="mt-1 flex items-baseline gap-1.5">
+                      <span className="font-mono text-xl font-bold tabular-nums">
+                        {verifiedCheck.result.naturalRoll}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        d20
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-3">
+                    <p className="text-[10px] text-muted-foreground">
+                      Modificador
+                    </p>
+                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
+                      {verifiedCheck.result.expectedModifier > 0 ? "+" : ""}
+                      {verifiedCheck.result.expectedModifier}
+                    </p>
+                  </div>
+                  <div className="p-3">
+                    <p className="text-[10px] text-muted-foreground">
+                      {verifiedCheck.result.purpose === "attack"
+                        ? "CA objetivo"
+                        : "Clase de dificultad"}
+                    </p>
+                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
+                      {verifiedCheck.result.dc}
+                    </p>
+                  </div>
+                </>
+              )}
             </div>
             {verifiedCheck.result.breakdown &&
               verifiedCheck.result.breakdown.length > 0 && (
@@ -1015,20 +1227,35 @@ export function HybridCheckCard({
             <div>
               <h3 className="font-serif text-base font-semibold">Tu tirada</h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {needsTwoDice
-                  ? mode === "advantage"
-                    ? "Tirá 2d20 y el motor conservará el resultado mayor."
-                    : "Tirá 2d20 y el motor conservará el resultado menor."
-                  : "Tirá 1d20 en tu mesa e ingresá el resultado."}
+                {pendingSecondStep
+                  ? `Tirá ${autoRollSpec.label} de daño en tu mesa e ingresá los resultados brutos.`
+                  : purpose === "damage"
+                    ? `Tirá ${autoRollSpec.label} de daño en tu mesa e ingresá los resultados brutos.`
+                    : purpose === "short_rest"
+                      ? `Tirá ${autoRollSpec.label} de Golpe en tu mesa e ingresá los resultados.`
+                      : isSingleStepSpellEffect
+                        ? resolvedCoreSpell?.kind === "heal"
+                          ? `Tirá ${autoRollSpec.label} de curación en tu mesa e ingresá cada dado.`
+                          : `Tirá ${autoRollSpec.label} en tu mesa e ingresá los resultados brutos de cada dado.`
+                        : needsTwoDice
+                          ? mode === "advantage"
+                            ? "Tirá 2d20 y el motor conservará el resultado mayor."
+                            : "Tirá 2d20 y el motor conservará el resultado menor."
+                          : "Tirá 1d20 en tu mesa e ingresá el resultado."}
               </p>
             </div>
-            <span className="rounded-none border border-border bg-background px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
-              {mode === "normal"
-                ? "Tirada normal"
-                : mode === "advantage"
-                  ? "Con ventaja"
-                  : "Con desventaja"}
-            </span>
+            {!pendingSecondStep &&
+              !isSingleStepSpellEffect &&
+              purpose !== "damage" &&
+              purpose !== "short_rest" && (
+                <span className="rounded-none border border-border bg-background px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
+                  {mode === "normal"
+                    ? "Tirada normal"
+                    : mode === "advantage"
+                      ? "Con ventaja"
+                      : "Con desventaja"}
+                </span>
+              )}
           </div>
 
           {pendingSecondStep && (
@@ -1051,7 +1278,8 @@ export function HybridCheckCard({
 
           {pendingSecondStep ||
           purpose === "damage" ||
-          purpose === "short_rest" ? (
+          purpose === "short_rest" ||
+          isSingleStepSpellEffect ? (
             <label className="group flex min-w-0 flex-col gap-2 rounded-none border border-border bg-background/60 p-3 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]">
               <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                 <span>
@@ -1059,7 +1287,11 @@ export function HybridCheckCard({
                     ? `Dados de daño (${pendingSecondStep.damageExpression})`
                     : purpose === "short_rest"
                       ? "Dados de Golpe físicos"
-                      : `Dados de daño (${diceExpression ?? "físicos"})`}
+                      : isSingleStepSpellEffect
+                        ? resolvedCoreSpell?.kind === "heal"
+                          ? `Dados de curación (${spellEffectExpression ?? autoRollSpec.label})`
+                          : `Dados de efecto (${spellEffectExpression ?? autoRollSpec.label})`
+                        : `Dados de daño (${diceExpression ?? "físicos"})`}
                 </span>
                 <span className="font-mono text-[10px]">
                   Solo resultados de dados (ej. 6 o 4, 3)

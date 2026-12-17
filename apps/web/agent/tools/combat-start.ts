@@ -21,6 +21,28 @@ function slugifyAttackId(nameEs: string): string {
 }
 
 /**
+ * Parses creature speed text in meters (`9 m`, `7,5 m`) or feet (`30 pies`, `40 ft`)
+ * into integer feet, defaulting to 30 ft when unrecognized.
+ */
+export function parseSpeedFeet(speedTextEs: string): number {
+  const meterMatch = /\b(\d+(?:[.,]\d+)?)\s*m\b/i.exec(speedTextEs);
+  if (meterMatch) {
+    const meters = Number(meterMatch[1]!.replace(",", "."));
+    if (Number.isFinite(meters) && meters >= 0) {
+      return Math.round(meters / 1.5) * 5;
+    }
+  }
+  const feetMatch = /\b(\d+)\s*(?:ft|pies)\b/i.exec(speedTextEs);
+  if (feetMatch) {
+    const feet = Number(feetMatch[1]);
+    if (Number.isFinite(feet) && feet >= 0) {
+      return Math.trunc(feet);
+    }
+  }
+  return 30;
+}
+
+/**
  * El bestiario de campaña sale del AdventurePack activo (PACK-03): el pack es la
  * única fuente. Sin pack cargado se usa el built-in de Aguas Quietas, que también
  * es un pack, no una lista paralela.
@@ -100,8 +122,7 @@ export function createCombatStartTool(rt: DmToolRuntime) {
 
         const totalOfKind = totalsByCreature.get(group.creatureId) ?? 1;
         const dexMod = getAbilityModifier(statBlock.abilities.dex);
-        const speedMatch = /(\d+)/.exec(statBlock.speedTextEs);
-        const speed = speedMatch ? Number(speedMatch[1]) : 30;
+        const speed = parseSpeedFeet(statBlock.speedTextEs);
         const attacks = statBlock.attacks.map((atk, idx) => ({
           id: slugifyAttackId(atk.nameEs) || `ataque_${idx + 1}`,
           nameEs: atk.nameEs,
@@ -131,6 +152,7 @@ export function createCombatStartTool(rt: DmToolRuntime) {
             ac: statBlock.ac,
             speed,
             dexMod,
+            abilities: { ...statBlock.abilities },
             attacks,
             vulnerabilities: [...statBlock.vulnerabilities],
             immunities: [...statBlock.immunities],

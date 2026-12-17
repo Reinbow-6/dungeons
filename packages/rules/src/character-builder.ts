@@ -3,6 +3,7 @@ import { StandardWeaponIdSchema, weaponMasteryLabelEs, type StandardWeaponId } f
 import {
   computeCharacterAc,
   isStandardArmorId,
+  normalizeArmorId,
   STANDARD_ARMORS,
   STANDARD_SHOP_ITEMS,
   type StandardArmorId,
@@ -1261,7 +1262,7 @@ export function buildCustomCharacter(
 
   let equippedArmorId: StandardArmorId | null = null;
   if (armorIdRaw !== null) {
-    const normalizedArmor = armorIdRaw.trim().toLowerCase();
+    const normalizedArmor = normalizeArmorId(armorIdRaw);
     if (!isStandardArmorId(normalizedArmor) || normalizedArmor === 'shield') {
       return {
         ok: false,
@@ -1306,7 +1307,10 @@ export function buildCustomCharacter(
   const maxWeaponMasteries =
     input.classId === 'fighter'
       ? 3
-      : input.classId === 'barbarian' || input.classId === 'paladin'
+      : input.classId === 'barbarian' ||
+          input.classId === 'paladin' ||
+          input.classId === 'rogue' ||
+          input.classId === 'ranger'
         ? 2
         : 0;
   let weaponMasteries: StandardWeaponId[] | undefined;
@@ -1328,13 +1332,18 @@ export function buildCustomCharacter(
     }
     weaponMasteries = uniqueMasteries;
   } else if (maxWeaponMasteries > 0) {
+    const defaultFallbacksByClass: Partial<
+      Record<CharacterClassId, readonly StandardWeaponId[]>
+    > = {
+      fighter: ['handaxe', 'shortbow', 'longsword'],
+      barbarian: ['handaxe', 'greataxe'],
+      paladin: ['shortsword', 'mace'],
+      rogue: ['dagger', 'shortsword'],
+      ranger: ['shortsword', 'shortbow'],
+    };
     const defaults: StandardWeaponId[] = [
       weaponId,
-      ...(input.classId === 'fighter'
-        ? (['handaxe', 'shortbow', 'longsword'] as const)
-        : input.classId === 'barbarian'
-          ? (['handaxe', 'greataxe'] as const)
-          : (['shortsword', 'mace'] as const)),
+      ...(defaultFallbacksByClass[input.classId] ?? []),
     ];
     weaponMasteries = Array.from(new Set(defaults)).slice(0, maxWeaponMasteries);
   }
@@ -1401,12 +1410,12 @@ export function buildCustomCharacter(
   );
 
   const baseClassSpells = classSpec.spellcastingAbility
-    ? input.knownSpells && input.knownSpells.length > 0
-      ? input.knownSpells.map((s) => s.trim().toLowerCase())
-      : [
-          ...kit.defaultSpells,
-          ...(divineOrder === 'thaumaturge' ? ['thaumaturgy'] : []),
-        ]
+    ? [
+        ...(input.knownSpells && input.knownSpells.length > 0
+          ? input.knownSpells.map((s) => s.trim().toLowerCase())
+          : kit.defaultSpells),
+        ...(divineOrder === 'thaumaturge' ? ['thaumaturgy'] : []),
+      ]
     : [];
   const racialSpells: string[] = [
     ...(input.speciesId === 'elf' || input.speciesId === 'high_elf'

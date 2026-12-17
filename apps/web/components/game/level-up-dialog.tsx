@@ -17,7 +17,7 @@ import {
   type CharacterClassId,
   type SrdFeatId,
 } from "@dungeons/rules";
-import { listSpells, spellDisplayName } from "@dungeons/srd";
+import { getSpell, listSpells, spellDisplayName } from "@dungeons/srd";
 import {
   ArrowUpCircleIcon,
   BookOpenIcon,
@@ -49,6 +49,8 @@ export interface LevelUpDialogProps {
   onOpenChange: (open: boolean) => void;
   character: Character | null;
   busy?: boolean;
+  canUseMilestone?: boolean;
+  inline?: boolean;
   onConfirm: (payload: LevelUpConfirmPayload) => Promise<void>;
 }
 
@@ -85,7 +87,7 @@ function formatMod(mod: number): string {
   return mod >= 0 ? `+${mod}` : `${mod}`;
 }
 
-function getLearnableSpells(params: {
+export function getLearnableSpells(params: {
   classId: CharacterClassId;
   maxSlotLevel: number;
   alreadyKnown: readonly string[];
@@ -116,6 +118,8 @@ function getLearnableSpells(params: {
 
   for (const core of Object.values(CORE_SPELLS_521)) {
     if (seen.has(core.id) || knownSet.has(core.id.toLowerCase())) continue;
+    const srdEntry = getSpell(core.id);
+    if (!srdEntry || !srdEntry.classes.includes(params.classId)) continue;
     if (core.level === 0 && !params.includeCantrips) continue;
     if (
       core.level > 0 &&
@@ -171,9 +175,37 @@ export function LevelUpDialog({
   onOpenChange,
   character,
   busy = false,
+  canUseMilestone = true,
+  inline = false,
   onConfirm,
 }: LevelUpDialogProps) {
   if (!character) return null;
+
+  const content = (
+    <LevelUpContent
+      key={`${character.id}:${character.level}`}
+      character={character}
+      busy={busy}
+      canUseMilestone={canUseMilestone}
+      inline={inline}
+      onClose={() => onOpenChange(false)}
+      onConfirm={onConfirm}
+    />
+  );
+
+  if (inline) {
+    if (!open) return null;
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="level-up-dialog-title"
+        className="flex flex-col rounded-none border border-border bg-background text-xs text-foreground"
+      >
+        {content}
+      </div>
+    );
+  }
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -185,13 +217,7 @@ export function LevelUpDialog({
           aria-labelledby="level-up-dialog-title"
           className="fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[min(95vw,52rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-background text-xs text-foreground shadow-2xl outline-none transition-all duration-200 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0"
         >
-          <LevelUpContent
-            key={`${character.id}:${character.level}`}
-            character={character}
-            busy={busy}
-            onClose={() => onOpenChange(false)}
-            onConfirm={onConfirm}
-          />
+          {content}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -201,11 +227,15 @@ export function LevelUpDialog({
 function LevelUpContent({
   character,
   busy,
+  canUseMilestone,
+  inline,
   onClose,
   onConfirm,
 }: {
   character: Character;
   busy: boolean;
+  canUseMilestone: boolean;
+  inline: boolean;
   onClose: () => void;
   onConfirm: (payload: LevelUpConfirmPayload) => Promise<void>;
 }) {
@@ -384,7 +414,7 @@ function LevelUpContent({
           selectedFeatId && !existingFeatureIds.has(selectedFeatId),
         ));
 
-  const xpRequirementMet = hasEnoughXp || milestone;
+  const xpRequirementMet = hasEnoughXp || (canUseMilestone && milestone);
   const canConfirm = !isMaxLevel && xpRequirementMet && asiValid;
 
   const xpPercent =
@@ -460,7 +490,9 @@ function LevelUpContent({
       const payload: LevelUpConfirmPayload = {
         actorId: character.id,
         hpMethod,
-        ...(milestone && !hasEnoughXp ? { milestone: true } : {}),
+        ...(canUseMilestone && milestone && !hasEnoughXp
+          ? { milestone: true }
+          : {}),
       };
 
       if (isAsiLevel) {
@@ -510,33 +542,64 @@ function LevelUpContent({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <ArrowUpCircleIcon className="size-4 text-primary" />
-            <Dialog.Title
-              id="level-up-dialog-title"
-              className="font-serif text-base font-semibold tracking-tight text-foreground"
-            >
-              Subir de nivel · {character.name}
-            </Dialog.Title>
+            {inline ? (
+              <h2
+                id="level-up-dialog-title"
+                className="font-serif text-base font-semibold tracking-tight text-foreground"
+              >
+                Subir de nivel · {character.name}
+              </h2>
+            ) : (
+              <Dialog.Title
+                id="level-up-dialog-title"
+                className="font-serif text-base font-semibold tracking-tight text-foreground"
+              >
+                Subir de nivel · {character.name}
+              </Dialog.Title>
+            )}
           </div>
-          <Dialog.Description className="mt-0.5 text-[11px] text-muted-foreground">
-            {character.className} ({character.species}) ·{" "}
-            {isMaxLevel
-              ? "Nivel máximo alcanzado (20)"
-              : `Nivel ${currentLevel} → Nivel ${targetLevel}`}
-          </Dialog.Description>
+          {inline ? (
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {character.className} ({character.species}) ·{" "}
+              {isMaxLevel
+                ? "Nivel máximo alcanzado (20)"
+                : `Nivel ${currentLevel} → Nivel ${targetLevel}`}
+            </p>
+          ) : (
+            <Dialog.Description className="mt-0.5 text-[11px] text-muted-foreground">
+              {character.className} ({character.species}) ·{" "}
+              {isMaxLevel
+                ? "Nivel máximo alcanzado (20)"
+                : `Nivel ${currentLevel} → Nivel ${targetLevel}`}
+            </Dialog.Description>
+          )}
         </div>
-        <Dialog.Close
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Cerrar subida de nivel"
-              className="rounded-none border border-border/70 text-muted-foreground hover:text-foreground"
-            >
-              <XIcon className="size-4" />
-            </Button>
-          }
-        />
+        {inline ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Cerrar subida de nivel"
+            onClick={onClose}
+            className="rounded-none border border-border/70 text-muted-foreground hover:text-foreground"
+          >
+            <XIcon className="size-4" />
+          </Button>
+        ) : (
+          <Dialog.Close
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Cerrar subida de nivel"
+                className="rounded-none border border-border/70 text-muted-foreground hover:text-foreground"
+              >
+                <XIcon className="size-4" />
+              </Button>
+            }
+          />
+        )}
       </div>
 
       {/* Body */}
@@ -574,15 +637,17 @@ function LevelUpContent({
                   </strong>{" "}
                   PX para el umbral oficial de Nivel {targetLevel}.
                 </span>
-                <label className="flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={milestone}
-                    onChange={(e) => setMilestone(e.target.checked)}
-                    className="size-3.5 rounded-none accent-primary"
-                  />
-                  <span>Subir por Hito (Milestone)</span>
-                </label>
+                {canUseMilestone && (
+                  <label className="flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={milestone}
+                      onChange={(e) => setMilestone(e.target.checked)}
+                      className="size-3.5 rounded-none accent-primary"
+                    />
+                    <span>Subir por Hito (Milestone)</span>
+                  </label>
+                )}
               </div>
             )}
           </section>
@@ -1019,19 +1084,32 @@ function LevelUpContent({
 
       {/* Footer */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card/85 px-5 py-3">
-        <Dialog.Close
-          render={
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="rounded-none"
-              disabled={busy || submitting}
-            >
-              Cancelar
-            </Button>
-          }
-        />
+        {inline ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="rounded-none"
+            disabled={busy || submitting}
+            onClick={onClose}
+          >
+            Cancelar
+          </Button>
+        ) : (
+          <Dialog.Close
+            render={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none"
+                disabled={busy || submitting}
+              >
+                Cancelar
+              </Button>
+            }
+          />
+        )}
 
         <Button
           type="button"

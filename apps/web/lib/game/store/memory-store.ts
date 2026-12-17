@@ -54,25 +54,42 @@ import {
   type CreateCampaignInput,
   type GameStore,
   type JoinRoomResult,
+  type LibraryOwnerRef,
   type LoadedCampaign,
   type MemoryFactCategory,
   type PaginatedCampaignList,
+  type RoomJoinRequestMutationResult,
+  type RoomJoinRequestRecord,
   type RoomMutationResult,
   type RoomQueueEntry,
   type RoomQueueMutationResult,
   type RoomState,
   type RoomSyncSnapshot,
   type SaveMemoryFactInput,
+  type SavedCharacterItem,
   type SessionSummaryItem,
   type StoreRollbackResult,
   type StoredMemoryFact,
   type StoredMessage,
 } from "./types"
 
+interface InMemoryPackRecord {
+  ownerGuestId: string
+  ownerUserId: string | null
+  pack: AdventurePack
+  updatedAt: string
+}
+
+interface InMemorySavedCharacterRecord extends SavedCharacterItem {
+  ownerGuestId: string
+  ownerUserId: string | null
+}
+
 interface InMemoryCampaignRecord {
   ownerGuestId: string
   members: RawMemberRow[]
   queue: RawQueueRow[]
+  joinRequests: RoomJoinRequestRecord[]
   roomCode: string | null
   roomChannelSecret: string | null
   roomPaused: boolean
@@ -110,50 +127,165 @@ interface InMemoryCampaignRecord {
  */
 export class InMemoryGameStore implements GameStore {
   private campaigns = new Map<string, InMemoryCampaignRecord>()
-  private packs = new Map<
-    string,
-    Map<string, { pack: AdventurePack; updatedAt: string }>
-  >()
+  private packs = new Map<string, InMemoryPackRecord>()
+  private savedCharacters = new Map<string, InMemorySavedCharacterRecord>()
+
+  private matchesLibraryOwner(
+    row: { ownerGuestId: string; ownerUserId: string | null },
+    owner: LibraryOwnerRef
+  ): boolean {
+    if (owner.userId && row.ownerUserId === owner.userId) return true
+    return row.ownerGuestId === owner.guestId
+  }
 
   async upsertAdventurePack(
     guestId: string,
-    pack: AdventurePack
+    pack: AdventurePack,
+    ownerUserId?: string | null
   ): Promise<AdventurePackSummary> {
-    let userPacks = this.packs.get(guestId)
-    if (!userPacks) {
-      userPacks = new Map()
-      this.packs.set(guestId, userPacks)
-    }
     const updatedAt = new Date().toISOString()
-    userPacks.set(pack.id, { pack, updatedAt })
+    const normalizedUserId = ownerUserId ?? null
+    const existingEntry = Array.from(this.packs.entries()).find(
+      ([, rec]) =>
+        rec.pack.id === pack.id &&
+        this.matchesLibraryOwner(rec, { guestId, userId: normalizedUserId })
+    )
+    const key = existingEntry?.[0] ?? `${guestId}:${pack.id}`
+    this.packs.set(key, {
+      ownerGuestId: existingEntry?.[1].ownerGuestId ?? guestId,
+      ownerUserId: normalizedUserId ?? existingEntry?.[1].ownerUserId ?? null,
+      pack,
+      updatedAt,
+    })
     return summarizeAdventurePack(pack, { builtin: false, updatedAt })
   }
 
-  async listAdventurePacks(guestId: string): Promise<AdventurePackSummary[]> {
-    const userPacks = this.packs.get(guestId)
-    const custom = userPacks
-      ? Array.from(userPacks.values())
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-          .map(({ pack, updatedAt }) =>
-            summarizeAdventurePack(pack, { builtin: false, updatedAt })
-          )
-      : []
+  async listAdventurePacks(
+    guestId: string,
+    ownerUserId?: string | null
+  ): Promise<AdventurePackSummary[]> {
+    const owner: LibraryOwnerRef = { guestId, userId: ownerUserId ?? null }
+    const bySlug = new Map<string, InMemoryPackRecord>()
+    for (const rec of this.packs.values()) {
+      if (!this.matchesLibraryOwner(rec, owner)) continue
+      const prev = bySlug.get(rec.pack.id)
+      if (!prev || rec.updatedAt > prev.updatedAt) {
+        bySlug.set(rec.pack.id, rec)
+      }
+    }
+    const custom = Array.from(bySlug.values())
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map(({ pack, updatedAt }) =>
+        summarizeAdventurePack(pack, { builtin: false, updatedAt })
+      )
     return [...listBuiltinAdventurePackSummaries(), ...custom]
   }
 
   async getAdventurePack(
     id: string,
-    guestId: string
+    guestId: string,
+    ownerUserId?: string | null
   ): Promise<AdventurePack | null> {
     const builtin = getBuiltinAdventurePack(id)
     if (builtin) return builtin
-    return this.packs.get(guestId)?.get(id)?.pack ?? null
+    const owner: LibraryOwnerRef = { guestId, userId: ownerUserId ?? null }
+    for (const rec of this.packs.values()) {
+      if (rec.pack.id === id && this.matchesLibraryOwner(rec, owner)) {
+        return rec.pack
+      }
+    }
+    return null
   }
 
-  async deleteAdventurePack(slug: string, guestId: string): Promise<boolean> {
-    const userPacks = this.packs.get(guestId)
-    if (!userPacks) return false
-    return userPacks.delete(slug)
+  async deleteAdventurePack(
+    slug: string,
+    guestId: string,
+    ownerUserId?: string | null
+  ): Promise<boolean> {
+    const owner: LibraryOwnerRef = { guestId, userId: ownerUserId ?? null }
+    let deleted = false
+    for (const [key, rec] of this.packs.entries()) {
+      if (rec.pack.id === slug && this.matchesLibraryOwner(rec, owner)) {
+        this.packs.delete(key)
+        deleted = true
+      }
+    }
+    return deleted
+  }
+
+  private toSavedCharacterItem(
+    rec: InMemorySavedCharacterRecord
+  ): SavedCharacterItem {
+    return {
+      id: rec.id,
+      name: rec.name,
+      classId: rec.classId,
+      className: rec.className,
+      ...(rec.speciesId ? { speciesId: rec.speciesId } : {}),
+      species: rec.species,
+      level: rec.level,
+      hpMax: rec.hpMax,
+      ac: rec.ac,
+      sheet: structuredClone(rec.sheet),
+      createdAt: rec.createdAt,
+      updatedAt: rec.updatedAt,
+    }
+  }
+
+  async listSavedCharacters(
+    owner: LibraryOwnerRef
+  ): Promise<SavedCharacterItem[]> {
+    return Array.from(this.savedCharacters.values())
+      .filter((rec) => this.matchesLibraryOwner(rec, owner))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((rec) => this.toSavedCharacterItem(rec))
+  }
+
+  async getSavedCharacter(
+    id: string,
+    owner: LibraryOwnerRef
+  ): Promise<SavedCharacterItem | null> {
+    const rec = this.savedCharacters.get(id)
+    if (!rec || !this.matchesLibraryOwner(rec, owner)) return null
+    return this.toSavedCharacterItem(rec)
+  }
+
+  async upsertSavedCharacter(
+    owner: LibraryOwnerRef,
+    input: { id?: string; sheet: Character }
+  ): Promise<SavedCharacterItem> {
+    const nowIso = new Date().toISOString()
+    const existing = input.id ? this.savedCharacters.get(input.id) : undefined
+    const canUpdate = existing && this.matchesLibraryOwner(existing, owner)
+    const id = canUpdate ? existing.id : randomUUID()
+    const sheet = structuredClone(input.sheet)
+    const rec: InMemorySavedCharacterRecord = {
+      id,
+      ownerGuestId: canUpdate ? existing.ownerGuestId : owner.guestId,
+      ownerUserId: (owner.userId ?? (canUpdate ? existing.ownerUserId : null)) || null,
+      name: sheet.name,
+      classId: sheet.classId ?? "fighter",
+      className: sheet.className,
+      ...(sheet.speciesId ? { speciesId: sheet.speciesId } : {}),
+      species: sheet.species,
+      level: sheet.level,
+      hpMax: sheet.hp.max,
+      ac: sheet.ac,
+      sheet,
+      createdAt: canUpdate ? existing.createdAt : nowIso,
+      updatedAt: nowIso,
+    }
+    this.savedCharacters.set(id, rec)
+    return this.toSavedCharacterItem(rec)
+  }
+
+  async deleteSavedCharacter(
+    id: string,
+    owner: LibraryOwnerRef
+  ): Promise<boolean> {
+    const rec = this.savedCharacters.get(id)
+    if (!rec || !this.matchesLibraryOwner(rec, owner)) return false
+    return this.savedCharacters.delete(id)
   }
 
   private hasAccess(record: InMemoryCampaignRecord, guestId: string): boolean {
@@ -176,7 +308,8 @@ export class InMemoryGameStore implements GameStore {
     const requestedAdventureId = input.adventureId?.trim() || "aguas-quietas"
     const resolvedPack = await this.getAdventurePack(
       requestedAdventureId,
-      input.guestId
+      input.guestId,
+      input.ownerUserId
     )
     if (!resolvedPack && input.adventureId?.trim()) {
       throw new Error(`ADVENTURE_PACK_NOT_FOUND:${requestedAdventureId}`)
@@ -214,6 +347,7 @@ export class InMemoryGameStore implements GameStore {
         },
       ],
       queue: [],
+      joinRequests: [],
       roomCode: null,
       roomChannelSecret: null,
       roomPaused: false,
@@ -414,6 +548,7 @@ export class InMemoryGameStore implements GameStore {
         turnLockExpiresAtMs: found.turnLockExpiresAtMs,
         members: found.members,
         queue: found.queue,
+        joinRequests: found.joinRequests,
       }),
     }
   }
@@ -829,6 +964,7 @@ export class InMemoryGameStore implements GameStore {
       turnLockExpiresAtMs: record.turnLockExpiresAtMs,
       members: record.members,
       queue: record.queue,
+      joinRequests: record.joinRequests,
     })
   }
 
@@ -882,6 +1018,11 @@ export class InMemoryGameStore implements GameStore {
     found.roomCode = null
     found.roomChannelSecret = null
     found.roomPaused = false
+    found.members = found.members.filter(
+      (m) => m.role === "owner" || m.guestId === ownerGuestId
+    )
+    found.queue = []
+    found.joinRequests = found.joinRequests.filter((r) => r.status !== "pending")
     found.stateVersion += 1
     found.updatedAt = new Date().toISOString()
     return this.buildRecordRoom(found, ownerGuestId)
@@ -1141,6 +1282,9 @@ export class InMemoryGameStore implements GameStore {
 
     found.members = found.members.filter((m) => m.id !== target.id)
     found.queue = found.queue.filter((q) => q.guestId !== target.guestId)
+    found.joinRequests = found.joinRequests.filter(
+      (r) => !(r.guestId === target.guestId && r.status === "pending")
+    )
     if (isHost && target.guestId !== guestId) {
       found.roomChannelSecret = generateRoomChannelSecret()
       if (found.roomCode) {
@@ -1150,6 +1294,166 @@ export class InMemoryGameStore implements GameStore {
     found.stateVersion += 1
     found.updatedAt = new Date().toISOString()
 
+    return { ok: true, room: this.buildRecordRoom(found, guestId) }
+  }
+
+  async createRoomJoinRequest(
+    campaignId: string,
+    guestId: string,
+    input: {
+      userId?: string | null
+      displayName?: string
+      savedCharacterId?: string | null
+      character: Character
+    }
+  ): Promise<RoomJoinRequestMutationResult> {
+    const found = this.campaigns.get(campaignId)
+    if (!found || !this.hasAccess(found, guestId)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Sala no encontrada para esta sesión.",
+      }
+    }
+
+    const nowIso = new Date().toISOString()
+    const cleanName = input.displayName?.trim().slice(0, 40) || null
+    const snapshot = structuredClone(input.character)
+    const existingPending = found.joinRequests.find(
+      (r) => r.guestId === guestId && r.status === "pending"
+    )
+
+    let savedReq: RoomJoinRequestRecord
+    if (existingPending) {
+      existingPending.userId = input.userId ?? existingPending.userId
+      existingPending.displayName = cleanName ?? existingPending.displayName
+      existingPending.savedCharacterId = input.savedCharacterId ?? null
+      existingPending.characterSnapshot = snapshot
+      existingPending.createdAt = nowIso
+      savedReq = existingPending
+    } else {
+      savedReq = {
+        id: randomUUID(),
+        campaignId,
+        guestId,
+        userId: input.userId ?? null,
+        displayName: cleanName,
+        savedCharacterId: input.savedCharacterId ?? null,
+        characterSnapshot: snapshot,
+        status: "pending",
+        note: null,
+        createdAt: nowIso,
+        resolvedAt: null,
+      }
+      found.joinRequests.push(savedReq)
+    }
+
+    found.stateVersion += 1
+    found.updatedAt = nowIso
+    return {
+      ok: true,
+      request: { ...savedReq, characterSnapshot: structuredClone(savedReq.characterSnapshot) },
+      room: this.buildRecordRoom(found, guestId),
+    }
+  }
+
+  async getRoomJoinRequest(
+    campaignId: string,
+    requestId: string
+  ): Promise<RoomJoinRequestRecord | null> {
+    const found = this.campaigns.get(campaignId)
+    if (!found) return null
+    const req = found.joinRequests.find((r) => r.id === requestId)
+    return req
+      ? { ...req, characterSnapshot: structuredClone(req.characterSnapshot) }
+      : null
+  }
+
+  async resolveRoomJoinRequest(
+    campaignId: string,
+    ownerGuestId: string,
+    requestId: string,
+    decision: { status: "approved" | "rejected"; note?: string }
+  ): Promise<RoomMutationResult> {
+    const found = this.campaigns.get(campaignId)
+    if (!found || !this.hasAccess(found, ownerGuestId)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Campaña no encontrada.",
+      }
+    }
+    if (found.ownerGuestId !== ownerGuestId) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs: "Solo el anfitrión puede resolver solicitudes de ingreso.",
+      }
+    }
+    const target = found.joinRequests.find((r) => r.id === requestId)
+    if (!target) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Solicitud no encontrada.",
+      }
+    }
+    if (target.status !== "pending") {
+      return {
+        ok: false,
+        code: "INVALID_ACTION",
+        messageEs: "La solicitud ya fue resuelta anteriormente.",
+      }
+    }
+
+    const nowIso = new Date().toISOString()
+    target.status = decision.status
+    target.note = decision.note?.trim().slice(0, 160) || null
+    target.resolvedAt = nowIso
+    found.stateVersion += 1
+    found.updatedAt = nowIso
+    return { ok: true, room: this.buildRecordRoom(found, ownerGuestId) }
+  }
+
+  async cancelRoomJoinRequest(
+    campaignId: string,
+    guestId: string,
+    requestId: string
+  ): Promise<RoomMutationResult> {
+    const found = this.campaigns.get(campaignId)
+    if (!found || !this.hasAccess(found, guestId)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Sala no encontrada.",
+      }
+    }
+    const idx = found.joinRequests.findIndex((r) => r.id === requestId)
+    if (idx < 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        messageEs: "Solicitud no encontrada.",
+      }
+    }
+    const target = found.joinRequests[idx]!
+    if (target.guestId !== guestId) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        messageEs: "Solo podés cancelar tu propia solicitud.",
+      }
+    }
+    if (target.status !== "pending") {
+      return {
+        ok: false,
+        code: "INVALID_ACTION",
+        messageEs: "Solo se pueden cancelar solicitudes pendientes.",
+      }
+    }
+    found.joinRequests.splice(idx, 1)
+    found.stateVersion += 1
+    found.updatedAt = new Date().toISOString()
     return { ok: true, room: this.buildRecordRoom(found, guestId) }
   }
 

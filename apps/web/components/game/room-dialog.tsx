@@ -3,6 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog"
 import type { Character } from "@dungeons/rules"
 import {
+  AlertTriangleIcon,
   CheckIcon,
   CopyIcon,
   CrownIcon,
@@ -10,8 +11,10 @@ import {
   LogOutIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
+  UploadIcon,
   UserCheckIcon,
   UserMinusIcon,
+  UserPlusIcon,
   UsersIcon,
   WifiIcon,
   XIcon,
@@ -20,6 +23,8 @@ import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
+import { readJsonFile } from "@/lib/game/browser-files"
+import { parseImportedCharacter } from "@/lib/game/character-exchange"
 import {
   DEFAULT_ROOM_SETTINGS,
   formatRoomCodeInput,
@@ -27,6 +32,7 @@ import {
   type RoomSettings,
   type RoomState,
 } from "@/lib/game/permissions"
+import type { SavedCharacterItem } from "@/lib/game/store/types"
 import { cn } from "@/lib/utils"
 
 export function RoomManageDialog({
@@ -44,6 +50,11 @@ export function RoomManageDialog({
   onKickMember,
   onLeaveRoom,
   onRemoveQueuedEntry,
+  savedCharacters = [],
+  onCreateJoinRequest,
+  onCancelJoinRequest,
+  onApproveJoinRequest,
+  onRejectJoinRequest,
   availableModels = [],
   currentModelId,
   currentReasoningEffort,
@@ -68,6 +79,15 @@ export function RoomManageDialog({
   onKickMember: (memberId: string) => Promise<void>
   onLeaveRoom: () => Promise<void>
   onRemoveQueuedEntry?: (entryId: string) => Promise<void>
+  savedCharacters?: readonly SavedCharacterItem[]
+  onCreateJoinRequest?: (payload: {
+    savedCharacterId?: string
+    character?: unknown
+    displayName?: string
+  }) => Promise<{ ok: boolean; errorEs?: string }>
+  onCancelJoinRequest?: (requestId: string) => Promise<void>
+  onApproveJoinRequest?: (requestId: string) => Promise<void>
+  onRejectJoinRequest?: (requestId: string, note?: string) => Promise<void>
   availableModels?: Array<{ id: string; label: string }>
   currentModelId?: string
   currentReasoningEffort?: string
@@ -80,6 +100,15 @@ export function RoomManageDialog({
   const [copiedKind, setCopiedKind] = React.useState<"code" | "link" | null>(
     null
   )
+  const [rejectNotes, setRejectNotes] = React.useState<Record<string, string>>(
+    {}
+  )
+  const [selectedRequestCharId, setSelectedRequestCharId] =
+    React.useState<string>("")
+  const [importedReqChar, setImportedReqChar] =
+    React.useState<Character | null>(null)
+  const [reqFeedback, setReqFeedback] = React.useState<string | null>(null)
+  const reqFileRef = React.useRef<HTMLInputElement | null>(null)
 
   const isHost = isCampaignHost(room)
   const partyList = Object.values(characters)
@@ -144,6 +173,43 @@ export function RoomManageDialog({
   }
 
   const shareHostModelEnabled = Boolean(room?.settings?.shareHostModel)
+  const joinRequests = room?.joinRequests ?? []
+  const pendingHostRequests = isHost
+    ? joinRequests.filter((r) => r.status === "pending")
+    : []
+  const myRequest = !isHost ? (joinRequests.find((r) => r.isMine) ?? null) : null
+  const avgPartyLevel =
+    partyList.length > 0
+      ? Math.round(
+          (partyList.reduce((acc, ch) => acc + ch.level, 0) /
+            partyList.length) *
+            10
+        ) / 10
+      : 1
+
+  async function handleImportRequestFile(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    setReqFeedback(null)
+    const parsedFile = await readJsonFile(file)
+    if (!parsedFile.ok) {
+      playSound("notification.warning")
+      setReqFeedback(parsedFile.errorEs)
+      return
+    }
+    const parsedChar = parseImportedCharacter(parsedFile.data)
+    if (!parsedChar.ok) {
+      playSound("notification.warning")
+      setReqFeedback(parsedChar.messageEs)
+      return
+    }
+    playSound("notification.success")
+    setImportedReqChar(parsedChar.character)
+    setSelectedRequestCharId("")
+  }
 
   return (
     <Dialog.Root
@@ -488,6 +554,246 @@ export function RoomManageDialog({
               )}
             </section>
 
+            {/* Solicitudes de ingreso con personaje propio */}
+            {isHost && pendingHostRequests.length > 0 && (
+              <section className="flex flex-col gap-2 rounded-none border border-primary/40 bg-primary/[0.04] p-3">
+                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-primary uppercase">
+                  Solicitudes de ingreso ({pendingHostRequests.length})
+                </span>
+                <div className="flex flex-col divide-y divide-border border border-border bg-card">
+                  {pendingHostRequests.map((req) => {
+                    const summary = req.characterSummary
+                    const levelMismatch =
+                      Math.abs(summary.level - avgPartyLevel) >= 1
+                    return (
+                      <div
+                        key={req.id}
+                        className="flex flex-col gap-2 px-3 py-2.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-serif text-sm font-semibold text-foreground">
+                                {summary.name}
+                              </span>
+                              <span className="rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                                Nv. {summary.level}
+                              </span>
+                              {levelMismatch && (
+                                <span
+                                  title={`El nivel promedio de la mesa es ${avgPartyLevel}`}
+                                  className="inline-flex items-center gap-1 rounded-none border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-300"
+                                >
+                                  <AlertTriangleIcon className="size-2.5" />
+                                  Mesa Nv. {avgPartyLevel}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                              {summary.className} · PG {summary.hpCurrent}/
+                              {summary.hpMax} · CA {summary.ac} ·{" "}
+                              {summary.knownSpellsCount} conj. ·{" "}
+                              {summary.inventoryCount} ítems
+                            </p>
+                            <p className="mt-0.5 text-[10.5px] text-muted-foreground">
+                              Solicitante:{" "}
+                              <span className="font-medium text-foreground">
+                                {req.displayName || "Jugador invitado"}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={160}
+                            value={rejectNotes[req.id] ?? ""}
+                            onChange={(e) =>
+                              setRejectNotes((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Motivo opcional si rechazás…"
+                            className="h-7 min-w-[140px] flex-1 rounded-none border border-border bg-background px-2 text-[11px]"
+                          />
+                          {onRejectJoinRequest && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={Boolean(busyAction)}
+                              className="rounded-none border-destructive/40 text-destructive hover:bg-destructive/10"
+                              onClick={() =>
+                                void runBusy(`reject:${req.id}`, () =>
+                                  onRejectJoinRequest(
+                                    req.id,
+                                    rejectNotes[req.id]
+                                  )
+                                )
+                              }
+                            >
+                              {busyAction === `reject:${req.id}`
+                                ? "Rechazando…"
+                                : "Rechazar"}
+                            </Button>
+                          )}
+                          {onApproveJoinRequest && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={Boolean(busyAction)}
+                              className="rounded-none"
+                              onClick={() =>
+                                void runBusy(`approve:${req.id}`, () =>
+                                  onApproveJoinRequest(req.id)
+                                )
+                              }
+                            >
+                              <UserPlusIcon className="size-3" />
+                              <span>
+                                {busyAction === `approve:${req.id}`
+                                  ? "Incorporando…"
+                                  : "Aprobar e incorporar"}
+                              </span>
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Estado o envío de solicitud para invitado sin personaje */}
+            {!isHost && !room?.myActorId && onCreateJoinRequest && (
+              <section className="flex flex-col gap-2 rounded-none border border-border bg-background/60 p-3">
+                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                  Entrar con tu personaje propio
+                </span>
+
+                {myRequest?.status === "pending" ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-primary/40 bg-primary/[0.06] px-2.5 py-2">
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground">
+                        Solicitud pendiente: {myRequest.characterSummary.name}{" "}
+                        (Nv. {myRequest.characterSummary.level}{" "}
+                        {myRequest.characterSummary.className})
+                      </p>
+                      <p className="text-[10.5px] text-muted-foreground">
+                        Esperando aprobación del anfitrión.
+                      </p>
+                    </div>
+                    {onCancelJoinRequest && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={Boolean(busyAction)}
+                        className="rounded-none"
+                        onClick={() =>
+                          void runBusy(`cancel-req:${myRequest.id}`, () =>
+                            onCancelJoinRequest(myRequest.id)
+                          )
+                        }
+                      >
+                        Cancelar solicitud
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {myRequest?.status === "rejected" && (
+                      <p className="rounded-none border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                        Tu solicitud con {myRequest.characterSummary.name} fue
+                        rechazada
+                        {myRequest.note ? `: ${myRequest.note}` : "."}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={selectedRequestCharId}
+                        onChange={(e) => {
+                          setSelectedRequestCharId(e.target.value)
+                          if (e.target.value) setImportedReqChar(null)
+                          setReqFeedback(null)
+                        }}
+                        className="h-8 min-w-[180px] flex-1 rounded-none border border-border bg-background px-2 text-[11px]"
+                      >
+                        <option value="">
+                          {savedCharacters.length > 0
+                            ? "Elegí un personaje de tu biblioteca…"
+                            : "No hay personajes en tu biblioteca"}
+                        </option>
+                        {savedCharacters.map((ch) => (
+                          <option key={ch.id} value={ch.id}>
+                            {ch.name} — {ch.className} Nv. {ch.level}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        ref={reqFileRef}
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={(e) => void handleImportRequestFile(e)}
+                      />
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        className="h-8 rounded-none"
+                        onClick={() => reqFileRef.current?.click()}
+                      >
+                        <UploadIcon className="size-3" />
+                        <span>Importar JSON</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={
+                          Boolean(busyAction) ||
+                          (!selectedRequestCharId && !importedReqChar)
+                        }
+                        className="h-8 rounded-none"
+                        onClick={() =>
+                          void runBusy("send-join-req", async () => {
+                            const res = await onCreateJoinRequest(
+                              selectedRequestCharId
+                                ? { savedCharacterId: selectedRequestCharId }
+                                : { character: importedReqChar }
+                            )
+                            if (res.ok) {
+                              setSelectedRequestCharId("")
+                              setImportedReqChar(null)
+                              setReqFeedback(null)
+                            } else if (res.errorEs) {
+                              setReqFeedback(res.errorEs)
+                            }
+                          })
+                        }
+                      >
+                        Enviar solicitud
+                      </Button>
+                    </div>
+                    {importedReqChar && (
+                      <p className="text-[10.5px] text-primary">
+                        Listo para enviar: {importedReqChar.name} (
+                        {importedReqChar.className} Nv. {importedReqChar.level})
+                      </p>
+                    )}
+                    {reqFeedback && (
+                      <p className="text-[10.5px] text-destructive">
+                        {reqFeedback}
+                      </p>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+
             {/* Asientos / Personajes */}
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
@@ -813,23 +1119,53 @@ export function JoinRoomDialog({
   open,
   onClose,
   initialCode = "",
+  savedCharacters = [],
   onJoin,
 }: {
   open: boolean
   onClose: () => void
   initialCode?: string
+  savedCharacters?: readonly SavedCharacterItem[]
   onJoin: (
     roomCode: string,
-    displayName?: string
+    displayName?: string,
+    characterAttach?: { savedCharacterId?: string; character?: unknown }
   ) => Promise<{ ok: boolean; errorEs?: string }>
 }) {
   const { playSound } = useSensoryUI()
   const [codeDraft, setCodeDraft] = React.useState<string | null>(null)
   const [displayName, setDisplayName] = React.useState("")
+  const [selectedSavedId, setSelectedSavedId] = React.useState("")
+  const [importedChar, setImportedChar] = React.useState<Character | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null)
 
   const code = codeDraft ?? formatRoomCodeInput(initialCode)
+
+  async function handleJoinCharacterFile(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    setErrorMsg(null)
+    const parsedFile = await readJsonFile(file)
+    if (!parsedFile.ok) {
+      playSound("notification.warning")
+      setErrorMsg(parsedFile.errorEs)
+      return
+    }
+    const parsedChar = parseImportedCharacter(parsedFile.data)
+    if (!parsedChar.ok) {
+      playSound("notification.warning")
+      setErrorMsg(parsedChar.messageEs)
+      return
+    }
+    playSound("notification.success")
+    setImportedChar(parsedChar.character)
+    setSelectedSavedId("")
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -844,11 +1180,22 @@ export function JoinRoomDialog({
     setSubmitting(true)
     setErrorMsg(null)
     try {
-      const res = await onJoin(formatted, displayName.trim() || undefined)
+      const attach = selectedSavedId
+        ? { savedCharacterId: selectedSavedId }
+        : importedChar
+          ? { character: importedChar }
+          : undefined
+      const res = await onJoin(
+        formatted,
+        displayName.trim() || undefined,
+        attach
+      )
       if (res.ok) {
         playSound("notification.success")
         setCodeDraft("")
         setDisplayName("")
+        setSelectedSavedId("")
+        setImportedChar(null)
         onClose()
       } else {
         playSound("notification.warning")
@@ -944,6 +1291,67 @@ export function JoinRoomDialog({
                 placeholder="Ej. Sofía"
                 className="h-9 w-full rounded-none border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground/55 focus:border-primary focus:outline-none"
               />
+            </div>
+
+            <div className="flex flex-col gap-1.5 border-t border-border/70 pt-2.5">
+              <label
+                htmlFor="join-room-character-select"
+                className="font-mono text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase"
+              >
+                Solicitar entrar con tu personaje (opcional)
+              </label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  id="join-room-character-select"
+                  value={selectedSavedId}
+                  onChange={(e) => {
+                    setSelectedSavedId(e.target.value)
+                    if (e.target.value) setImportedChar(null)
+                    setErrorMsg(null)
+                  }}
+                  className="h-8 min-w-0 flex-1 rounded-none border border-border bg-background px-2 text-[11px] text-foreground"
+                >
+                  <option value="">Elegir personaje libre de la mesa</option>
+                  {savedCharacters.map((ch) => (
+                    <option key={ch.id} value={ch.id}>
+                      {ch.name} — {ch.className} Nv. {ch.level}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => void handleJoinCharacterFile(e)}
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="h-8 shrink-0 rounded-none"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Importar personaje desde JSON"
+                >
+                  <UploadIcon className="size-3" />
+                  <span>JSON</span>
+                </Button>
+              </div>
+              {importedChar && (
+                <div className="flex items-center justify-between gap-2 rounded-none border border-primary/40 bg-primary/[0.06] px-2 py-1 text-[10.5px] text-primary">
+                  <span className="truncate">
+                    Adjunto: {importedChar.name} ({importedChar.className} Nv.{" "}
+                    {importedChar.level})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setImportedChar(null)}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    Quitar
+                  </button>
+                </div>
+              )}
             </div>
 
             {errorMsg && (

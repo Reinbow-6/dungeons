@@ -78,6 +78,13 @@
       "when": 1796595600000,
       "tag": "0010_fk_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797400000000,
+      "tag": "0011_library_and_room_join_requests",
+      "breakpoints": true
     }
   ]
 }

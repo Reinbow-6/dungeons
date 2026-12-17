@@ -346,8 +346,13 @@ function upsertEffectList(
   list: readonly ActiveEffect[] | undefined,
   nextEffect: ActiveEffect,
 ): ActiveEffect[] {
+  const nextSource = nextEffect.sourceActorId ?? null;
   const base = (list ?? []).filter(
-    (ef) => ef.id !== nextEffect.id && ef.slug !== nextEffect.slug,
+    (ef) =>
+      !(
+        ef.id === nextEffect.id ||
+        (ef.slug === nextEffect.slug && (ef.sourceActorId ?? null) === nextSource)
+      ),
   );
   return [...base.map(cloneEffect), cloneEffect(nextEffect)];
 }
@@ -899,7 +904,13 @@ export function applyDelta(
   }
 
   if (nextNpcs) {
-    const unlockedScenes = Object.keys(delta.cluesUnlocked ?? {});
+    const unlockedIds = new Set(delta.cluesUnlocked ?? []);
+    const unlockedScenes =
+      unlockedIds.size > 0
+        ? Object.values(state.scenes)
+            .filter((s) => s.clues.some((c) => unlockedIds.has(c.id)))
+            .map((s) => s.id)
+        : [];
     for (const [id, npc] of Object.entries(nextNpcs)) {
       const inCurrentOrUnlockedScene =
         npc.sceneIds.includes(nextSceneId) ||

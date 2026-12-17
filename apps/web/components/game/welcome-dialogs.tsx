@@ -40,7 +40,31 @@ const HOW_TO_PLAY_STEPS = [
   },
 ] as const;
 
-const CHANGELOG_ENTRIES = [
+export const CHANGELOG_ENTRIES = [
+  {
+    tag: "Modo Manual",
+    title: "Tiradas físicas y conjuros más fieles a tu mesa",
+    summary:
+      "Se corrigió un error donde las tiradas secundarias podían quedar fijas en 1. Los conjuros de curación o salvación ahora toman tus dados sin pedir un d20 innecesario, y Bendición aplica correctamente en ataques con conjuro.",
+  },
+  {
+    tag: "Combate",
+    title: "Velocidad, iniciativa y tablero táctico reales",
+    summary:
+      "Se corrigió un error en la velocidad inicial de los enemigos y en el orden tras tirar iniciativa manual en la primera ronda. Ahora el tablero muestra la CA y la velocidad efectivas reales de cada combatiente.",
+  },
+  {
+    tag: "Personaje",
+    title: "Conjuros de clase, maestrías y tienda completa",
+    summary:
+      "Se corrigió un error que mostraba conjuros de otras clases al subir de nivel. Además, se sumaron las armaduras faltantes en la tienda (filtrando armas sin soporte) y Pícaro y Explorador ya reciben sus maestrías en nivel 1.",
+  },
+  {
+    tag: "Motor",
+    title: "Whale y Dice v2 con DeepSeek V4.1 Flash (1214) y salas",
+    summary:
+      "Se actualizaron Whale y Dice v2 a DeepSeek V4.1 Flash (1214), y se corrigieron la pausa durante el combate, la expulsión limpia al cerrar sala y las penalizaciones de sigilo o velocidad por armadura.",
+  },
   {
     tag: "Nuevo",
     title: "Inicio guiado multipaso y menú unificado",

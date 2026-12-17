@@ -2,7 +2,9 @@ import { MAX_LOCAL_PARTY_SIZE } from "@dungeons/rules";
 import { z } from "zod";
 
 import { resolveGuestSessionFromRequest } from "@/lib/auth/guest-session";
+import { resolveLibraryOwner } from "@/lib/auth/library-owner";
 import { resolveRequestAccess } from "@/lib/auth/whitelist";
+import { resolveCharacterSource } from "@/lib/game/character-exchange";
 import { serializeCampaignPayload } from "@/lib/game/operations";
 import {
   CHARACTER_PRESETS,
@@ -156,6 +158,26 @@ const PartyMemberBodySchema = z.union([
         !Array.isArray(obj.custom),
       "Personaje personalizado inválido.",
     ),
+  z
+    .object({
+      savedCharacterId: z.string().trim().min(1).max(64),
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      character: z.unknown(),
+      playerName: z.string().trim().max(40).optional(),
+    })
+    .strict()
+    .refine(
+      (obj) =>
+        obj.character !== undefined &&
+        obj.character !== null &&
+        typeof obj.character === "object" &&
+        !Array.isArray(obj.character),
+      "Personaje importado inválido.",
+    ),
 ]);
 
 const CreateCampaignBodySchema = z.object({
@@ -169,9 +191,9 @@ const CreateCampaignBodySchema = z.object({
 });
 
 export async function POST(req: Request) {
-  let guest;
+  let owner;
   try {
-    guest = resolveGuestSessionFromRequest(req);
+    owner = await resolveLibraryOwner(req);
   } catch (err) {
     return serverErrorResponse({
       route: "/api/game/campaigns",
@@ -181,6 +203,7 @@ export async function POST(req: Request) {
       errorCode: "SESSION_ERROR",
     });
   }
+  const guest = owner;
 
   let body: unknown = {};
   try {
@@ -216,6 +239,7 @@ export async function POST(req: Request) {
     }
   }
 
+  const store = getDefaultGameStore();
   let normalizedParty: PartyMemberSpec[] | undefined;
   if (parsed.data.party) {
     const uniqueActorIds = new Set<string>();
@@ -238,7 +262,7 @@ export async function POST(req: Request) {
           presetId: member.presetId,
           ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
         });
-      } else {
+      } else if ("custom" in member) {
         const resolved = resolveCustomPartyMember(
           member.custom,
           parsed.data.mode,
@@ -270,17 +294,41 @@ export async function POST(req: Request) {
           custom: resolved.custom,
           ...(resolved.playerName ? { playerName: resolved.playerName } : {}),
         });
+      } else {
+        const resolvedChar = await resolveCharacterSource({
+          store,
+          owner: guest,
+          savedCharacterId:
+            "savedCharacterId" in member ? member.savedCharacterId : undefined,
+          rawCharacter: "character" in member ? member.character : undefined,
+        });
+        if (!resolvedChar.ok) {
+          return jsonWithGuestCookie(
+            {
+              error: resolvedChar.messageEs,
+              messageEs: resolvedChar.messageEs,
+              code: resolvedChar.code,
+            },
+            resolvedChar.status,
+            guest.setCookieHeader,
+          );
+        }
+        const cleanPlayer = member.playerName?.trim().slice(0, 40);
+        normalizedParty.push({
+          character: resolvedChar.character,
+          ...(cleanPlayer ? { playerName: cleanPlayer } : {}),
+        });
       }
     }
   }
 
   const guestIdHash = hashGuestId(guest.guestId);
   try {
-    const store = getDefaultGameStore();
     if (parsed.data.adventureId) {
       const resolvedPack = await store.getAdventurePack(
         parsed.data.adventureId,
         guest.guestId,
+        guest.userId,
       );
       if (!resolvedPack) {
         return jsonWithGuestCookie(
@@ -296,6 +344,7 @@ export async function POST(req: Request) {
 
     const created = await store.createCampaign({
       guestId: guest.guestId,
+      ownerUserId: guest.userId,
       adventureId: parsed.data.adventureId,
       presetId: parsed.data.presetId,
       party: normalizedParty,

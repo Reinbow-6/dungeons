@@ -20,10 +20,14 @@ export type StandardArmorId =
   | 'padded'
   | 'leather'
   | 'studded-leather'
+  | 'hide'
   | 'chain-shirt'
   | 'scale-mail'
   | 'breastplate'
+  | 'half-plate'
+  | 'ring-mail'
   | 'chain-mail'
+  | 'splint'
   | 'plate'
   | 'shield';
 
@@ -72,6 +76,16 @@ export const STANDARD_ARMORS: Record<StandardArmorId, ArmorSpec> = {
     minStr: null,
     goldPrice: 45,
   },
+  hide: {
+    id: 'hide',
+    nameEs: 'Pieles',
+    category: 'medium',
+    baseAc: 12,
+    maxDexBonus: 2,
+    stealthDisadvantage: false,
+    minStr: null,
+    goldPrice: 10,
+  },
   'chain-shirt': {
     id: 'chain-shirt',
     nameEs: 'Camisote de mallas',
@@ -102,6 +116,26 @@ export const STANDARD_ARMORS: Record<StandardArmorId, ArmorSpec> = {
     minStr: null,
     goldPrice: 400,
   },
+  'half-plate': {
+    id: 'half-plate',
+    nameEs: 'Media armadura',
+    category: 'medium',
+    baseAc: 15,
+    maxDexBonus: 2,
+    stealthDisadvantage: true,
+    minStr: null,
+    goldPrice: 750,
+  },
+  'ring-mail': {
+    id: 'ring-mail',
+    nameEs: 'Cota de anillas',
+    category: 'heavy',
+    baseAc: 14,
+    maxDexBonus: 0,
+    stealthDisadvantage: true,
+    minStr: null,
+    goldPrice: 30,
+  },
   'chain-mail': {
     id: 'chain-mail',
     nameEs: 'Cota de mallas',
@@ -111,6 +145,16 @@ export const STANDARD_ARMORS: Record<StandardArmorId, ArmorSpec> = {
     stealthDisadvantage: true,
     minStr: 13,
     goldPrice: 75,
+  },
+  splint: {
+    id: 'splint',
+    nameEs: 'Armadura de bandas',
+    category: 'heavy',
+    baseAc: 17,
+    maxDexBonus: 0,
+    minStr: 15,
+    stealthDisadvantage: true,
+    goldPrice: 200,
   },
   plate: {
     id: 'plate',
@@ -133,6 +177,21 @@ export const STANDARD_ARMORS: Record<StandardArmorId, ArmorSpec> = {
     goldPrice: 10,
   },
 };
+
+const ARMOR_ID_ALIASES: Record<string, StandardArmorId> = {
+  'padded-armor': 'padded',
+  'leather-armor': 'leather',
+  'studded-leather-armor': 'studded-leather',
+  'hide-armor': 'hide',
+  'half-plate-armor': 'half-plate',
+  'splint-armor': 'splint',
+  'plate-armor': 'plate',
+};
+
+export function normalizeArmorId(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  return ARMOR_ID_ALIASES[normalized] ?? normalized;
+}
 
 export function isStandardArmorId(value: string): value is StandardArmorId {
   return Object.prototype.hasOwnProperty.call(STANDARD_ARMORS, value);
@@ -299,6 +358,13 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
     goldPrice: STANDARD_ARMORS['studded-leather'].goldPrice,
     descriptionEs: 'Armadura ligera: CA 12 + mod. DES.',
   },
+  hide: {
+    id: 'hide',
+    nameEs: STANDARD_ARMORS.hide.nameEs,
+    category: 'armor',
+    goldPrice: STANDARD_ARMORS.hide.goldPrice,
+    descriptionEs: 'Armadura media: CA 12 + mod. DES (máx. +2).',
+  },
   'chain-shirt': {
     id: 'chain-shirt',
     nameEs: STANDARD_ARMORS['chain-shirt'].nameEs,
@@ -320,12 +386,33 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
     goldPrice: STANDARD_ARMORS.breastplate.goldPrice,
     descriptionEs: 'Armadura media: CA 14 + mod. DES (máx. +2).',
   },
+  'half-plate': {
+    id: 'half-plate',
+    nameEs: STANDARD_ARMORS['half-plate'].nameEs,
+    category: 'armor',
+    goldPrice: STANDARD_ARMORS['half-plate'].goldPrice,
+    descriptionEs: 'Armadura media: CA 15 + mod. DES (máx. +2, desventaja en Sigilo).',
+  },
+  'ring-mail': {
+    id: 'ring-mail',
+    nameEs: STANDARD_ARMORS['ring-mail'].nameEs,
+    category: 'armor',
+    goldPrice: STANDARD_ARMORS['ring-mail'].goldPrice,
+    descriptionEs: 'Armadura pesada: CA 14 fija (desventaja en Sigilo).',
+  },
   'chain-mail': {
     id: 'chain-mail',
     nameEs: STANDARD_ARMORS['chain-mail'].nameEs,
     category: 'armor',
     goldPrice: STANDARD_ARMORS['chain-mail'].goldPrice,
     descriptionEs: 'Armadura pesada: CA 16 fija (requiere FUE 13, desventaja en Sigilo).',
+  },
+  splint: {
+    id: 'splint',
+    nameEs: STANDARD_ARMORS.splint.nameEs,
+    category: 'armor',
+    goldPrice: STANDARD_ARMORS.splint.goldPrice,
+    descriptionEs: 'Armadura pesada: CA 17 fija (requiere FUE 15, desventaja en Sigilo).',
   },
   plate: {
     id: 'plate',
@@ -443,7 +530,8 @@ export const STANDARD_SHOP_ITEMS: Record<string, ShopItemSpec> = {
 };
 
 export function getShopItemSpec(itemId: string): ShopItemSpec | undefined {
-  return STANDARD_SHOP_ITEMS[itemId.trim().toLowerCase()];
+  const raw = itemId.trim().toLowerCase();
+  return STANDARD_SHOP_ITEMS[raw] ?? STANDARD_SHOP_ITEMS[normalizeArmorId(raw)];
 }
 
 export function listStandardShopItems(): ShopItemSpec[] {
@@ -457,19 +545,18 @@ export function resolveEquippedArmorId(
   character: Pick<Character, 'inventory' | 'equippedArmorId'>,
 ): StandardArmorId | null {
   if (character.equippedArmorId !== undefined) {
-    if (
-      character.equippedArmorId !== null &&
-      isStandardArmorId(character.equippedArmorId) &&
-      character.equippedArmorId !== 'shield'
-    ) {
-      return character.equippedArmorId;
+    if (character.equippedArmorId !== null) {
+      const normalized = normalizeArmorId(character.equippedArmorId);
+      if (isStandardArmorId(normalized) && normalized !== 'shield') {
+        return normalized;
+      }
     }
     return null;
   }
 
   for (const item of character.inventory) {
     if (item.quantity <= 0 || item.equipped !== true) continue;
-    const normalized = item.itemId.trim().toLowerCase();
+    const normalized = normalizeArmorId(item.itemId);
     if (isStandardArmorId(normalized) && normalized !== 'shield') {
       return normalized;
     }
@@ -929,11 +1016,13 @@ export function resolveTrade(
     };
   }
 
-  const normalizedItemId = input.itemId.trim().toLowerCase();
+  const rawItemId = input.itemId.trim().toLowerCase();
+  const normalizedItemId = normalizeArmorId(rawItemId);
   const shopItem = getShopItemSpec(normalizedItemId);
-  const existingItem = actor.inventory.find(
-    (item) => item.itemId.trim().toLowerCase() === normalizedItemId,
-  );
+  const existingItem = actor.inventory.find((item) => {
+    const id = item.itemId.trim().toLowerCase();
+    return id === rawItemId || normalizeArmorId(id) === normalizedItemId;
+  });
   const targetInventoryId = existingItem?.itemId ?? normalizedItemId;
 
   let unitPriceGold: number;
@@ -1171,10 +1260,15 @@ export function resolveEquipItem(
     };
   }
 
-  const normalizedId = input.itemId.trim().toLowerCase();
-  const targetItem = actor.inventory.find(
-    (item) => item.itemId.trim().toLowerCase() === normalizedId && item.quantity > 0,
-  );
+  const rawId = input.itemId.trim().toLowerCase();
+  const normalizedId = normalizeArmorId(rawId);
+  const targetItem = actor.inventory.find((item) => {
+    const id = item.itemId.trim().toLowerCase();
+    return (
+      (id === rawId || normalizeArmorId(id) === normalizedId) &&
+      item.quantity > 0
+    );
+  });
   if (!targetItem) {
     return {
       ok: false,
@@ -1208,7 +1302,7 @@ export function resolveEquipItem(
         }
         if (currentArmorId && currentArmorId !== normalizedId) {
           const prevItem = actor.inventory.find(
-            (i) => i.itemId.trim().toLowerCase() === currentArmorId,
+            (i) => normalizeArmorId(i.itemId) === currentArmorId,
           );
           if (prevItem) {
             inventoryDelta.push({
