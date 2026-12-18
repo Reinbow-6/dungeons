@@ -208,13 +208,18 @@ describe('Narrative Engine (Block C)', () => {
       expect(afterTransition.eventsSinceLastTransition).toBe(0);
       expect(afterTransition.stagnationWarningEs).toBeNull();
 
-      // Final crossing scene maps to Act IV and suppresses stagnation once completed
+      // Act IV maps to actNumber 4; epilogue scene suppresses stagnation once completed
       const act4 = computeMacroStoryArc(
         { ...initial, sceneId: 'escena_08_otra_orilla' },
         stagnantEvents,
       );
       expect(act4.actNumber).toBe(4);
-      expect(act4.stagnationWarningEs).toBeNull();
+      const epilogue = computeMacroStoryArc(
+        { ...initial, sceneId: 'escena_11_epilogo_vado' },
+        stagnantEvents,
+      );
+      expect(epilogue.actNumber).toBe(4);
+      expect(epilogue.stagnationWarningEs).toBeNull();
     });
   });
 

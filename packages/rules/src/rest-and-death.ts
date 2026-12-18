@@ -3,7 +3,7 @@ import {
   consumeCombatActionEconomy,
   validateCombatActionEconomy,
 } from './combat.js';
-import { collectRestPurge } from './effects.js';
+import { collectRestPurge, isHealingBlockedByEffects } from './effects.js';
 import {
   applyDelta,
   cloneCombatState,
@@ -1051,6 +1051,7 @@ export type HealErrorCode =
   | 'INVALID_DICE_EXPRESSION'
   | 'WRONG_MODE'
   | 'DIE_OUT_OF_RANGE'
+  | 'HEALING_BLOCKED'
   | ActionEconomyErrorCode;
 
 export type ResolveHealResult =
@@ -1170,6 +1171,18 @@ export function resolveHeal(
       ok: false,
       code: 'ALREADY_DEAD',
       messageEs: `${target.name} ya murió (3 fallos de salvación contra la muerte) y no puede ser curado ni estabilizado por medios ordinarios.`,
+    };
+  }
+
+  // SRD 5.2.1 *Chill Touch*: mientras esté activo el objetivo no puede recuperar PG.
+  if (
+    input.source !== 'medicine_stabilize' &&
+    isHealingBlockedByEffects(target.activeEffects)
+  ) {
+    return {
+      ok: false,
+      code: 'HEALING_BLOCKED',
+      messageEs: `${target.name} no puede recuperar PG mientras tenga un efecto que bloquee la curación (p. ej. Toque helado).`,
     };
   }
 

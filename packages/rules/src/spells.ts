@@ -8,7 +8,9 @@ import {
   buildRollTags,
   buildSpellActiveEffect,
   collectConcentrationPurge,
+  collectSleepBreakOnDamage,
   getEffectiveAc,
+  isHealingBlockedByEffects,
   resolveModifiers,
 } from './effects.js';
 import {
@@ -80,6 +82,14 @@ export interface CoreSpellSpec {
   addsSpellMod?: boolean;
   /** Flat healing/HP bonus (e.g. Aid +5). */
   flatBonus?: number;
+  /** SRD 5.2.1 *Aid*: suma `flatBonus` (+5 por espacio extra) a PG máximos y actuales. */
+  flatBonusRaisesHpMax?: boolean;
+  /** Máximo de objetivos elegidos (p. ej. Auxilio: hasta 3 criaturas). */
+  maxTargets?: number;
+  /** SRD 5.2.1 *Eldritch Blast*: 1 rayo base; 2/3/4 rayos a Nv. 5/11/17, cada uno con ataque propio. */
+  beamPerTier?: boolean;
+  /** SRD 5.2.1 *Divine Smite*: Acción Adicional inmediatamente después de impactar cuerpo a cuerpo. */
+  requiresMeleeHit?: boolean;
   damageType?: string;
   appliedConditionOnFail?: Condition5e;
   cantripScales?: boolean;
@@ -170,9 +180,10 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     attackType: 'ranged',
     concentration: false,
     baseDice: '1d10',
+    beamPerTier: true,
     damageType: 'force',
-    cantripScales: true,
-    summaryEs: 'Rayo de energía arcana de fuerza a distancia (1d10 fuerza).',
+    summaryEs:
+      'Rayo de energía arcana de fuerza a distancia (1d10 fuerza; 2/3/4 rayos a Nv. 5/11/17, cada uno con su propio ataque).',
   },
   prestidigitation: {
     id: 'prestidigitation',
@@ -398,6 +409,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     level: 1,
     kind: 'auto_hit',
     castingAction: 'bonus_action',
+    requiresMeleeHit: true,
     concentration: false,
     baseDice: '2d8',
     upcastDicePerLevel: '1d8',
@@ -446,7 +458,10 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     kind: 'heal',
     concentration: false,
     flatBonus: 5,
-    summaryEs: 'Aumenta los PG actuales en 5 (+5 por nivel de espacio superior).',
+    flatBonusRaisesHpMax: true,
+    maxTargets: 3,
+    summaryEs:
+      'Hasta 3 criaturas: +5 a PG máximos y actuales (+5 por nivel de espacio superior; dura 8 horas).',
   },
 };
 
@@ -545,8 +560,32 @@ export const SpellFallbackMetaSchema = z.object({
   damageType: z.string().nullable().optional(),
   damageDice: z.string().nullable().optional(),
   saveAbility: AbilitySchema.optional(),
+  /**
+   * SRD 5.2.1: daño a la mitad en salvación exitosa. Debe venir explícito
+   * (el motor ya no lo deriva de `level >= 1`).
+   */
+  halfOnSave: z.boolean().optional(),
   ritual: z.boolean().optional(),
 });
+
+/** Cantidad de rayos de *Eldritch Blast* según el nivel del lanzador (SRD 5.2.1). */
+function cantripBeamCount(casterLevel: number): number {
+  if (casterLevel >= 17) return 4;
+  if (casterLevel >= 11) return 3;
+  if (casterLevel >= 5) return 2;
+  return 1;
+}
+
+/**
+ * SRD 5.2.1 *Sleep*: las criaturas que no duermen (elfos) superan la salvación
+ * automáticamente. La inmunidad a la condición Agotamiento no está modelada en
+ * el motor (recorte declarado, RUL-03).
+ */
+function isNonSleeperSpecies(character: Character): boolean {
+  const id = character.speciesId;
+  if (id === 'elf' || id === 'wood_elf' || id === 'high_elf') return true;
+  return /\belfo?s?\b/i.test(character.species);
+}
 
 export const ResolveCastSpellInputSchema = z
   .object({
@@ -555,13 +594,15 @@ export const ResolveCastSpellInputSchema = z
     spellId: z.string().min(1),
     slotLevel: z.number().int().min(0).max(9).optional(),
     targetId: z.string().min(1).optional(),
+    /** Varios objetivos elegidos (solo conjuros con `maxTargets > 1`, p. ej. Auxilio: hasta 3). */
+    targetIds: z.array(z.string().min(1)).min(1).max(3).optional(),
     actionCost: CombatActionCostSchema.optional(),
     asRitual: z.boolean().optional(),
     mode: RollModeSchema.optional(),
     reason: z.string().trim().max(500).optional(),
     declared: z
       .object({
-        attackDieResults: z.array(z.number().int().min(1).max(20)).min(1).max(2).optional(),
+        attackDieResults: z.array(z.number().int().min(1).max(20)).min(1).max(8).optional(),
         effectDieResults: z.array(z.number().int().min(1).max(100)).min(1).optional(),
         deferEffect: z.boolean().optional(),
       })
@@ -591,6 +632,8 @@ export type CastSpellErrorCode =
   | 'CANNOT_CAST_RITUAL'
   | 'WRONG_MODE'
   | 'DIE_OUT_OF_RANGE'
+  | 'UNSUPPORTED_SPELL_METADATA'
+  | 'SMITE_REQUIRES_MELEE_HIT'
   | ActionEconomyErrorCode;
 
 export type ResolveCastSpellResult =
@@ -616,6 +659,14 @@ export type ResolveCastSpellResult =
         isCritical: boolean;
         effectiveMode: RollMode;
       };
+      /** Ataques separados por rayo (Eldritch Blast Nv. 5+); `attackRoll` refleja el primero. */
+      beamAttacks?: Array<{
+        rolls: number[];
+        naturalRoll: number;
+        total: number;
+        hit: boolean;
+        isCritical: boolean;
+      }>;
       savingThrow?: {
         ability: Ability;
         dc: number;
@@ -634,6 +685,17 @@ export type ResolveCastSpellResult =
       healingRolls?: number[];
       healingDiceUsed?: string;
       healingApplied?: number;
+      /** SRD 5.2.1 *Chill Touch*: el objetivo no puede recuperar PG. */
+      healingBlocked?: boolean;
+      /** SRD 5.2.1 *Aid*: resultado por objetivo (PG máx. y actuales). */
+      aidApplied?: Array<{
+        targetId: string;
+        targetName: string;
+        hpMaxBefore: number;
+        hpMaxAfter: number;
+        hpBefore: number;
+        hpAfter: number;
+      }>;
       effectPending?: boolean;
       targetHpBefore?: number;
       targetHpAfter?: number;
@@ -650,11 +712,19 @@ export type ResolveCastSpellResult =
       messageEs: string;
     };
 
+type SpellSpecLookup =
+  | { ok: true; spec: CoreSpellSpec }
+  | {
+      ok: false;
+      code: 'UNKNOWN_SPELL' | 'UNSUPPORTED_SPELL_METADATA';
+      messageEs: string;
+    };
+
 function resolveSpellSpec(
   spellId: string,
   slotLevel: number | undefined,
   fallback?: z.infer<typeof SpellFallbackMetaSchema>,
-): CoreSpellSpec | null {
+): SpellSpecLookup {
   const normalized = spellId
     .trim()
     .normalize('NFD')
@@ -662,7 +732,7 @@ function resolveSpellSpec(
     .toLowerCase()
     .replace(/\s+/g, '-');
   const core = CORE_SPELLS_521[normalized];
-  if (core) return core;
+  if (core) return { ok: true, spec: core };
 
   const normalizedSpace = normalized.replace(/-/g, ' ');
   for (const spec of Object.values(CORE_SPELLS_521)) {
@@ -673,19 +743,40 @@ function resolveSpellSpec(
       .replace(/[^a-z0-9]+/g, ' ')
       .trim();
     if (normEs === normalizedSpace) {
-      return spec;
+      return { ok: true, spec };
     }
   }
 
-  if (!fallback) return null;
+  if (!fallback) {
+    return {
+      ok: false,
+      code: 'UNKNOWN_SPELL',
+      messageEs: `No se reconoce el conjuro "${spellId}". Consultá primero lookup_rules o revisá los conjuros conocidos del personaje.`,
+    };
+  }
 
+  // Política estricta RUL-03: fuera de CORE_SPELLS_521 solo se resuelve con
+  // metadatos explícitos. Nunca se adivina la salvación ni la mitad de daño.
+  const hasDamage = Boolean(fallback.damageDice);
   let kind: SpellResolutionKind = 'utility';
   if (fallback.attackType) {
     kind = 'attack';
   } else if (fallback.saveAbility) {
     kind = 'save';
-  } else if (fallback.damageDice) {
-    kind = 'save';
+  } else if (hasDamage) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_SPELL_METADATA',
+      messageEs: `«${fallback.nameEs}» tiene dados de daño en los metadatos SRD pero no declara si se resuelve por ataque o por salvación (y de qué aptitud). El motor no adivina: agregalo a CORE_SPELLS_521 o pasá metadatos explícitos.`,
+    };
+  }
+
+  if (kind === 'save' && hasDamage && fallback.halfOnSave === undefined) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_SPELL_METADATA',
+      messageEs: `«${fallback.nameEs}» no declara si el daño se reduce a la mitad con una salvación exitosa. El motor ya no lo deriva del nivel del conjuro: pasá halfOnSave explícito.`,
+    };
   }
 
   const castingAction: CombatActionCost = fallback.castingTime
@@ -697,20 +788,23 @@ function resolveSpellSpec(
     : 'action';
 
   return {
-    id: fallback.id,
-    nameEs: fallback.nameEs,
-    level: fallback.level,
-    kind,
-    castingAction,
-    concentration: fallback.concentration,
-    attackType: fallback.attackType ?? undefined,
-    saveAbility: fallback.saveAbility ?? (kind === 'save' ? 'dex' : undefined),
-    halfOnSave: fallback.level >= 1,
-    baseDice: fallback.damageDice ?? undefined,
-    damageType: fallback.damageType ?? undefined,
-    cantripScales: fallback.level === 0,
-    ritual: fallback.ritual,
-    summaryEs: `Conjuro SRD 5.2.1 (${fallback.nameEs}, nivel ${slotLevel ?? fallback.level}).`,
+    ok: true,
+    spec: {
+      id: fallback.id,
+      nameEs: fallback.nameEs,
+      level: fallback.level,
+      kind,
+      castingAction,
+      concentration: fallback.concentration,
+      attackType: fallback.attackType ?? undefined,
+      saveAbility: fallback.saveAbility,
+      halfOnSave: fallback.halfOnSave === true,
+      baseDice: fallback.damageDice ?? undefined,
+      damageType: fallback.damageType ?? undefined,
+      cantripScales: fallback.level === 0,
+      ritual: fallback.ritual,
+      summaryEs: `Conjuro SRD 5.2.1 (${fallback.nameEs}, nivel ${slotLevel ?? fallback.level}).`,
+    },
   };
 }
 
@@ -764,18 +858,19 @@ export function resolveCastSpell(
     };
   }
 
-  const spec = resolveSpellSpec(
+  const specLookup = resolveSpellSpec(
     input.spellId,
     input.slotLevel,
     input.spellMetaFallback,
   );
-  if (!spec) {
+  if (!specLookup.ok) {
     return {
       ok: false,
-      code: 'UNKNOWN_SPELL',
-      messageEs: `No se reconoce el conjuro "${input.spellId}". Consultá primero lookup_rules o revisá los conjuros conocidos del personaje.`,
+      code: specLookup.code,
+      messageEs: specLookup.messageEs,
     };
   }
+  const spec = specLookup.spec;
 
   if (
     caster.knownSpells &&
@@ -901,8 +996,42 @@ export function resolveCastSpell(
   }
 
   // Resolve target (character or combatant)
-  const resolvedTargetId =
-    input.targetId ?? (spec.kind === 'heal' ? caster.id : undefined);
+  const requestedTargetIds: string[] = input.targetIds
+    ? input.targetIds
+    : input.targetId
+      ? [input.targetId]
+      : [];
+  if (input.targetIds && input.targetId) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `Indicá targetId o targetIds para ${spec.nameEs}, no ambos.`,
+    };
+  }
+  if (input.targetIds && (spec.maxTargets ?? 1) < 2) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `${spec.nameEs} admite un solo objetivo: usá targetId en lugar de targetIds.`,
+    };
+  }
+  if (new Set(requestedTargetIds).size !== requestedTargetIds.length) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `Los objetivos de ${spec.nameEs} no pueden repetirse.`,
+    };
+  }
+  if (requestedTargetIds.length > (spec.maxTargets ?? 1)) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `${spec.nameEs} admite hasta ${spec.maxTargets} objetivos (recibió ${requestedTargetIds.length}).`,
+    };
+  }
+  const resolvedTargetId = spec.flatBonusRaisesHpMax
+    ? (requestedTargetIds[0] ?? caster.id)
+    : (requestedTargetIds[0] ?? (spec.kind === 'heal' ? caster.id : undefined));
   let targetChar: Character | undefined;
   let targetCombatantIdx = -1;
 
@@ -951,6 +1080,91 @@ export function resolveCastSpell(
       ? activeCombat.combatants[targetCombatantIdx]
       : undefined;
   const targetName = targetChar?.name ?? targetCombatant?.name;
+
+  // SRD 5.2.1 *Aid*: hasta 3 criaturas elegidas (targetIds o targetId; default lanzador).
+  let aidTargets:
+    | Array<{
+        targetId: string;
+        targetName: string;
+        char?: Character;
+        combatantIdx: number;
+      }>
+    | undefined;
+  if (spec.flatBonusRaisesHpMax) {
+    const ids = requestedTargetIds.length > 0 ? requestedTargetIds : [caster.id];
+    aidTargets = [];
+    for (const tid of ids) {
+      const ch = state.characters[tid];
+      const combIdx = activeCombat
+        ? activeCombat.combatants.findIndex(
+            (c) => c.id === tid || c.actorId === tid,
+          )
+        : -1;
+      let resolvedChar = ch;
+      if (!resolvedChar && activeCombat && combIdx >= 0) {
+        const comb = activeCombat.combatants[combIdx];
+        if (comb?.actorId && state.characters[comb.actorId]) {
+          resolvedChar = state.characters[comb.actorId];
+        }
+      }
+      if (!resolvedChar && combIdx < 0) {
+        return {
+          ok: false,
+          code: 'UNKNOWN_TARGET',
+          messageEs: `El objetivo "${tid}" no existe en la escena ni en el combate activo.`,
+        };
+      }
+      if (resolvedChar && isCharacterDead(resolvedChar)) {
+        return {
+          ok: false,
+          code: 'ALREADY_DEAD',
+          messageEs: `${resolvedChar.name} ya murió (3 fallos de salvación contra la muerte); ${spec.nameEs} no puede revivir a los muertos.`,
+        };
+      }
+      const comb =
+        activeCombat && combIdx >= 0
+          ? activeCombat.combatants[combIdx]
+          : undefined;
+      aidTargets.push({
+        targetId: resolvedChar?.id ?? comb?.id ?? tid,
+        targetName: resolvedChar?.name ?? comb?.name ?? tid,
+        char: resolvedChar,
+        combatantIdx: combIdx,
+      });
+    }
+  }
+
+  // SRD 5.2.1 *Divine Smite*: Acción Adicional inmediatamente después de impactar
+  // con un arma cuerpo a cuerpo o un golpe desarmado (mismo objetivo, mismo turno).
+  let smiteConsumesMeleeHit = false;
+  if (spec.requiresMeleeHit) {
+    if (!activeCombat || casterCombatantIdx < 0) {
+      return {
+        ok: false,
+        code: 'SMITE_REQUIRES_MELEE_HIT',
+        messageEs: `${spec.nameEs} solo puede lanzarse como Acción Adicional inmediatamente después de impactar con un ataque cuerpo a cuerpo o un golpe desarmado en combate.`,
+      };
+    }
+    const casterComb = activeCombat.combatants[casterCombatantIdx]!;
+    const targetCombId =
+      activeCombat && targetCombatantIdx >= 0
+        ? activeCombat.combatants[targetCombatantIdx]!.id
+        : undefined;
+    const hitId = casterComb.lastMeleeHitTargetId;
+    const hitMatches =
+      hitId !== undefined &&
+      (hitId === targetCombId ||
+        hitId === resolvedTargetId ||
+        hitId === targetChar?.id);
+    if (!hitMatches) {
+      return {
+        ok: false,
+        code: 'SMITE_REQUIRES_MELEE_HIT',
+        messageEs: `${caster.name} no puede lanzar ${spec.nameEs}: debe ser inmediatamente después de impactar a ${targetName ?? 'ese objetivo'} con un arma cuerpo a cuerpo o un golpe desarmado en este turno.`,
+      };
+    }
+    smiteConsumesMeleeHit = true;
+  }
   const targetActiveEffects =
     targetChar?.activeEffects ?? targetCombatant?.activeEffects ?? [];
   const targetBaseAc = targetChar?.ac ?? targetCombatant?.ac ?? 12;
@@ -990,6 +1204,15 @@ export function resolveCastSpell(
         saved: boolean;
       }
     | undefined;
+  let beamAttacksSummary:
+    | Array<{
+        rolls: number[];
+        naturalRoll: number;
+        total: number;
+        hit: boolean;
+        isCritical: boolean;
+      }>
+    | undefined;
   let damageRolls: number[] | undefined;
   let damageDiceUsed: string | undefined;
   let rawDamage: number | undefined;
@@ -998,6 +1221,8 @@ export function resolveCastSpell(
   let healingRolls: number[] | undefined;
   let healingDiceUsed: string | undefined;
   let healingApplied: number | undefined;
+  let aidBonusAmount: number | undefined;
+  let healingBlocked = false;
   let targetConditionApplied: Condition5e | undefined;
   let dieResults: number[] | null = null;
   const consumedAttackEffects: Array<{ targetId: string; effectId: string }> = [];
@@ -1120,9 +1345,11 @@ export function resolveCastSpell(
         targetEffects.imposesDisadvantageToAttackers ||
         spellAttackRes.imposesDisadvantage,
     });
-    let roll: { rolls: number[]; chosen: number };
+    const beamCount = spec.beamPerTier ? cantripBeamCount(caster.level) : 1;
+    const beamRolls: Array<{ rolls: number[]; chosen: number }> = [];
     if (input.declared?.attackDieResults) {
-      const expectedCount = effectiveMode === 'normal' ? 1 : 2;
+      const perBeam = effectiveMode === 'normal' ? 1 : 2;
+      const expectedCount = beamCount * perBeam;
       if (input.declared.attackDieResults.length !== expectedCount) {
         return {
           ok: false,
@@ -1130,22 +1357,27 @@ export function resolveCastSpell(
           messageEs: `Se esperaban ${expectedCount} dado(s) d20 para el ataque de ${spec.nameEs}.`,
         };
       }
-      const first = input.declared.attackDieResults[0]!;
-      const second = input.declared.attackDieResults[1] ?? first;
-      const chosen =
-        effectiveMode === 'advantage'
-          ? Math.max(first, second)
-          : effectiveMode === 'disadvantage'
-            ? Math.min(first, second)
-            : first;
-      roll = { rolls: [...input.declared.attackDieResults], chosen };
+      for (let i = 0; i < beamCount; i += 1) {
+        const slice = input.declared.attackDieResults.slice(
+          i * perBeam,
+          i * perBeam + perBeam,
+        );
+        const first = slice[0]!;
+        const second = slice[1] ?? first;
+        const chosen =
+          effectiveMode === 'advantage'
+            ? Math.max(first, second)
+            : effectiveMode === 'disadvantage'
+              ? Math.min(first, second)
+              : first;
+        beamRolls.push({ rolls: [...slice], chosen });
+      }
     } else {
-      roll = rollD20(ctx.rng, effectiveMode);
+      for (let i = 0; i < beamCount; i += 1) {
+        beamRolls.push(rollD20(ctx.rng, effectiveMode));
+      }
     }
-    dieResults = roll.rolls;
-    const isNatural20 = roll.chosen === 20;
-    const isAutoMiss = roll.chosen === 1;
-    const total = roll.chosen + spellAttackRes.totalMod;
+    dieResults = beamRolls.flatMap((r) => r.rolls);
     // SRD 5.2.1 (condición Unconscious / Paralyzed): un ataque que IMPACTE a una
     // criatura inconsciente es crítico automático si el atacante está a 5 pies o menos.
     // El motor no modela distancia, así que para conjuros de ataque cuerpo a cuerpo se
@@ -1154,32 +1386,107 @@ export function resolveCastSpell(
     // paralyzed) igual que el camino de armas en combat.ts.
     const autoCritVsHelpless =
       spec.attackType === 'melee' && targetEffects.autoCritFromMelee;
-    // El auto-crítico NO convierte un fallo en impacto: primero se resuelve el impacto.
-    const hit = !isAutoMiss && (isNatural20 || total >= effectiveTargetAc);
-    const isCritical = hit && (isNatural20 || autoCritVsHelpless);
-
+    const beamResults = beamRolls.map((r) => {
+      const isNatural20 = r.chosen === 20;
+      const isAutoMiss = r.chosen === 1;
+      const total = r.chosen + spellAttackRes.totalMod;
+      // El auto-crítico NO convierte un fallo en impacto: primero se resuelve el impacto.
+      const hit = !isAutoMiss && (isNatural20 || total >= effectiveTargetAc);
+      const isCritical = hit && (isNatural20 || autoCritVsHelpless);
+      return {
+        rolls: r.rolls,
+        naturalRoll: r.chosen,
+        total,
+        hit,
+        isCritical,
+      };
+    });
+    const primaryBeam = beamResults[0]!;
+    if (beamCount > 1) {
+      beamAttacksSummary = beamResults.map((b) => ({ ...b }));
+    }
     attackRollSummary = {
-      rolls: roll.rolls,
-      naturalRoll: roll.chosen,
-      total,
+      ...primaryBeam,
       targetAc: effectiveTargetAc,
-      hit,
-      isCritical,
       effectiveMode,
     };
+    const hitBeams = beamResults.filter((b) => b.hit);
 
-    if (hit && spec.baseDice) {
+    if (beamCount > 1 && spec.baseDice) {
+      // SRD 5.2.1 *Eldritch Blast*: cada rayo hace su propio ataque y su propio
+      // daño (1d10; crítico duplica sólo los dados de ese rayo).
+      if (hitBeams.length > 0) {
+        const baseExpr = computeEffectiveDice()!;
+        const parsedBase = parseDiceExpression(baseExpr);
+        damageDiceUsed = hitBeams
+          .map((b) => (b.isCritical ? doubleDiceExpression(baseExpr) : baseExpr))
+          .join(' + ');
+        if (input.declared?.deferEffect) {
+          effectPending = true;
+        } else if (input.declared?.effectDieResults) {
+          const expectedDice = hitBeams.reduce(
+            (acc, b) => acc + parsedBase.count * (b.isCritical ? 2 : 1),
+            0,
+          );
+          if (input.declared.effectDieResults.length !== expectedDice) {
+            return {
+              ok: false,
+              code: 'DIE_OUT_OF_RANGE',
+              messageEs: `Se esperaban ${expectedDice} dado(s) d${parsedBase.sides} para los rayos que impactaron de ${spec.nameEs}, pero se recibieron ${input.declared.effectDieResults.length}.`,
+            };
+          }
+          for (const d of input.declared.effectDieResults) {
+            if (!Number.isInteger(d) || d < 1 || d > parsedBase.sides) {
+              return {
+                ok: false,
+                code: 'DIE_OUT_OF_RANGE',
+                messageEs: `Dado fuera de rango (${d}): debe estar entre 1 y ${parsedBase.sides} para ${spec.nameEs}.`,
+              };
+            }
+          }
+          let cursor = 0;
+          let sum = 0;
+          for (const b of hitBeams) {
+            const count = parsedBase.count * (b.isCritical ? 2 : 1);
+            const slice = input.declared.effectDieResults.slice(
+              cursor,
+              cursor + count,
+            );
+            cursor += count;
+            sum +=
+              slice.reduce((acc, v) => acc + v, 0) + parsedBase.modifier;
+          }
+          damageRolls = [...input.declared.effectDieResults];
+          rawDamage = Math.max(0, sum);
+        } else {
+          const rollsCollected: number[] = [];
+          let sum = 0;
+          for (const b of hitBeams) {
+            const expr = b.isCritical
+              ? doubleDiceExpression(baseExpr)
+              : baseExpr;
+            const rolled = rollDice(expr, ctx.rng);
+            rollsCollected.push(...rolled.rolls);
+            sum += Math.max(0, rolled.total);
+          }
+          damageRolls = rollsCollected;
+          rawDamage = Math.max(0, sum);
+        }
+      }
+    } else if (primaryBeam.hit && spec.baseDice) {
       const baseExpr = computeEffectiveDice()!;
       const projectiles =
         (spec.baseProjectiles ?? 1) +
         (spec.projectilesPerUpcast ?? 0) * extraUpcastLevels;
       damageDiceUsed =
         projectiles > 1
-          ? `${projectiles}×(${isCritical ? doubleDiceExpression(baseExpr) : baseExpr})`
-          : isCritical
+          ? `${projectiles}×(${primaryBeam.isCritical ? doubleDiceExpression(baseExpr) : baseExpr})`
+          : primaryBeam.isCritical
             ? doubleDiceExpression(baseExpr)
             : baseExpr;
-      const singleExpr = isCritical ? doubleDiceExpression(baseExpr) : baseExpr;
+      const singleExpr = primaryBeam.isCritical
+        ? doubleDiceExpression(baseExpr)
+        : baseExpr;
       if (input.declared?.deferEffect) {
         effectPending = true;
       } else if (input.declared?.effectDieResults) {
@@ -1232,7 +1539,15 @@ export function resolveCastSpell(
       rawDamage = Math.max(0, sum);
     }
   } else if (spec.kind === 'save') {
-    const saveAbility: Ability = spec.saveAbility ?? 'dex';
+    const saveAbility = spec.saveAbility;
+    if (!saveAbility) {
+      // Defensivo: resolveSpellSpec ya rechaza un conjuro de salvación sin aptitud.
+      return {
+        ok: false,
+        code: 'UNSUPPORTED_SPELL_METADATA',
+        messageEs: `«${spec.nameEs}» no declara de qué aptitud es la salvación; el motor no adivina.`,
+      };
+    }
     const targetEffects = targetChar
       ? getConditionPenalty(targetChar, state.ruleset)
       : getConditionsEffects(targetCombatant?.conditions ?? [], 0);
@@ -1280,7 +1595,13 @@ export function resolveCastSpell(
       : rollD20(ctx.rng, effectiveSaveMode);
     dieResults = roll.rolls;
     const total = autoFail ? 0 : roll.chosen + saveMod;
-    const saved = !autoFail && total >= stats.spellSaveDc;
+    // SRD 5.2.1 *Sleep*: las criaturas que no duermen (elfos) superan automáticamente.
+    const sleepAutoSucceed =
+      spec.id === 'sleep' &&
+      targetChar !== undefined &&
+      isNonSleeperSpecies(targetChar);
+    const saved =
+      sleepAutoSucceed || (!autoFail && total >= stats.spellSaveDc);
 
     savingThrowSummary = {
       ability: saveAbility,
@@ -1345,7 +1666,22 @@ export function resolveCastSpell(
         healingDiceUsed = `+${totalHeal}`;
       }
     }
-    healingApplied = Math.max(1, totalHeal);
+    if (spec.flatBonusRaisesHpMax) {
+      // SRD 5.2.1 *Aid*: aumenta PG máximos Y actuales (no es curación con tope).
+      aidBonusAmount = spec.flatBonus! + 5 * extraUpcastLevels;
+      healingDiceUsed = `+${aidBonusAmount}`;
+    } else {
+      // SRD 5.2.1 *Chill Touch*: el objetivo no puede recuperar PG.
+      const blocked = targetChar
+        ? isHealingBlockedByEffects(targetChar.activeEffects)
+        : isHealingBlockedByEffects(targetCombatant?.activeEffects);
+      if (blocked) {
+        healingBlocked = true;
+        healingApplied = 0;
+      } else {
+        healingApplied = Math.max(1, totalHeal);
+      }
+    }
   }
 
   // Apply damage/healing & build reversible stateDelta
@@ -1403,9 +1739,10 @@ export function resolveCastSpell(
 
   // Attach tactical ActiveEffect when spell hits / target fails save / utility buff
   const shouldApplySpellEffect =
-    (spec.kind === 'utility' && Boolean(targetChar || targetCombatant || !resolvedTargetId)) ||
-    (spec.kind === 'attack' && Boolean(attackRollSummary?.hit)) ||
-    (spec.kind === 'save' && Boolean(savingThrowSummary && !savingThrowSummary.saved));
+    !spec.flatBonusRaisesHpMax &&
+    ((spec.kind === 'utility' && Boolean(targetChar || targetCombatant || !resolvedTargetId)) ||
+      (spec.kind === 'attack' && Boolean(attackRollSummary?.hit)) ||
+      (spec.kind === 'save' && Boolean(savingThrowSummary && !savingThrowSummary.saved)));
   const effectsAddedAcc: Array<{ targetId: string; effect: ActiveEffect }> = [];
 
   if (shouldApplySpellEffect) {
@@ -1416,6 +1753,7 @@ export function resolveCastSpell(
       effectId: ctx.createId(),
       sourceActorId: caster.id,
       targetNameEs: targetName ?? caster.name,
+      spellSaveDc: stats.spellSaveDc,
     });
     if (builtEffect) {
       effectsAddedAcc.push({
@@ -1435,12 +1773,113 @@ export function resolveCastSpell(
       nextCombat.combatants[casterCombatantIdx]!,
       actionCost,
     );
+    if (smiteConsumesMeleeHit) {
+      delete nextCombat.combatants[casterCombatantIdx]!.lastMeleeHitTargetId;
+    }
     stateDelta.combat = nextCombat;
   }
   const updatedCombatant =
     nextCombat && targetCombatantIdx >= 0
       ? nextCombat.combatants[targetCombatantIdx]
       : undefined;
+
+  // SRD 5.2.1 *Aid*: +N a PG máximos y actuales por objetivo elegido (hasta 3).
+  const aidOutcomes: Array<{
+    targetId: string;
+    targetName: string;
+    hpMaxBefore: number;
+    hpMaxAfter: number;
+    hpBefore: number;
+    hpAfter: number;
+  }> = [];
+  if (aidBonusAmount !== undefined && aidTargets && aidTargets.length > 0) {
+    const hpChangesAcc = [...(stateDelta.hpChanges ?? [])];
+    const charUpdatesAcc = [...(stateDelta.characterUpdates ?? [])];
+    const condsRemovedAid = [...(stateDelta.conditionsRemoved ?? [])];
+    const deathSavesAid = [...(stateDelta.deathSaveChanges ?? [])];
+    for (const t of aidTargets) {
+      const effectTargetId =
+        t.char?.id ??
+        (nextCombat && t.combatantIdx >= 0
+          ? nextCombat.combatants[t.combatantIdx]!.id
+          : t.targetId);
+      if (t.char) {
+        const hpMaxBefore = t.char.hp.max;
+        const hpMaxAfter = hpMaxBefore + aidBonusAmount;
+        const hpBefore = t.char.hp.current;
+        const hpAfter = hpBefore + aidBonusAmount;
+        charUpdatesAcc.push({ actorId: t.char.id, hpMax: hpMaxAfter });
+        hpChangesAcc.push({ actorId: t.char.id, before: hpBefore, after: hpAfter });
+        if (hpBefore === 0 && hpAfter > 0) {
+          if (t.char.conditions.includes('unconscious')) {
+            condsRemovedAid.push({ actorId: t.char.id, condition: 'unconscious' });
+          }
+          if (t.char.deathSaves) {
+            deathSavesAid.push({
+              actorId: t.char.id,
+              before: t.char.deathSaves,
+              after: { successes: 0, failures: 0, stable: false },
+            });
+          }
+        }
+        if (nextCombat && t.combatantIdx >= 0) {
+          const comb = nextCombat.combatants[t.combatantIdx]!;
+          comb.hp.max = hpMaxAfter;
+          comb.hp.current = hpAfter;
+          comb.defeated = false;
+          if (hpBefore === 0 && hpAfter > 0 && comb.conditions) {
+            comb.conditions = comb.conditions.filter((c) => c !== 'unconscious');
+          }
+          stateDelta.combat = nextCombat;
+        }
+        aidOutcomes.push({
+          targetId: t.char.id,
+          targetName: t.char.name,
+          hpMaxBefore,
+          hpMaxAfter,
+          hpBefore,
+          hpAfter,
+        });
+      } else if (nextCombat && t.combatantIdx >= 0) {
+        const comb = nextCombat.combatants[t.combatantIdx]!;
+        const hpMaxBefore = comb.hp.max;
+        const hpMaxAfter = hpMaxBefore + aidBonusAmount;
+        const hpBefore = comb.hp.current;
+        const hpAfter = hpBefore + aidBonusAmount;
+        comb.hp.max = hpMaxAfter;
+        comb.hp.current = hpAfter;
+        comb.defeated = false;
+        stateDelta.combat = nextCombat;
+        aidOutcomes.push({
+          targetId: comb.id,
+          targetName: comb.name,
+          hpMaxBefore,
+          hpMaxAfter,
+          hpBefore,
+          hpAfter,
+        });
+      }
+      const built = buildSpellActiveEffect({
+        spellId: spec.id,
+        effectId: ctx.createId(),
+        sourceActorId: caster.id,
+        targetNameEs: t.targetName,
+      });
+      if (built) {
+        effectsAddedAcc.push({ targetId: effectTargetId, effect: built });
+      }
+    }
+    stateDelta.hpChanges = hpChangesAcc;
+    stateDelta.characterUpdates = charUpdatesAcc;
+    if (condsRemovedAid.length > 0) {
+      stateDelta.conditionsRemoved = condsRemovedAid;
+    }
+    if (deathSavesAid.length > 0) {
+      stateDelta.deathSaveChanges = deathSavesAid;
+    }
+    targetHpBefore = aidOutcomes[0]?.hpBefore;
+    targetHpAfter = aidOutcomes[0]?.hpAfter;
+  }
 
   if (rawDamage !== undefined && rawDamage > 0 && (targetChar || targetCombatant)) {
     const dmgRel = resolveDamageRelation(rawDamage, spec.damageType ?? 'force', {
@@ -1453,6 +1892,21 @@ export function resolveCastSpell(
     });
     damageRelation = dmgRel.relation;
     damageApplied = dmgRel.damageApplied;
+
+    // SRD 5.2.1 *Sleep*: recibir daño termina el conjuro sobre el objetivo.
+    if (damageApplied > 0) {
+      const sleepBreak = collectSleepBreakOnDamage(targetActiveEffects);
+      if (sleepBreak.effectIds.length > 0) {
+        const breakTargetId =
+          targetChar?.id ?? targetCombatant?.id ?? resolvedTargetId!;
+        for (const effectId of sleepBreak.effectIds) {
+          effectsRemovedAcc.push({ targetId: breakTargetId, effectId });
+        }
+        for (const condition of sleepBreak.conditions) {
+          conditionsRemovedAcc.push({ actorId: breakTargetId, condition });
+        }
+      }
+    }
 
     if (targetChar) {
       const absorbed = Math.min(targetChar.hp.temp, damageApplied);
@@ -1691,9 +2145,12 @@ export function resolveCastSpell(
       ...(resolvedTargetId ? { targetId: resolvedTargetId } : {}),
       ...(targetName ? { targetName } : {}),
       ...(attackRollSummary ? { attackRoll: attackRollSummary } : {}),
+      ...(beamAttacksSummary ? { beamAttacks: beamAttacksSummary } : {}),
       ...(savingThrowSummary ? { savingThrow: savingThrowSummary } : {}),
       ...(damageApplied !== undefined ? { damageApplied, damageType: spec.damageType } : {}),
       ...(healingApplied !== undefined ? { healingApplied } : {}),
+      ...(healingBlocked ? { healingBlocked: true } : {}),
+      ...(aidOutcomes.length > 0 ? { aidApplied: aidOutcomes } : {}),
       ...(targetHpBefore !== undefined ? { targetHpBefore, targetHpAfter } : {}),
       ...(targetConditionApplied ? { targetConditionApplied } : {}),
       ...(slotPoolAfter ? { slotPoolAfter } : {}),
@@ -1719,6 +2176,7 @@ export function resolveCastSpell(
     ...(resolvedTargetId ? { targetId: resolvedTargetId } : {}),
     ...(targetName ? { targetName } : {}),
     ...(attackRollSummary ? { attackRoll: attackRollSummary } : {}),
+    ...(beamAttacksSummary ? { beamAttacks: beamAttacksSummary } : {}),
     ...(savingThrowSummary ? { savingThrow: savingThrowSummary } : {}),
     ...(damageRolls ? { damageRolls } : {}),
     ...(damageDiceUsed ? { damageDiceUsed } : {}),
@@ -1729,6 +2187,8 @@ export function resolveCastSpell(
     ...(healingRolls ? { healingRolls } : {}),
     ...(healingDiceUsed ? { healingDiceUsed } : {}),
     ...(healingApplied !== undefined ? { healingApplied } : {}),
+    ...(healingBlocked ? { healingBlocked: true } : {}),
+    ...(aidOutcomes.length > 0 ? { aidApplied: aidOutcomes } : {}),
     ...(effectPending ? { effectPending: true } : {}),
     ...(targetHpBefore !== undefined ? { targetHpBefore, targetHpAfter } : {}),
     ...(targetConditionApplied ? { targetConditionApplied } : {}),

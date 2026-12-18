@@ -190,4 +190,76 @@ describe('Aguas Quietas scene graph & investigate clues', () => {
       midProgress.unlockedAlternativeEndings.map((e) => e.id).sort(),
     ).toEqual(['final_golpe_fantasma', 'final_pacto_guardia_rota']);
   });
+
+  it('connects Act V from escena_08 through Vado Ceniza and the patrol to the new epilogue', () => {
+    const initial = createAguasQuietasInitialState();
+    const ctx = makeContext(2);
+    let state: GameState = {
+      ...initial,
+      sceneId: 'escena_08_otra_orilla',
+    };
+    for (const targetSceneId of [
+      'escena_09_vado_ceniza',
+      'escena_10_patrulla_norte',
+      'escena_11_epilogo_vado',
+    ]) {
+      const res = transitionScene(
+        state,
+        { targetSceneId, reason: 'Ruta del Vado' },
+        ctx,
+      );
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      state = res.nextState;
+    }
+    const progress = getAguasInquietasProgress(state);
+    expect(state.sceneId).toBe('escena_11_epilogo_vado');
+    expect(progress.completed).toBe(true);
+    expect(progress.currentStageIndex).toBe(4);
+  });
+
+  it('allows the optional esclusa dungeon from the camp on to Mireia', () => {
+    const initial = createAguasQuietasInitialState();
+    const ctx = makeContext(3);
+    const route = [
+      'escena_03_parlamento',
+      'escena_04_campamento',
+      'escena_04c_esclusa_boca',
+      'escena_04d_aljibe',
+      'escena_04e_compuertas',
+      'escena_06_comandante',
+    ];
+    let state: GameState = initial;
+    for (const targetSceneId of route) {
+      const res = transitionScene(
+        state,
+        { targetSceneId, reason: 'Ruta de la esclusa' },
+        ctx,
+      );
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      state = res.nextState;
+    }
+    expect(state.sceneId).toBe('escena_06_comandante');
+    expect(getAguasInquietasProgress(state).currentStageIndex).toBe(2);
+  });
+
+  it('unlocks the two new alternative endings with the new clue groups', () => {
+    const initial = createAguasQuietasInitialState();
+    const state: GameState = {
+      ...initial,
+      sceneId: 'escena_11_epilogo_vado',
+      unlockedClues: {
+        escena_04b_reparar_porton: ['pista_porton_16'],
+        escena_06_comandante: ['pista_mireia_14'],
+        escena_09_vado_ceniza: ['pista_vado_15'],
+        escena_10_patrulla_norte: ['pista_patrulla_13'],
+      },
+    };
+    const ids = getAguasInquietasProgress(state).unlockedAlternativeEndings.map(
+      (e) => e.id,
+    );
+    expect(ids).toContain('final_testigo_vado');
+    expect(ids).toContain('final_barcaza_sin_trampa');
+  });
 });

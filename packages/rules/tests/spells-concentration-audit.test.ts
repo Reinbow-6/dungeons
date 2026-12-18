@@ -99,8 +99,52 @@ function makeState(options: { kaelConditions?: Character['conditions'] } = {}): 
 }
 
 describe('C1 · upcast de divine-smite en el branch auto_hit', () => {
-  it('escala 2d8 base +1d8 por nivel de espacio (nivel 3 => 4d8)', () => {
+  const makeSmiteState = (): GameState => {
     const state = makeState();
+    const caster = state.characters.pc_seraphina!;
+    const target = state.characters.pc_kael!;
+    return {
+      ...state,
+      combat: {
+        active: true,
+        round: 1,
+        turnIndex: 0,
+        combatants: [
+          {
+            id: 'pc_seraphina',
+            actorId: 'pc_seraphina',
+            kind: 'pc',
+            name: caster.name,
+            initiative: 20,
+            hp: { current: caster.hp.current, max: caster.hp.max },
+            ac: caster.ac,
+            attacks: [],
+            vulnerabilities: [],
+            immunities: [],
+            defeated: false,
+            // SRD 5.2.1: Castigo divino exige un impacto cuerpo a cuerpo inmediato anterior.
+            lastMeleeHitTargetId: 'pc_kael',
+          },
+          {
+            id: 'pc_kael',
+            actorId: 'pc_kael',
+            kind: 'pc',
+            name: target.name,
+            initiative: 10,
+            hp: { current: target.hp.current, max: target.hp.max },
+            ac: target.ac,
+            attacks: [],
+            vulnerabilities: [],
+            immunities: [],
+            defeated: false,
+          },
+        ],
+      },
+    };
+  };
+
+  it('escala 2d8 base +1d8 por nivel de espacio (nivel 3 => 4d8)', () => {
+    const state = makeSmiteState();
     const res = resolveCastSpell(
       state,
       {
@@ -121,7 +165,7 @@ describe('C1 · upcast de divine-smite en el branch auto_hit', () => {
   });
 
   it('nivel 1 sigue siendo 2d8', () => {
-    const state = makeState();
+    const state = makeSmiteState();
     const res = resolveCastSpell(
       state,
       {
@@ -140,7 +184,7 @@ describe('C1 · upcast de divine-smite en el branch auto_hit', () => {
   });
 
   it('SRD 5.2.1 sin tope legado 5.1: nivel 9 => 10d8', () => {
-    const state = makeState();
+    const state = makeSmiteState();
     const res = resolveCastSpell(
       state,
       {
@@ -161,7 +205,7 @@ describe('C1 · upcast de divine-smite en el branch auto_hit', () => {
   });
 
   it('valida la cantidad de dados declarada contra la expresion TOTAL (nivel 3 con 3 dados => DIE_OUT_OF_RANGE)', () => {
-    const state = makeState();
+    const state = makeSmiteState();
     const res = resolveCastSpell(
       state,
       {

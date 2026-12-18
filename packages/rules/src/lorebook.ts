@@ -398,4 +398,87 @@ export const AGUAS_QUIETAS_LOREBOOK: readonly LorebookEntry[] = [
     contentEs:
       'Bajo la lona médica yacen varios defensores incapacitados junto a aldeanos desplazados; la fuerza activa del campamento es bastante menor de lo que aparenta.',
   },
+  {
+    id: 'lore_vado_ceniza',
+    titleEs: 'Vado Ceniza, Puesto del Norte',
+    category: 'location',
+    activeSceneIds: [
+      'escena_08_otra_orilla',
+      'escena_09_vado_ceniza',
+      'escena_10_patrulla_norte',
+      'escena_11_epilogo_vado',
+    ],
+    keywords: ['vado', 'ceniza', 'posada', 'herreria', 'tablon', 'puesto'],
+    priority: 86,
+    contentEs:
+      'Puesto fronterizo del norte con una posada de tablones grises, una herrería, un tablón de anuncios y una plaza de barro; allí se descansa, se compra equipo y se decide el futuro del grupo.',
+  },
+  {
+    id: 'lore_patrulla_vado',
+    titleEs: 'La Patrulla del Vado',
+    category: 'faction',
+    activeSceneIds: [
+      'escena_08_otra_orilla',
+      'escena_09_vado_ceniza',
+      'escena_10_patrulla_norte',
+    ],
+    keywords: ['patrulla', 'vela', 'capitan', 'lanzas', 'guardia norte', 'arresto'],
+    priority: 84,
+    contentEs:
+      'Guardia regular del norte al mando del capitán Vela: cumple una orden de arresto contra Mireia por deserción, firmada por un oficial del frente del sur y sin sello del mando norteño.',
+  },
+  {
+    id: 'lore_esclusa_hundida',
+    titleEs: 'La Esclusa Hundida',
+    category: 'location',
+    activeSceneIds: [
+      'escena_04c_esclusa_boca',
+      'escena_04d_aljibe',
+      'escena_04e_compuertas',
+    ],
+    keywords: ['esclusa', 'aljibe', 'compuerta', 'dique', 'rueda', 'cadena'],
+    priority: 82,
+    contentEs:
+      'Vieja esclusa del embarcadero conectada a la cadena de la barcaza: un pozo de piedra, un aljibe de agua negra, una rueda atascada y un paso que los contrabandistas usan para negociar.',
+  },
+  {
+    id: 'lore_capataz_dique',
+    titleEs: 'El Capataz Ahogado',
+    category: 'creature',
+    activeSceneIds: ['escena_04d_aljibe', 'escena_04e_compuertas'],
+    keywords: ['capataz', 'ahogado', 'dique', 'placa', 'cadena'],
+    priority: 78,
+    contentEs:
+      'Muerto viviente anegado que vigila las compuertas con la placa del último capataz del dique; arrastra la cadena más pesada y solo se mueve si alguien gira la rueda.',
+  },
+  {
+    id: 'lore_convoy_caido',
+    titleEs: 'El Convoy Volado',
+    category: 'world',
+    requiresAnyClue: ['pista_norte_13', 'pista_porton_14'],
+    keywords: ['convoy', 'carro volcado', 'ceniza', 'polvora', 'alquimia'],
+    priority: 82,
+    contentEs:
+      'El convoy volado del frente sur cargaba pólvora alquímica y civiles evacuados; su carro volcado en el bosque norte explica el olor a ceniza y atrae a la Patrulla del Vado.',
+  },
+  {
+    id: 'lore_sargento_ove',
+    titleEs: 'Sargento Ove, el Topo del Embarcadero',
+    category: 'npc',
+    requiresAnyClue: ['pista_porton_16', 'pista_vado_15'],
+    keywords: ['ove', 'sargento', 'topo', 'contrabandistas', 'amarras'],
+    priority: 88,
+    contentEs:
+      'Sargento del campamento que engrasa las amarras de la barcaza y cobra de los contrabandistas de la ciénaga por entregarla al alba; es servicial y hablador para medir el oro ajeno.',
+  },
+  {
+    id: 'lore_hermana_bruna',
+    titleEs: 'Hermana Bruna y la Enfermería',
+    category: 'npc',
+    activeSceneIds: ['escena_04_campamento', 'escena_04b_reparar_porton'],
+    keywords: ['bruna', 'sanadora', 'enfermeria', 'heridos', 'vendajes'],
+    priority: 70,
+    contentEs:
+      'Sanadora civil que atiende a los heridos y a los aldeanos del caserío; desconfía del sargento Ove y teme que la enfermería se quede sin medicinas.',
+  },
 ];

@@ -55,6 +55,8 @@ export const AdventureCreatureSchema = z.object({
   resistances: z.array(z.string().min(1)).optional(),
   traitsEs: z.array(z.string().min(1)).default([]),
   attacks: z.array(AdventureCreatureAttackSchema).min(1),
+  /** Ataques por acción de Atacar en el statblock (Multiattack): 2 = "hace dos ataques". */
+  attacksPerAction: z.number().int().min(1).max(10).optional(),
   rulesetVersion: z.string().min(1).optional(),
 });
 export type AdventureCreature = z.infer<typeof AdventureCreatureSchema>;

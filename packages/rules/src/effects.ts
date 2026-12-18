@@ -562,6 +562,16 @@ export function tickCombatEffects(
   effectsRemoved: Array<{ targetId: string; effectId: string }>;
   conditionsRemoved: Array<{ actorId: string; condition: Condition5e }>;
   expiredEffects: ExpiredEffectSummary[];
+  /**
+   * Efectos con `repeatSave` cuya etapa expiró en este avance de turno. No se
+   * remueven acá: `advanceCombatTurn` tira la salvación repetida y decide si
+   * termina el conjuro o escala la condición (SRD 5.2.1 *Sleep*).
+   */
+  repeatSaveTriggers: Array<{
+    targetId: string;
+    targetName: string;
+    effect: ActiveEffect;
+  }>;
 } {
   const effectsUpdated: Array<{
     targetId: string;
@@ -571,6 +581,11 @@ export function tickCombatEffects(
   const effectsRemoved: Array<{ targetId: string; effectId: string }> = [];
   const conditionsRemoved: Array<{ actorId: string; condition: Condition5e }> = [];
   const expiredEffects: ExpiredEffectSummary[] = [];
+  const repeatSaveTriggers: Array<{
+    targetId: string;
+    targetName: string;
+    effect: ActiveEffect;
+  }> = [];
 
   const seenTargets = new Set<string>();
   const targetEntries: Array<{
@@ -624,9 +639,17 @@ export function tickCombatEffects(
 
       const nextRemaining = ef.remainingRounds - 1;
       if (nextRemaining <= 0) {
-        removingIds.add(ef.id);
-        toRemove.push(ef);
-        effectsRemoved.push({ targetId: entry.targetId, effectId: ef.id });
+        if (ef.repeatSave) {
+          repeatSaveTriggers.push({
+            targetId: entry.targetId,
+            targetName: entry.targetName,
+            effect: ef,
+          });
+        } else {
+          removingIds.add(ef.id);
+          toRemove.push(ef);
+          effectsRemoved.push({ targetId: entry.targetId, effectId: ef.id });
+        }
       } else {
         effectsUpdated.push({
           targetId: entry.targetId,
@@ -674,6 +697,7 @@ export function tickCombatEffects(
     effectsRemoved,
     conditionsRemoved,
     expiredEffects,
+    repeatSaveTriggers,
   };
 }
 
@@ -789,6 +813,8 @@ export function buildSpellActiveEffect(params: {
   effectId: string;
   sourceActorId: string;
   targetNameEs?: string;
+  /** CD de salvación del lanzador (la usa *Sleep* para la salvación repetida). */
+  spellSaveDc?: number;
 }): ActiveEffect | null {
   const { spellId, effectId, sourceActorId } = params;
   switch (spellId) {
@@ -1046,10 +1072,53 @@ export function buildSpellActiveEffect(params: {
         sourceActorId,
         concentrationSpell: 'Dormir',
         durationRounds: 10,
-        remainingRounds: 10,
-        expiryTiming: 'end_of_source_turn',
+        // SRD 5.2.1: Incapacitado hasta el final de su próximo turno; ahí repite
+        // la salvación. Si falla, pasa a Inconsciente por el resto de la duración.
+        remainingRounds: 1,
+        expiryTiming: 'end_of_owner_turn',
+        expiresOnCombatEnd: true,
         expiresOnRest: 'short',
         linkedCondition: 'incapacitated',
+        ...(params.spellSaveDc !== undefined
+          ? {
+              repeatSave: {
+                ability: 'wis' as const,
+                dc: params.spellSaveDc,
+                failCondition: 'unconscious' as const,
+                failDurationRounds: 9,
+              },
+            }
+          : {}),
+        modifiers: [],
+      };
+
+    case 'chill-touch':
+      return {
+        id: effectId,
+        slug: 'spell:chill-touch',
+        labelEs: 'Toque helado (no puede recuperar PG)',
+        sourceActorId,
+        // SRD 5.2.1: no puede recuperar PG hasta el final de tu próximo turno.
+        durationRounds: 2,
+        remainingRounds: 2,
+        expiryTiming: 'end_of_source_turn',
+        expiresOnCombatEnd: true,
+        expiresOnRest: 'short',
+        blocksHealing: true,
+        modifiers: [],
+      };
+
+    case 'aid':
+      return {
+        id: effectId,
+        slug: 'spell:aid',
+        labelEs: 'Auxilio (+PG máx. y actuales)',
+        sourceActorId,
+        // 8 horas: se aproxima con descanso largo; el bono de PG no se revierte
+        // automáticamente al terminar el efecto (recorte declarado, RUL-03).
+        durationRounds: null,
+        remainingRounds: null,
+        expiresOnRest: 'long',
         modifiers: [],
       };
 
@@ -1078,4 +1147,38 @@ export function buildSpellActiveEffect(params: {
     default:
       return null;
   }
+}
+
+/**
+ * SRD 5.2.1 *Chill Touch*: el efecto bloquea cualquier recuperación de PG.
+ */
+export function isHealingBlockedByEffects(
+  effects: readonly ActiveEffect[] | undefined,
+): boolean {
+  return (effects ?? []).some((ef) => ef.blocksHealing === true);
+}
+
+/**
+ * SRD 5.2.1 *Sleep*: recibir daño termina el conjuro sobre esa criatura. Devuelve
+ * los efectos y condiciones vinculadas a remover del objetivo.
+ */
+export function collectSleepBreakOnDamage(
+  effects: readonly ActiveEffect[] | undefined,
+): { effectIds: string[]; conditions: Condition5e[] } {
+  const list = effects ?? [];
+  const sleepEffects = list.filter((ef) => ef.slug === 'spell:sleep');
+  if (sleepEffects.length === 0) return { effectIds: [], conditions: [] };
+  const removedIds = new Set(sleepEffects.map((ef) => ef.id));
+  const remaining = list.filter((ef) => !removedIds.has(ef.id));
+  const conditions: Condition5e[] = [];
+  for (const ef of sleepEffects) {
+    if (
+      ef.linkedCondition &&
+      !remaining.some((r) => r.linkedCondition === ef.linkedCondition) &&
+      !conditions.includes(ef.linkedCondition)
+    ) {
+      conditions.push(ef.linkedCondition);
+    }
+  }
+  return { effectIds: [...removedIds], conditions };
 }

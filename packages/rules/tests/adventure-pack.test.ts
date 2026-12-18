@@ -187,9 +187,12 @@ describe('AdventurePack schema, graph validator & decoupled narrative engine', (
     expect(validation.valid).toBe(true);
     expect(validation.errors).toEqual([]);
     expect(validation.warnings).toEqual([]);
-    expect(validation.stats.scenes).toBe(9);
-    expect(validation.stats.reachableScenes).toBe(9);
-    expect(validation.stats.creatures).toBe(3);
+    expect(validation.stats.scenes).toBe(15);
+    expect(validation.stats.reachableScenes).toBe(15);
+    expect(validation.stats.clues).toBe(21);
+    expect(validation.stats.creatures).toBe(7);
+    expect(validation.stats.npcMinds).toBe(7);
+    expect(validation.stats.lorebookEntries).toBe(16);
   });
 
   it('flags broken references, duplicate IDs, and unreachable scenes', () => {

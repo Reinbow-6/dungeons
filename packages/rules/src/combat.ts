@@ -5,6 +5,7 @@ import {
   buildRollTags,
   collectCombatEndPurge,
   collectConcentrationPurge,
+  collectSleepBreakOnDamage,
   getEffectiveAc,
   getEffectiveSpeed,
   resolveModifiers,
@@ -30,7 +31,10 @@ import {
   type ConcentrationCheckOutcome,
   type DamageRelation,
 } from './modifiers.js';
-import { calculateCombatXpReward } from './progression.js';
+import {
+  calculateCombatXpReward,
+  inferCharacterClassId,
+} from './progression.js';
 import type { ResolverContext } from './resolvers.js';
 import {
   parseDiceExpression,
@@ -46,6 +50,7 @@ import {
   CombatantAttackSchema,
   Condition5eSchema,
   VisibilitySchema,
+  type Ability,
   type ActionEconomyErrorCode,
   type ActiveEffect,
   type Character,
@@ -551,16 +556,61 @@ export function getCombatantEffectiveSpeed(
   }).effectiveSpeed;
 }
 
+/**
+ * SRD 5.2.1: cantidad de ataques de la acción de Atacar para un PJ
+ * (Ataque adicional Nv. 5 → 2; Nv. 11 → 3; Nv. 20 → 4). Usa los rasgos
+ * registrados en la ficha y cae a clase/nivel para personajes sin features.
+ */
+export function getCharacterAttacksPerAction(
+  character: Pick<Character, 'features' | 'classId' | 'className' | 'level'>,
+): number {
+  const ids = new Set((character.features ?? []).map((f) => f.id));
+  if (ids.has('three_extra_attacks')) return 4;
+  if (ids.has('two_extra_attacks')) return 3;
+  if (ids.has('extra_attack')) return 2;
+  const cls = character.classId ?? inferCharacterClassId(character);
+  if (!cls) return 1;
+  if (cls === 'fighter') {
+    if (character.level >= 20) return 4;
+    if (character.level >= 11) return 3;
+    if (character.level >= 5) return 2;
+    return 1;
+  }
+  if (
+    character.level >= 5 &&
+    (cls === 'barbarian' ||
+      cls === 'ranger' ||
+      cls === 'monk' ||
+      cls === 'paladin')
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
 export function validateCombatActionEconomy(
   combatant: Combatant,
   cost: CombatActionCost,
 ): { ok: true } | { ok: false; code: ActionEconomyErrorCode; messageEs: string } {
-  if (cost === 'action' && combatant.actionUsed) {
-    return {
-      ok: false,
-      code: 'ACTION_ALREADY_USED',
-      messageEs: `${combatant.name} ya usó su Acción en este turno (pasá de turno con combat_next_turn o usá una Acción Adicional/Reacción).`,
-    };
+  if (cost === 'action') {
+    if (combatant.actionUsed) {
+      return {
+        ok: false,
+        code: 'ACTION_ALREADY_USED',
+        messageEs: `${combatant.name} ya usó su Acción en este turno (pasá de turno con combat_next_turn o usá una Acción Adicional/Reacción).`,
+      };
+    }
+    const perAction = combatant.attacksPerAction ?? 1;
+    const remaining = combatant.attacksRemaining ?? perAction;
+    // Ataque adicional / Multiattack: la Acción ya está comprometida en Atacar
+    // aunque queden ataques por resolver; no se puede gastar en otra cosa.
+    if (perAction > 1 && remaining < perAction) {
+      return {
+        ok: false,
+        code: 'ACTION_ALREADY_USED',
+        messageEs: `${combatant.name} ya inició la acción de Atacar este turno: completá los ataques restantes (${remaining}/${perAction}) antes de usar otra Acción.`,
+      };
+    }
   }
   if (cost === 'bonus_action' && combatant.bonusActionUsed) {
     return {
@@ -579,12 +629,54 @@ export function validateCombatActionEconomy(
   return { ok: true };
 }
 
+/**
+ * Validación de economía para un ataque que consume la Acción de Atacar:
+ * permite continuar mientras `attacksRemaining > 0` (Ataque adicional / Multiattack).
+ */
+export function validateCombatAttackAction(
+  combatant: Combatant,
+): { ok: true } | { ok: false; code: ActionEconomyErrorCode; messageEs: string } {
+  if (combatant.actionUsed) {
+    return {
+      ok: false,
+      code: 'ACTION_ALREADY_USED',
+      messageEs: `${combatant.name} ya usó su Acción en este turno (pasá de turno con combat_next_turn o usá una Acción Adicional/Reacción).`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Descuenta un ataque de la Acción de Atacar. Con `attacksPerAction > 1` la Acción
+ * no se marca agotada hasta resolver el último ataque.
+ */
+export function consumeCombatAttackAction(combatant: Combatant): void {
+  const perAction = combatant.attacksPerAction ?? 1;
+  if (perAction <= 1) {
+    combatant.actionUsed = true;
+    if (combatant.attacksRemaining !== undefined) {
+      combatant.attacksRemaining = 0;
+    }
+    return;
+  }
+  const remaining = combatant.attacksRemaining ?? perAction;
+  const nextRemaining = Math.max(0, remaining - 1);
+  combatant.attacksRemaining = nextRemaining;
+  combatant.actionUsed = nextRemaining <= 0;
+}
+
 export function consumeCombatActionEconomy(
   combatant: Combatant,
   cost: CombatActionCost,
 ): void {
   if (cost === 'action') {
     combatant.actionUsed = true;
+    if (
+      combatant.attacksPerAction !== undefined ||
+      combatant.attacksRemaining !== undefined
+    ) {
+      combatant.attacksRemaining = 0;
+    }
   } else if (cost === 'bonus_action') {
     combatant.bonusActionUsed = true;
   } else if (cost === 'reaction') {
@@ -606,6 +698,10 @@ export function resetCombatantTurnEconomy(
   combatant.sneakAttackUsedThisTurn = false;
   combatant.nickUsedThisTurn = false;
   combatant.cleaveReady = false;
+  delete combatant.lastMeleeHitTargetId;
+  if (combatant.attacksPerAction !== undefined) {
+    combatant.attacksRemaining = combatant.attacksPerAction;
+  }
   combatant.movementRemaining = getCombatantEffectiveSpeed(
     combatant,
     state,
@@ -628,6 +724,8 @@ export const CombatEnemyDefinitionSchema = z
     dexMod: z.number().int().min(-10).max(20),
     abilities: AbilitiesBlockSchema.optional(),
     attacks: z.array(CombatantAttackSchema).min(1),
+    /** Multiattack del statblock: ataques que puede hacer con una Acción (default 1). */
+    attacksPerAction: z.number().int().min(1).max(10).optional(),
     vulnerabilities: z.array(z.string().min(1)).optional(),
     immunities: z.array(z.string().min(1)).optional(),
     resistances: z.array(z.string().min(1)).optional(),
@@ -752,6 +850,7 @@ export function startCombat(
     const alertBonus = hasAlert ? getProficiencyBonus(char.level) : 0;
     const roll = rollD20(ctx.rng, 'normal');
     const initiative = roll.chosen + dexMod + alertBonus;
+    const pcAttacksPerAction = getCharacterAttacksPerAction(char);
     const combatant: Combatant = {
       id: char.id,
       name: char.name,
@@ -762,6 +861,8 @@ export function startCombat(
       actionUsed: false,
       bonusActionUsed: false,
       reactionUsed: false,
+      attacksPerAction: pcAttacksPerAction,
+      attacksRemaining: pcAttacksPerAction,
       movementRemaining: getEffectiveSpeed(char).effectiveSpeed,
       hp: {
         current: char.hp.current,
@@ -804,6 +905,7 @@ export function startCombat(
     const roll = rollD20(ctx.rng, 'normal');
     const initiative = roll.chosen + ally.dexMod;
     const allySpeed = ally.speed ?? 30;
+    const allyAttacksPerAction = ally.attacksPerAction ?? 1;
     const combatant: Combatant = {
       id: ally.id,
       name: ally.name,
@@ -816,6 +918,8 @@ export function startCombat(
       actionUsed: false,
       bonusActionUsed: false,
       reactionUsed: false,
+      attacksPerAction: allyAttacksPerAction,
+      attacksRemaining: allyAttacksPerAction,
       movementRemaining: getEffectiveSpeed({
         speed: allySpeed,
         conditions: ally.conditions ?? [],
@@ -856,6 +960,7 @@ export function startCombat(
     const roll = rollD20(ctx.rng, 'normal');
     const initiative = roll.chosen + enemy.dexMod;
     const enemySpeed = enemy.speed ?? 30;
+    const enemyAttacksPerAction = enemy.attacksPerAction ?? 1;
     const combatant: Combatant = {
       id: enemy.id,
       name: enemy.name,
@@ -868,6 +973,8 @@ export function startCombat(
       actionUsed: false,
       bonusActionUsed: false,
       reactionUsed: false,
+      attacksPerAction: enemyAttacksPerAction,
+      attacksRemaining: enemyAttacksPerAction,
       movementRemaining: getEffectiveSpeed({
         speed: enemySpeed,
         conditions: enemy.conditions ?? [],
@@ -1032,6 +1139,10 @@ export type ResolveCombatAttackResult =
       isCritical: boolean;
       isCriticalMiss: boolean;
       damagePending?: boolean;
+      /** Ataques por Acción de Atacar (Ataque adicional / Multiattack). */
+      attacksPerAction: number;
+      /** Ataques restantes de la Acción en este turno (0 = Acción agotada). */
+      attacksRemaining: number;
       damageType: string;
       damageExpressionUsed: string | null;
       damageRolls: number[];
@@ -1267,7 +1378,10 @@ export function resolveCombatAttack(
     actionCost === 'bonus_action' &&
     !attacker.nickUsedThisTurn;
   if (nickFreeAttack) actionCost = 'free';
-  const econCheck = validateCombatActionEconomy(attacker, actionCost);
+  const econCheck =
+    actionCost === 'action'
+      ? validateCombatAttackAction(attacker)
+      : validateCombatActionEconomy(attacker, actionCost);
   if (!econCheck.ok) {
     return {
       ok: false,
@@ -1837,7 +1951,17 @@ export function resolveCombatAttack(
   }
 
   const nextCombat = cloneCombatStateLocal(state.combat);
-  consumeCombatActionEconomy(nextCombat.combatants[attackerIdx]!, actionCost);
+  if (actionCost === 'action') {
+    consumeCombatAttackAction(nextCombat.combatants[attackerIdx]!);
+  } else {
+    consumeCombatActionEconomy(nextCombat.combatants[attackerIdx]!, actionCost);
+  }
+  const attackerAfter = nextCombat.combatants[attackerIdx]!;
+  // SRD 5.2.1 *Divine Smite*: recordar el último objetivo impactado cuerpo a
+  // cuerpo en este turno (se consume al lanzar el Castigo divino).
+  if (hit && !ranged) {
+    nextCombat.combatants[attackerIdx]!.lastMeleeHitTargetId = target.id;
+  }
   if (sneakAttackApplied) {
     nextCombat.combatants[attackerIdx]!.sneakAttackUsedThisTurn = true;
   }
@@ -1964,6 +2088,17 @@ export function resolveCombatAttack(
   }
   const allEffectsRemoved = [...concPurge.effectsRemoved, ...consumedRemovals];
   const conditionsRemovedDelta = concPurge.conditionsRemoved;
+  // SRD 5.2.1 *Sleep*: recibir daño termina el conjuro sobre el objetivo.
+  if (damageLanded) {
+    const sleepBreak = collectSleepBreakOnDamage(targetActiveEffects);
+    const breakTargetId = targetChar?.id ?? target.id;
+    for (const effectId of sleepBreak.effectIds) {
+      allEffectsRemoved.push({ targetId: breakTargetId, effectId });
+    }
+    for (const condition of sleepBreak.conditions) {
+      conditionsRemovedDelta.push({ actorId: breakTargetId, condition });
+    }
+  }
 
   if (conditionsRemovedDelta.length > 0) {
     for (const rem of conditionsRemovedDelta) {
@@ -2099,6 +2234,10 @@ export function resolveCombatAttack(
       hit,
       isCritical,
       isCriticalMiss,
+      attacksPerAction: attackerAfter.attacksPerAction ?? 1,
+      attacksRemaining:
+        attackerAfter.attacksRemaining ??
+        (attackerAfter.actionUsed ? 0 : 1),
       damageType: attack.damageType,
       damageExpressionUsed,
       damageRolls,
@@ -2143,6 +2282,10 @@ export function resolveCombatAttack(
     isCritical,
     isCriticalMiss,
     ...(damagePending ? { damagePending: true } : {}),
+    attacksPerAction: attackerAfter.attacksPerAction ?? 1,
+    attacksRemaining:
+      attackerAfter.attacksRemaining ??
+      (attackerAfter.actionUsed ? 0 : 1),
     damageType: attack.damageType,
     damageExpressionUsed,
     damageRolls,
@@ -2198,6 +2341,19 @@ export type AdvanceCombatTurnInput = z.infer<
   typeof AdvanceCombatTurnInputSchema
 >;
 
+export interface RepeatSaveOutcome {
+  targetId: string;
+  targetName: string;
+  effectSlug: string;
+  ability: Ability;
+  dc: number;
+  naturalRoll: number;
+  modifier: number;
+  total: number;
+  saved: boolean;
+  conditionApplied?: Condition5e;
+}
+
 export type AdvanceCombatTurnResult =
   | {
       ok: true;
@@ -2207,6 +2363,7 @@ export type AdvanceCombatTurnResult =
       round: number;
       roundAdvanced: boolean;
       expiredEffects: ExpiredEffectSummary[];
+      repeatSaves: RepeatSaveOutcome[];
       event: GameEvent;
       nextState: GameState;
     }
@@ -2322,6 +2479,109 @@ export function advanceCombatTurn(
     }
   }
 
+  // Salvaciones repetidas al expirar una etapa (SRD 5.2.1 *Sleep*): se resuelven
+  // acá porque `tickCombatEffects` no tiene RNG. Si falla, el efecto cambia de
+  // condición y conserva la concentración del lanzador; si supera, termina.
+  const repeatSaveOutcomes: RepeatSaveOutcome[] = [];
+  const extraEffectsRemoved: Array<{ targetId: string; effectId: string }> = [];
+  const extraEffectsAdded: Array<{ targetId: string; effect: ActiveEffect }> = [];
+  const extraConditionsRemoved: Array<{
+    actorId: string;
+    condition: Condition5e;
+  }> = [];
+  const extraConditionsAdded: Array<{
+    actorId: string;
+    condition: Condition5e;
+  }> = [];
+  for (const trigger of tick.repeatSaveTriggers) {
+    const ef = trigger.effect;
+    const rs = ef.repeatSave;
+    if (!rs) continue;
+    const combRef = state.combat.combatants.find(
+      (c) => c.id === trigger.targetId || c.actorId === trigger.targetId,
+    );
+    const charRef =
+      state.characters[trigger.targetId] ??
+      (combRef?.actorId ? state.characters[combRef.actorId] : undefined);
+    const modifier = charRef
+      ? getSavingThrowModifier(charRef, rs.ability, state.ruleset).totalMod
+      : combRef?.abilities
+        ? getAbilityModifier(combRef.abilities[rs.ability])
+        : 0;
+    const roll = rollD20(ctx.rng, 'normal');
+    const total = roll.chosen + modifier;
+    const saved = total >= rs.dc;
+
+    extraEffectsRemoved.push({ targetId: trigger.targetId, effectId: ef.id });
+    if (ef.linkedCondition) {
+      extraConditionsRemoved.push({
+        actorId: trigger.targetId,
+        condition: ef.linkedCondition,
+      });
+    }
+    const nextCombRef = nextCombat.combatants.find(
+      (c) => c.id === trigger.targetId || c.actorId === trigger.targetId,
+    );
+    if (nextCombRef) {
+      nextCombRef.activeEffects = (nextCombRef.activeEffects ?? []).filter(
+        (e) => e.id !== ef.id,
+      );
+      if (
+        ef.linkedCondition &&
+        nextCombRef.conditions?.includes(ef.linkedCondition) &&
+        !(nextCombRef.activeEffects ?? []).some(
+          (e) => e.linkedCondition === ef.linkedCondition,
+        )
+      ) {
+        nextCombRef.conditions = nextCombRef.conditions.filter(
+          (c) => c !== ef.linkedCondition,
+        );
+      }
+    }
+
+    if (!saved) {
+      const nextEffect: ActiveEffect = {
+        ...ef,
+        id: ctx.createId(),
+        linkedCondition: rs.failCondition,
+        durationRounds: rs.failDurationRounds,
+        remainingRounds: rs.failDurationRounds,
+        expiryTiming: 'end_of_owner_turn',
+      };
+      delete nextEffect.repeatSave;
+      extraEffectsAdded.push({
+        targetId: trigger.targetId,
+        effect: nextEffect,
+      });
+      extraConditionsAdded.push({
+        actorId: trigger.targetId,
+        condition: rs.failCondition,
+      });
+      if (nextCombRef) {
+        nextCombRef.activeEffects = [
+          ...(nextCombRef.activeEffects ?? []),
+          nextEffect,
+        ];
+        const conds = new Set(nextCombRef.conditions ?? []);
+        conds.add(rs.failCondition);
+        nextCombRef.conditions = Array.from(conds);
+      }
+    }
+
+    repeatSaveOutcomes.push({
+      targetId: trigger.targetId,
+      targetName: trigger.targetName,
+      effectSlug: ef.slug,
+      ability: rs.ability,
+      dc: rs.dc,
+      naturalRoll: roll.chosen,
+      modifier,
+      total,
+      saved,
+      ...(saved ? {} : { conditionApplied: rs.failCondition }),
+    });
+  }
+
   const removedEffectIds = new Set<string>(
     tick.effectsRemoved
       .filter(
@@ -2348,16 +2608,27 @@ export function advanceCombatTurn(
   });
 
   const nextSeq = state.lastSeq + 1;
+  const mergedEffectsRemoved = [...tick.effectsRemoved, ...extraEffectsRemoved];
+  const mergedConditionsRemoved = [
+    ...tick.conditionsRemoved,
+    ...extraConditionsRemoved,
+  ];
   const stateDelta: GameStateDelta = {
     combat: nextCombat,
     ...(tick.effectsUpdated.length > 0
       ? { effectsUpdated: tick.effectsUpdated }
       : {}),
-    ...(tick.effectsRemoved.length > 0
-      ? { effectsRemoved: tick.effectsRemoved }
+    ...(mergedEffectsRemoved.length > 0
+      ? { effectsRemoved: mergedEffectsRemoved }
       : {}),
-    ...(tick.conditionsRemoved.length > 0
-      ? { conditionsRemoved: tick.conditionsRemoved }
+    ...(extraEffectsAdded.length > 0
+      ? { effectsAdded: extraEffectsAdded }
+      : {}),
+    ...(mergedConditionsRemoved.length > 0
+      ? { conditionsRemoved: mergedConditionsRemoved }
+      : {}),
+    ...(extraConditionsAdded.length > 0
+      ? { conditionsAdded: extraConditionsAdded }
       : {}),
   };
 
@@ -2384,6 +2655,9 @@ export function advanceCombatTurn(
       ...(tick.expiredEffects.length > 0
         ? { expiredEffects: tick.expiredEffects }
         : {}),
+      ...(repeatSaveOutcomes.length > 0
+        ? { repeatSaves: repeatSaveOutcomes }
+        : {}),
     },
     stateDelta,
     revertedByEventId: null,
@@ -2400,6 +2674,7 @@ export function advanceCombatTurn(
     round: nextRound,
     roundAdvanced,
     expiredEffects: tick.expiredEffects,
+    repeatSaves: repeatSaveOutcomes,
     event,
     nextState,
   };

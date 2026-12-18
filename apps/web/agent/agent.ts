@@ -8,6 +8,7 @@ import {
   deriveTurnContext,
   getAdventureProgress,
   getCheckModifier,
+  getConditionPenalty,
   getEffectiveAc,
   getNpcAffinityLabelEs,
   getSpellcastingStats,
@@ -217,6 +218,23 @@ export function buildDmDynamicTurnContext(
           return `${sk}: ${m >= 0 ? `+${m}` : m}`;
         })
         .join(", ");
+      const perceptionCheck = getCheckModifier(
+        char,
+        "perception",
+        state.ruleset,
+      );
+      const passiveDelta =
+        (perceptionCheck.grantsAdvantage && !perceptionCheck.imposesDisadvantage
+          ? 5
+          : 0) -
+        (perceptionCheck.imposesDisadvantage && !perceptionCheck.grantsAdvantage
+          ? 5
+          : 0);
+      const passivePerception = 10 + perceptionCheck.totalMod + passiveDelta;
+      const condPenalty = getConditionPenalty(char, state.ruleset);
+      const passiveSightNote = condPenalty.autoFailSightChecks
+        ? " (sin vista)"
+        : "";
       const inv =
         char.inventory.length > 0
           ? char.inventory
@@ -324,6 +342,7 @@ export function buildDmDynamicTurnContext(
         ...(weaponMasteriesLine ? [weaponMasteriesLine] : []),
         `  - \`rollAuthority\`: \`${char.rollAuthority}\` (${char.rollAuthority === "player-declared" ? "MODO MANUAL: usá `declare_check` para TODA tirada física de este PJ" : "MODO AUTO: el motor tira los dados automáticamente"})`,
         `  - Competencias clave: ${mods}`,
+        `  - Percepción pasiva: ${passivePerception}${passiveSightNote}`,
         `  - Inventario: ${inv}`,
       ].join("\n");
     })
@@ -385,13 +404,35 @@ export function buildDmDynamicTurnContext(
             if (c.reactionUsed && !isTurn) {
               extras.push("Reacción usada");
             }
+            const attacksPerActionTag =
+              (c.attacksPerAction ?? 1) > 1
+                ? ` — ${c.attacksRemaining ?? c.attacksPerAction}/${c.attacksPerAction} ataques por Acción (Ataque adicional/Multiattack)`
+                : "";
             const extrasStr = extras.length > 0 ? ` | ${extras.join(" · ")}` : "";
-            return `- ${idx + 1}. **${sanitizeUntrustedText(c.name, 80)}** (id: \`${c.id}\`, ${roleLabel})${statusTag} — Ini ${c.initiative} | PG ${c.hp.current}/${c.hp.max} | CA ${acLabel}${extrasStr}\n  - Ataques: ${attacksList || "ninguno"}`;
+            return `- ${idx + 1}. **${sanitizeUntrustedText(c.name, 80)}** (id: \`${c.id}\`, ${roleLabel})${statusTag} — Ini ${c.initiative} | PG ${c.hp.current}/${c.hp.max} | CA ${acLabel}${extrasStr}\n  - Ataques: ${attacksList || "ninguno"}${attacksPerActionTag}`;
           })
           .join("\n");
 
+        const currentTurnAttacksPerAction = currentTurn
+          ? (currentTurn.attacksPerAction ?? 1)
+          : 1;
+        const currentTurnAttacksRemaining = currentTurn
+          ? (currentTurn.attacksRemaining ?? currentTurnAttacksPerAction)
+          : 0;
+        const attacksEconomy =
+          currentTurn && currentTurnAttacksPerAction > 1
+            ? ` · Ataques ${currentTurnAttacksRemaining}/${currentTurnAttacksPerAction}`
+            : "";
+        const actionLabel = currentTurn
+          ? currentTurn.actionUsed
+            ? "usada"
+            : currentTurnAttacksPerAction > 1 &&
+                currentTurnAttacksRemaining < currentTurnAttacksPerAction
+              ? "en curso"
+              : "libre"
+          : "libre";
         const econLine = currentTurn
-          ? `\n- **Economía turno actual:** Acción ${currentTurn.actionUsed ? "usada" : "libre"} · Adicional ${currentTurn.bonusActionUsed ? "usada" : "libre"} · Reacción ${currentTurn.reactionUsed ? "usada" : "libre"} · Mov ${String(Math.round(((currentTurn.movementRemaining ?? currentTurn.speed ?? 30) / 5) * 1.5 * 10) / 10).replace(".", ",")} m`
+          ? `\n- **Economía turno actual:** Acción ${actionLabel}${attacksEconomy} · Adicional ${currentTurn.bonusActionUsed ? "usada" : "libre"} · Reacción ${currentTurn.reactionUsed ? "usada" : "libre"} · Mov ${String(Math.round(((currentTurn.movementRemaining ?? currentTurn.speed ?? 30) / 5) * 1.5 * 10) / 10).replace(".", ",")} m`
           : "";
 
         const npcTurnHint =

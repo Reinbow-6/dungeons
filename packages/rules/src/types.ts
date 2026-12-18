@@ -154,6 +154,23 @@ export const ActiveEffectSchema = z.object({
   expiresOnRest: z.enum(['short', 'long', 'none']).optional(),
   consumeOnUse: z.boolean().optional(),
   linkedCondition: Condition5eSchema.optional(),
+  /**
+   * SRD 5.2.1 *Chill Touch*: mientras esté activo, el objetivo no puede recuperar PG.
+   */
+  blocksHealing: z.boolean().optional(),
+  /**
+   * SRD 5.2.1 *Sleep*: al expirar la etapa actual se hace una salvación repetida.
+   * Si falla, el efecto se reemplaza por `linkedCondition = failCondition` durante
+   * `failDurationRounds`; si supera, el conjuro termina sobre ese objetivo.
+   */
+  repeatSave: z
+    .object({
+      ability: AbilitySchema,
+      dc: z.number().int().min(1).max(40),
+      failCondition: Condition5eSchema,
+      failDurationRounds: z.number().int().min(1).max(100),
+    })
+    .optional(),
   modifiers: z.array(SourcedModifierSchema).default([]),
 });
 export type ActiveEffect = z.infer<typeof ActiveEffectSchema>;
@@ -426,6 +443,12 @@ export const CombatantSchema = z.object({
   nickUsedThisTurn: z.boolean().optional(),
   /** Maestría «Hender» (Cleave): habilitado un ataque extra tras impactar. */
   cleaveReady: z.boolean().optional(),
+  /** Id (de combatiente) golpeado con un ataque cuerpo a cuerpo en este turno. Habilita Castigo divino. */
+  lastMeleeHitTargetId: z.string().min(1).optional(),
+  /** Ataques permitidos por la acción de Atacar (Ataque adicional / Multiattack). Default 1. */
+  attacksPerAction: z.number().int().min(1).max(10).optional(),
+  /** Ataques restantes de la acción de Atacar en el turno actual. */
+  attacksRemaining: z.number().int().min(0).max(10).optional(),
   abilities: AbilitiesBlockSchema.optional(),
   defeated: z.boolean(),
 });

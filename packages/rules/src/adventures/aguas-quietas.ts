@@ -111,6 +111,7 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
       'escena_06_comandante',
       'escena_04b_reparar_porton',
       'escena_05_asalto_campamento',
+      'escena_04c_esclusa_boca',
     ],
     transitionRequirements: {
       // El atajo directo a la Comandante exige descubrir la pista del campamento;
@@ -178,6 +179,15 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
         tacticalEffectEs:
           'Abre diálogo sobre el asalto previo al convoy y la suerte de los antiguos aldeanos.',
       },
+      {
+        id: 'pista_porton_16',
+        dc: 16,
+        titleEs: 'Grasa nueva en las amarras',
+        descriptionEs:
+          'Junto al portón, el sargento Ove huele a grasa de cadena y su bolsa tintinea: las amarras de la barcaza fueron engrasadas para un comprador que no es el campamento.',
+        tacticalEffectEs:
+          'Revela que el Sargento Ove vende la barcaza a contrabandistas; habilita su mente NPC y el final alternativo La Barcaza Sin Trampa.',
+      },
     ],
   },
   escena_05_asalto_campamento: {
@@ -238,6 +248,189 @@ export const AGUAS_QUIETAS_SCENES: Record<string, SceneDefinition> = {
       'La barcaza toca tierra norte y los bosques fronterizos ofrecen resguardo temporal lejos del frente.',
     readAloudEs:
       'La proa toca tierra en la otra orilla. No cantan pájaros: sólo el goteo de la madera y un viento que huele a ceniza, aunque no se vea fuego en ninguna parte.',
+    allowedTransitions: ['escena_09_vado_ceniza', 'escena_10_patrulla_norte'],
+    clues: [
+      {
+        id: 'pista_norte_13',
+        dc: 13,
+        titleEs: 'Ceniza sin fuego',
+        descriptionEs:
+          'El olor a ceniza no viene del sur: sube del bosque norte, donde se ve el esqueleto de un carro volcado entre los pinos.',
+        tacticalEffectEs:
+          'Señala al convoy volado del norte y da pie a investigar la Patrulla del Vado.',
+      },
+      {
+        id: 'pista_norte_15',
+        dc: 15,
+        titleEs: 'Botas claveteadas en el barro',
+        descriptionEs:
+          'Huellas recientes de botas militares del norte rodean el punto de desembarco: ya saben que la barcaza cruzó.',
+        tacticalEffectEs:
+          'Avisa que la Patrulla del Vado llegará a la orilla en minutos; permite preparar emboscada o salir al encuentro.',
+      },
+    ],
+  },
+  escena_04c_esclusa_boca: {
+    id: 'escena_04c_esclusa_boca',
+    titleEs: 'La Esclusa Hundida',
+    shortLabelEs: 'Esclusa',
+    baseTension: 55,
+    summaryEs:
+      'Pozo de piedra cubierto de musgo tras la empalizada: la cadena de la barcaza baja hasta la vieja esclusa del embarcadero.',
+    readAloudEs:
+      'Detrás de la empalizada el suelo cede hacia un pozo de piedra cubierto de musgo. Una cadena gruesa desaparece bajo el agua quieta y el aire huele a hierro viejo y grasa.',
+    allowedTransitions: ['escena_04d_aljibe', 'escena_04_campamento'],
+    clues: [
+      {
+        id: 'pista_esclusa_12',
+        dc: 12,
+        titleEs: 'La cadena pasa por la esclusa',
+        descriptionEs:
+          'La cadena de la barcaza entra en el agua junto a una compuerta de piedra: la vieja esclusa sigue conectada al mecanismo del muelle.',
+        tacticalEffectEs:
+          'Revela un acceso alternativo al mecanismo de la barcaza y un atajo hacia el muelle.',
+      },
+      {
+        id: 'pista_esclusa_15',
+        dc: 15,
+        titleEs: 'Grasa en las compuertas',
+        descriptionEs:
+          'Las compuertas tienen grasa fresca y una cuerda anudada a una estaca: alguien usa este paso para contrabando.',
+        tacticalEffectEs:
+          'Vincula la esclusa con el trato del sargento Ove y permite moverse sin perderse en la oscuridad.',
+      },
+    ],
+  },
+  escena_04d_aljibe: {
+    id: 'escena_04d_aljibe',
+    titleEs: 'El Aljibe de la Esclusa',
+    shortLabelEs: 'Aljibe',
+    baseTension: 62,
+    summaryEs:
+      'Cámara inundada bajo la esclusa: una rueda de hierro y madera sobresale del agua negra y algo se mueve en el fondo.',
+    readAloudEs:
+      'El túnel desciende hasta un aljibe de agua negra. Una rueda de madera y hierro sobresale del estanque y, en el fondo, algo se mueve con un chapoteo lento.',
+    allowedTransitions: ['escena_04e_compuertas', 'escena_04c_esclusa_boca'],
+    clues: [
+      {
+        id: 'pista_aljibe_13',
+        dc: 13,
+        titleEs: 'Peaje de la vieja esclusa',
+        descriptionEs:
+          'Entre las baldosas flojas hay monedas oxidadas, una llave de hierro y cajas podridas del antiguo peaje.',
+        tacticalEffectEs:
+          'Da monedas y una llave para el trueque o el soborno; premia la exploración con oro.',
+      },
+      {
+        id: 'pista_aljibe_16',
+        dc: 16,
+        titleEs: 'Rueda atascada',
+        descriptionEs:
+          'El mecanismo que iza la cadena está trabado por una rueda dentada: se puede girar con fuerza bruta o forzar con ganzúas o destreza manual.',
+        tacticalEffectEs:
+          'Abre la rueda de la compuerta (Fuerza/Atletismo CD 13 o Juego de manos/Destreza CD 13) para liberar la barcaza sin alarmar al campamento.',
+      },
+    ],
+  },
+  escena_04e_compuertas: {
+    id: 'escena_04e_compuertas',
+    titleEs: 'Las Compuertas del Dique',
+    shortLabelEs: 'Compuertas',
+    baseTension: 82,
+    summaryEs:
+      'La rueda cede y el agua se retira: en el fango de la compuerta abierta espera el Capataz Ahogado, con la cadena aún atada al brazo.',
+    readAloudEs:
+      'La rueda cede con un chirrido y el agua se retira de golpe. Entre el fango de la compuerta abierta, una silueta hinchada con la cadena aún atada al brazo se endereza y gira la cabeza hacia ti.',
+    allowedTransitions: ['escena_04_campamento', 'escena_06_comandante'],
+    clues: [
+      {
+        id: 'pista_compuerta_14',
+        dc: 14,
+        titleEs: 'La placa del capataz',
+        descriptionEs:
+          'La placa del ahogado muestra que era el encargado de la esclusa antes del asedio; la cadena de la barcaza queda libre.',
+        tacticalEffectEs:
+          'Confirma que la barcaza puede zarpar y abre el paso directo hacia la Comandante Mireia.',
+      },
+    ],
+  },
+  escena_09_vado_ceniza: {
+    id: 'escena_09_vado_ceniza',
+    titleEs: 'Vado Ceniza, el Puesto del Norte',
+    shortLabelEs: 'Vado Ceniza',
+    baseTension: 22,
+    summaryEs:
+      'Puesto fronterizo del norte con posada, herrería y tablón de anuncios: el lugar para descansar, comprar equipo y decidir qué hacer con Mireia.',
+    narrativeHookEs:
+      'Un puesto fronterizo del norte donde el grupo puede descansar, comprar equipo, escuchar rumores y decidir qué hace con Mireia antes de cerrar su viaje.',
+    readAloudEs:
+      'Vado Ceniza huele a leña mojada y pescado ahumado. Una posada de tablones grises, una herrería y un tablón de anuncios rodean una plaza de barro; la niebla del río no llega hasta aquí.',
+    allowedTransitions: [
+      'escena_08_otra_orilla',
+      'escena_10_patrulla_norte',
+      'escena_11_epilogo_vado',
+    ],
+    clues: [
+      {
+        id: 'pista_vado_12',
+        dc: 12,
+        titleEs: 'Tablón de recompensas',
+        descriptionEs:
+          'En el tablón de la posada hay un cartel con la recompensa por una desertora del embarcadero: nombre en blanco y una descripción que coincide con Mireia.',
+        tacticalEffectEs:
+          'Hace pública la cacería de Mireia: cobrar la recompensa o usarla para negociar con la patrulla.',
+      },
+      {
+        id: 'pista_vado_15',
+        dc: 15,
+        titleEs: 'El precio de las barcazas',
+        descriptionEs:
+          'El posadero murmura que las barcazas subieron de precio porque un sargento del embarcadero vende el próximo cruce a contrabandistas.',
+        tacticalEffectEs:
+          'Conecta el trato del Sargento Ove con el Vado y habilita el final alternativo La Barcaza Sin Trampa.',
+      },
+    ],
+  },
+  escena_10_patrulla_norte: {
+    id: 'escena_10_patrulla_norte',
+    titleEs: 'La Patrulla del Vado',
+    shortLabelEs: 'Patrulla',
+    baseTension: 58,
+    summaryEs:
+      'El capitán Vela y sus lanceros interceptan al grupo con una orden de arresto contra Mireia firmada por el frente del sur.',
+    readAloudEs:
+      'Seis lanzas cortan el camino antes de llegar a la posada. Al frente, un capitán de capa gris desenrolla un pliego con el lacre roto y los mira como quien ya odia el trabajo que le tocó.',
+    allowedTransitions: ['escena_09_vado_ceniza', 'escena_11_epilogo_vado'],
+    clues: [
+      {
+        id: 'pista_patrulla_13',
+        dc: 13,
+        titleEs: 'Orden de arresto de Mireia',
+        descriptionEs:
+          'El capitán Vela lee una orden de arresto contra Mireia por deserción, firmada por un oficial del frente del sur, no del norte.',
+        tacticalEffectEs:
+          'Prueba que la orden persigue a Mireia por evacuar civiles; abre el final alternativo Testigo ante el Vado.',
+      },
+      {
+        id: 'pista_patrulla_16',
+        dc: 16,
+        titleEs: 'La duda del capitán Vela',
+        descriptionEs:
+          'La orden no lleva sello del mando del norte y Vela duda: si le muestran pruebas de la evacuación, puede dejar pasar a Mireia.',
+        tacticalEffectEs:
+          'Permite negociar la libertad de Mireia con las órdenes selladas o los testigos de la enfermería.',
+      },
+    ],
+  },
+  escena_11_epilogo_vado: {
+    id: 'escena_11_epilogo_vado',
+    titleEs: 'El Cierre del Vado',
+    shortLabelEs: 'Cierre',
+    baseTension: 16,
+    summaryEs:
+      'El grupo deja atrás el embarcadero y decide su lugar en la frontera del norte.',
+    readAloudEs:
+      'La niebla del río queda atrás, del otro lado de las casas. En Vado Ceniza, el viaje del embarcadero se convierte en otra cosa: una deuda, una alianza o un nuevo rumbo hacia el bosque.',
     allowedTransitions: [],
     clues: [],
   },
@@ -337,7 +530,13 @@ export const AGUAS_INQUIETAS_QUEST: MainQuestSpec = {
       actTitleEs: 'Acto II · El Embarcadero',
       dramaticBeatEs: 'Complicación',
       goalEs: 'Investigá la guarnición, repará el portón o prepará una infiltración hacia el muelle.',
-      sceneIds: ['escena_04_campamento', 'escena_04b_reparar_porton'],
+      sceneIds: [
+        'escena_04_campamento',
+        'escena_04b_reparar_porton',
+        'escena_04c_esclusa_boca',
+        'escena_04d_aljibe',
+        'escena_04e_compuertas',
+      ],
     },
     {
       id: 'stage_3_decision',
@@ -356,6 +555,19 @@ export const AGUAS_INQUIETAS_QUEST: MainQuestSpec = {
       dramaticBeatEs: 'Clímax y Resolución',
       goalEs: 'Sobreviví al cruce del río infestado de necrófagos y alcanzá tierra firme al norte.',
       sceneIds: ['escena_07_travesia_barcaza', 'escena_08_otra_orilla'],
+    },
+    {
+      id: 'stage_5_vado',
+      order: 5,
+      titleEs: 'El Vado del Norte',
+      actTitleEs: 'Acto V · La Otra Orilla',
+      dramaticBeatEs: 'Resolución y gancho',
+      goalEs: 'Decidí qué hacer con Mireia ante la Patrulla del Vado y cerrá tu viaje en Vado Ceniza.',
+      sceneIds: [
+        'escena_09_vado_ceniza',
+        'escena_10_patrulla_norte',
+        'escena_11_epilogo_vado',
+      ],
     },
   ],
   endings: [
@@ -402,6 +614,27 @@ export const AGUAS_INQUIETAS_QUEST: MainQuestSpec = {
       hintEs:
         'Investigá el Campamento para obtener el Conteo de la guarnición y las Bajas ocultas en la enfermería.',
     },
+    {
+      id: 'final_testigo_vado',
+      titleEs: 'Testigo ante el Vado',
+      summaryEs:
+        'Presentás ante el capitán Vela las pruebas de que Mireia desobedeció para evacuar civiles; la patrulla baja las lanzas y deja pasar al grupo.',
+      requiredClueGroups: [
+        ['pista_patrulla_13'],
+        ['pista_mireia_14', 'pista_camp_18'],
+      ],
+      hintEs:
+        'Descubrí la orden de arresto del Vado y reuní una prueba de la evacuación de Mireia (sus órdenes selladas o las bajas de la enfermería).',
+    },
+    {
+      id: 'final_barcaza_sin_trampa',
+      titleEs: 'La Barcaza Sin Trampa',
+      summaryEs:
+        'Desarmás el trato del sargento Ove con los contrabandistas; la barcaza queda para el campamento y el vado te recibe como socio.',
+      requiredClueGroups: [['pista_porton_16'], ['pista_vado_15']],
+      hintEs:
+        'Descubrí la grasa nueva en las amarras del portón y el precio de las barcazas en el Vado.',
+    },
   ],
 };
 
@@ -413,10 +646,10 @@ export const AGUAS_QUIETAS_PACK: AdventurePack = {
   worldSummaryEs: 'Frontera pantanosa del norte tras la caída de la capital del sur.',
   tonePromptEs:
     'Fantasía oscura realista: refugiados huyendo del frente, desconfianza entre facciones y decisiones morales grises sin respuestas fáciles.',
-  recommendedLevels: { min: 1, max: 2 },
+  recommendedLevels: { min: 1, max: 3 },
   recommendedRuleset: '5e-full',
   initialSceneId: 'escena_01_orilla',
-  epilogueSceneIds: ['escena_08_otra_orilla'],
+  epilogueSceneIds: ['escena_11_epilogo_vado'],
   scenes: AGUAS_QUIETAS_SCENES,
   quest: AGUAS_INQUIETAS_QUEST,
   intro: {
@@ -451,6 +684,8 @@ export const AGUAS_QUIETAS_PACK: AdventurePack = {
       id: 'explorador_espesura',
       nameEs: 'Explorador de la Espesura',
       srdBaseIndex: 'scout',
+      // SRD 5.2.1 Multiattack (scout): "makes two attacks..."
+      attacksPerAction: 2,
       cr: 0.5,
       ac: 13,
       hp: 16,
@@ -487,6 +722,8 @@ export const AGUAS_QUIETAS_PACK: AdventurePack = {
       id: 'necrofago_de_rio',
       nameEs: 'Necrófago de río',
       srdBaseIndex: 'ghoul',
+      // SRD 5.2.1 Multiattack (ghoul): "makes two Bite attacks."
+      attacksPerAction: 2,
       cr: 0.5,
       ac: 12,
       hp: 18,
@@ -515,6 +752,8 @@ export const AGUAS_QUIETAS_PACK: AdventurePack = {
       id: 'comandante_mireia',
       nameEs: 'Comandante Mireia',
       srdBaseIndex: 'bandit-captain',
+      // SRD 5.2.1 Multiattack (bandit-captain): dos ataques en cualquier combinación.
+      attacksPerAction: 2,
       cr: 2,
       ac: 15,
       hp: 38,
@@ -543,6 +782,152 @@ export const AGUAS_QUIETAS_PACK: AdventurePack = {
           damageDice: '1d8+3',
           damageType: 'piercing',
           rangeText: '45/180 m',
+        },
+      ],
+      rulesetVersion: '5.2.1',
+    },
+    {
+      id: 'patrullero_vado',
+      nameEs: 'Patrullero del Vado',
+      srdBaseIndex: 'scout',
+      // SRD 5.2.1 Multiattack (scout): "makes two attacks..."
+      attacksPerAction: 2,
+      cr: 0.5,
+      ac: 13,
+      hp: 16,
+      speedTextEs: '9 m',
+      abilities: { str: 11, dex: 14, con: 12, int: 11, wis: 13, cha: 11 },
+      skills: { perception: 5, stealth: 5, survival: 5 },
+      vulnerabilities: [],
+      immunities: [],
+      traitsEs: [
+        'Disciplina de Patrulla: no se retira mientras su capitán siga en pie.',
+        'Ojos del Vado: ventaja en Percepción sobre embarcaciones y figuras que crucen el río.',
+      ],
+      attacks: [
+        {
+          nameEs: 'Arco largo',
+          kind: 'ranged',
+          attackBonus: 4,
+          damageDice: '1d8+2',
+          damageType: 'piercing',
+          rangeText: '45/180 m',
+        },
+        {
+          nameEs: 'Espada corta',
+          kind: 'melee',
+          attackBonus: 4,
+          damageDice: '1d6+2',
+          damageType: 'piercing',
+          rangeText: '1,5 m',
+        },
+      ],
+      rulesetVersion: '5.2.1',
+    },
+    {
+      id: 'capitan_vela',
+      nameEs: 'Capitán Vela',
+      srdBaseIndex: 'spy',
+      cr: 1,
+      ac: 15,
+      hp: 27,
+      speedTextEs: '9 m',
+      abilities: { str: 13, dex: 14, con: 13, int: 12, wis: 14, cha: 15 },
+      skills: { insight: 4, perception: 4, persuasion: 4 },
+      vulnerabilities: [],
+      immunities: [],
+      traitsEs: [
+        'Voz de Mando: una vez por ronda puede dar ventaja a un patrullero que pueda oírlo (lo aplica el DM, no es automático).',
+        'Duda de Conciencia: si le muestran pruebas de que Mireia evacuaba civiles, prefiere negociar antes que derramar sangre.',
+      ],
+      attacks: [
+        {
+          nameEs: 'Espada larga',
+          kind: 'melee',
+          attackBonus: 4,
+          damageDice: '1d8+2',
+          damageType: 'slashing',
+          rangeText: '1,5 m',
+        },
+        {
+          nameEs: 'Ballesta ligera',
+          kind: 'ranged',
+          attackBonus: 4,
+          damageDice: '1d8+2',
+          damageType: 'piercing',
+          rangeText: '24/96 m',
+        },
+      ],
+      rulesetVersion: '5.2.1',
+    },
+    {
+      id: 'capataz_ahogado',
+      nameEs: 'Capataz Ahogado',
+      srdBaseIndex: 'zombie',
+      cr: 1,
+      ac: 13,
+      hp: 32,
+      speedTextEs: '9 m, nadar 9 m',
+      abilities: { str: 15, dex: 10, con: 14, int: 6, wis: 8, cha: 5 },
+      skills: {},
+      vulnerabilities: ['fire'],
+      immunities: ['poison'],
+      traitsEs: [
+        'Anfibio: puede respirar aire y permanecer sumergido sin penalizaciones.',
+        'Cadena del Dique: su primer golpe acertado en cada combate puede arrastrar al objetivo 1,5 m hacia el agua sin daño adicional (lo aplica el DM en tablero con move_combatant, no es automático).',
+      ],
+      attacks: [
+        {
+          nameEs: 'Presa fría',
+          kind: 'melee',
+          attackBonus: 4,
+          damageDice: '1d8+2',
+          damageType: 'bludgeoning',
+          rangeText: '1,5 m',
+        },
+        {
+          nameEs: 'Gancho oxidado',
+          kind: 'melee',
+          attackBonus: 4,
+          damageDice: '1d6+2',
+          damageType: 'slashing',
+          rangeText: '3 m',
+        },
+      ],
+      rulesetVersion: '5.2.1',
+    },
+    {
+      id: 'sargento_ove',
+      nameEs: 'Sargento Ove',
+      srdBaseIndex: 'bandit',
+      cr: 0.25,
+      ac: 13,
+      hp: 11,
+      speedTextEs: '9 m',
+      abilities: { str: 11, dex: 13, con: 11, int: 12, wis: 10, cha: 12 },
+      skills: { deception: 3, insight: 2, stealth: 3 },
+      vulnerabilities: [],
+      immunities: [],
+      traitsEs: [
+        'Cobarde: si queda con 5 PG o menos, se rinde o huye hacia la boca del muelle.',
+        'Traficante: conoce el trato con los contrabandistas y cuánto falta para que lleguen al alba.',
+      ],
+      attacks: [
+        {
+          nameEs: 'Espada corta',
+          kind: 'melee',
+          attackBonus: 3,
+          damageDice: '1d6+1',
+          damageType: 'piercing',
+          rangeText: '1,5 m',
+        },
+        {
+          nameEs: 'Ballesta ligera',
+          kind: 'ranged',
+          attackBonus: 3,
+          damageDice: '1d8+1',
+          damageType: 'piercing',
+          rangeText: '24/96 m',
         },
       ],
       rulesetVersion: '5.2.1',
@@ -644,6 +1029,111 @@ export const AGUAS_QUIETAS_PACK: AdventurePack = {
         'Guarda silencio por miedo a represalias si estalla un motín en el campamento.',
       defaultAttitudeEs:
         'Temerosos pero agradecidos ante cualquier muestra de curación o compasión.',
+    },
+    {
+      id: 'sargento_ove',
+      nameEs: 'Sargento Ove',
+      roleEs: 'Sargento del campamento, el Topo',
+      activeSceneIds: ['escena_04_campamento', 'escena_04b_reparar_porton'],
+      triggerKeywords: ['ove', 'sargento', 'topo', 'contrabandistas', 'amarras', 'barcaza'],
+      knowsEs:
+        'Sabe cuántos defensores sanos quedan, el estado real del portón y cuándo llegan los contrabandistas que compran la barcaza.',
+      doesNotKnowEs:
+        'No sabe que el grupo descubrió su trato salvo que se lo digan o le muestren la pista de la grasa.',
+      wantsEs:
+        'Entregar la barcaza a los contrabandistas al alba y huir con su parte del dinero.',
+      hidesEs:
+        'Cobra de los contrabandistas de la ciénaga por engrasar las amarras y distraer a los vigías.',
+      defaultAttitudeEs: 'Servicial y charlatán; mide cuánto oro llevan encima.',
+      attitudeRules: [
+        {
+          requiresClueId: 'pista_porton_16',
+          attitudeEs:
+            'Nervioso y a la defensiva; busca excusas para alejarse hacia el muelle.',
+        },
+        {
+          requiresCombat: true,
+          attitudeEs: 'Huye hacia el muelle si puede; se rinde si lo acorralan.',
+        },
+      ],
+    },
+    {
+      id: 'hermana_bruna',
+      nameEs: 'Hermana Bruna',
+      roleEs: 'Sanadora civil de la enfermería',
+      activeSceneIds: ['escena_04_campamento', 'escena_04b_reparar_porton'],
+      triggerKeywords: ['bruna', 'sanadora', 'enfermeria', 'heridos', 'lona', 'vendajes'],
+      revealInSceneWhenAnyClue: {
+        sceneId: 'escena_04_campamento',
+        clueIds: ['pista_camp_18', 'pista_camp_14'],
+      },
+      knowsEs:
+        'Atiende a los heridos y sabe cuántos defensores no volverán a luchar; recuerda la voladura del portón y a los aldeanos del caserío.',
+      doesNotKnowEs:
+        'No conoce el trato del sargento Ove ni los planes de Mireia.',
+      wantsEs:
+        'Evacuar a los heridos y a los niños antes de que llegue el frente.',
+      hidesEs:
+        'Teme que Mireia sepa que la enfermería no tiene medicinas desde hace días.',
+      defaultAttitudeEs:
+        'Cansada pero firme; agradece cualquier ayuda con los heridos.',
+      attitudeRules: [
+        {
+          requiresClueId: 'pista_porton_16',
+          attitudeEs:
+            'Habla en voz baja: sospecha del sargento Ove y pide que no la delaten.',
+        },
+      ],
+    },
+    {
+      id: 'capitan_vela',
+      nameEs: 'Capitán Vela',
+      roleEs: 'Capitán de la Patrulla del Vado',
+      activeSceneIds: ['escena_10_patrulla_norte', 'escena_09_vado_ceniza'],
+      triggerKeywords: ['vela', 'patrulla', 'capitan', 'arresto', 'orden', 'vado'],
+      knowsEs:
+        'Cumple una orden de arresto contra Mireia por deserción y sabe que la barcaza cruzó el río.',
+      doesNotKnowEs:
+        'No sabe si Mireia desertó por cobardía o para salvar civiles; desconoce el trato del sargento Ove.',
+      wantsEs:
+        'Asegurar que nadie desembarque en el norte sin revisión y cumplir la orden sin sangre si es posible.',
+      hidesEs:
+        'Desconfía del lacre roto de la orden y del oficial del frente que la firmó.',
+      defaultAttitudeEs: 'Formal, seco y suspicaz; cumple la orden aunque le desagrade.',
+      attitudeRules: [
+        {
+          requiresClueId: 'pista_patrulla_16',
+          attitudeEs:
+            'Dispuesto a escuchar pruebas y a dejar pasar a Mireia si se las muestran.',
+        },
+        {
+          requiresClueId: 'pista_mireia_14',
+          attitudeEs:
+            'Sorprendido al ver las órdenes selladas; baja la voz y ofrece un trato.',
+        },
+      ],
+    },
+    {
+      id: 'contrabandista_nicasio',
+      nameEs: 'Nicasio, el del Bote',
+      roleEs: 'Contrabandista de la ciénaga',
+      activeSceneIds: ['escena_04c_esclusa_boca', 'escena_09_vado_ceniza'],
+      triggerKeywords: ['nicasio', 'contrabandista', 'bote', 'cienaga', 'grasa', 'precio'],
+      knowsEs:
+        'Conoce los senderos de la ciénaga, el aljibe de la esclusa y quién compra barcazas robadas.',
+      doesNotKnowEs:
+        'No sabe quiénes son ni cuánto oro llevan hasta que negocian.',
+      wantsEs: 'Cobrar por cada bote o barcaza que pasa sin preguntas.',
+      hidesEs:
+        'Le vende el próximo cruce al sargento Ove y se lleva una parte.',
+      defaultAttitudeEs: 'Bromista y cínico; nunca da nada gratis.',
+      attitudeRules: [
+        {
+          requiresClueId: 'pista_vado_15',
+          attitudeEs:
+            'Sabe que lo tienen atado al precio del vado; ofrece un trato a regañadientes.',
+        },
+      ],
     },
   ],
 };

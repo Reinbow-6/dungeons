@@ -154,6 +154,18 @@ const SCENE_NPCS: Record<
       label: "Vigías del embarcadero",
       detail: "Guarnición de la empalizada",
     },
+    {
+      id: "npc_ove",
+      handle: "Ove",
+      label: "Sargento Ove",
+      detail: "Sargento del campamento",
+    },
+    {
+      id: "npc_bruna",
+      handle: "Bruna",
+      label: "Hermana Bruna",
+      detail: "Sanadora de la enfermería",
+    },
   ],
   escena_04b_reparar_porton: [
     {
@@ -162,6 +174,26 @@ const SCENE_NPCS: Record<
       label: "Vigías del portón",
       detail: "Supervisan la reparación",
     },
+    {
+      id: "npc_ove",
+      handle: "Ove",
+      label: "Sargento Ove",
+      detail: "Sargento del campamento",
+    },
+    {
+      id: "npc_bruna",
+      handle: "Bruna",
+      label: "Hermana Bruna",
+      detail: "Sanadora de la enfermería",
+    },
+  ],
+  escena_04c_esclusa_boca: [
+    {
+      id: "npc_nicasio",
+      handle: "Nicasio",
+      label: "Nicasio, el del Bote",
+      detail: "Contrabandista de la ciénaga",
+    },
   ],
   escena_06_comandante: [
     {
@@ -169,6 +201,28 @@ const SCENE_NPCS: Record<
       handle: "Mireia",
       label: "Comandante Mireia",
       detail: "Jefa de la guarnición",
+    },
+  ],
+  escena_09_vado_ceniza: [
+    {
+      id: "npc_vela",
+      handle: "Vela",
+      label: "Capitán Vela",
+      detail: "Patrulla del Vado",
+    },
+    {
+      id: "npc_nicasio",
+      handle: "Nicasio",
+      label: "Nicasio, el del Bote",
+      detail: "Contrabandista de la ciénaga",
+    },
+  ],
+  escena_10_patrulla_norte: [
+    {
+      id: "npc_vela",
+      handle: "Vela",
+      label: "Capitán Vela",
+      detail: "Capitán de la patrulla",
     },
   ],
 };

@@ -222,6 +222,20 @@ export function CombatTracker({
                   <Shield className="size-2.5" />
                   CA {effAc.effectiveAc}
                 </span>
+                {(c.attacksPerAction ?? 1) > 1 && (
+                  <span
+                    className={[
+                      "inline-flex shrink-0 items-center rounded-none border px-1 py-0.5 font-mono text-[10px] tabular-nums",
+                      isCurrentTurn &&
+                      (c.attacksRemaining ?? c.attacksPerAction ?? 1) > 0
+                        ? "border-primary/40 bg-primary/10 font-semibold text-primary"
+                        : "border-border bg-background text-muted-foreground",
+                    ].join(" ")}
+                    title={`Ataques restantes de la Acción (Ataque adicional / Multiattack): ${c.attacksRemaining ?? c.attacksPerAction}/${c.attacksPerAction}`}
+                  >
+                    Atq {c.attacksRemaining ?? c.attacksPerAction}/{c.attacksPerAction}
+                  </span>
+                )}
               </div>
 
               {(c.vulnerabilities.length > 0 ||

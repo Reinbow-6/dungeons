@@ -6,6 +6,7 @@ import {
 import {
   buildRollTags,
   collectConcentrationPurge,
+  isHealingBlockedByEffects,
 } from './effects.js';
 import {
   applyDelta,
@@ -259,6 +260,11 @@ export function resolveUseFeature(
 
   const applyPcHealing = (targetChar: Character, amount: number) => {
     hpBefore = targetChar.hp.current;
+    if (isHealingBlockedByEffects(targetChar.activeEffects)) {
+      hpAfter = hpBefore;
+      hpHealed = 0;
+      return;
+    }
     hpAfter = Math.min(targetChar.hp.max, hpBefore + Math.max(1, amount));
     hpHealed = Math.max(0, hpAfter - hpBefore);
     stateDelta.hpChanges = [

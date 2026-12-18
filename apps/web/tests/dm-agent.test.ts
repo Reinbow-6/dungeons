@@ -515,7 +515,7 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
     expect(combatPrompt).toContain("`shortbow`");
     expect(combatPrompt).toContain("`garras_fangosas`");
 
-    // PC attacks scout (seq 3, auto-advances turn to index 1)
+    // PC attacks scout: agota su Acción pero conserva la Acción Adicional → turno retenido en index 0
     const pcAtk = await execTool(tools.combat_attack, {
       sceneId: "escena_02_batalla_orilla",
       attackerId: "pc_kael",
@@ -525,9 +525,15 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
     expect(pcAtk.ok).toBe(true);
     expect(pcAtk.attackBonus).toBe(5);
     expect(pcAtk.targetAc).toBe(13);
-    expect(pcAtk.turnAutoAdvanced).toBe(true);
+    expect(pcAtk.turnAutoAdvanced).toBeUndefined();
+    expect(rt.getState().combat?.turnIndex).toBe(0);
 
-    // Advance turn manually to next combatant (index 2)
+    // Pasar turno del PJ (index 0 → 1) y luego del explorador (index 1 → 2)
+    const nextTurnPc = await execTool(tools.combat_next_turn, {
+      sceneId: "escena_02_batalla_orilla",
+    });
+    expect(nextTurnPc.ok).toBe(true);
+    expect(nextTurnPc.turnIndex).toBe(1);
     const nextTurn = await execTool(tools.combat_next_turn, {
       sceneId: "escena_02_batalla_orilla",
     });

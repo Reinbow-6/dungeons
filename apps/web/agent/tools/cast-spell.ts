@@ -23,6 +23,14 @@ export function createCastSpellTool(rt: DmToolRuntime) {
           ),
         slotLevel: z.number().int().min(0).max(9).optional(),
         targetId: z.string().min(1).optional(),
+        targetIds: z
+          .array(z.string().min(1))
+          .min(1)
+          .max(3)
+          .optional()
+          .describe(
+            "Varios objetivos elegidos (solo Auxilio: hasta 3 criaturas). Usar targetIds en vez de targetId.",
+          ),
         actionCost: z
           .enum(["action", "bonus_action", "reaction"])
           .optional(),
@@ -157,7 +165,19 @@ export function createCastSpellTool(rt: DmToolRuntime) {
       const parts: string[] = [
         `${res.spellNameEs}${res.castAsRitual ? " (Ritual)" : res.slotLevelUsed > 0 ? ` (Nv.${res.slotLevelUsed})` : " (Truco)"}`,
       ];
-      if (res.attackRoll) {
+      if (res.beamAttacks && res.beamAttacks.length > 1) {
+        const beamLabel = res.beamAttacks
+          .map((b, i) => {
+            const outcome = b.hit
+              ? b.isCritical
+                ? "CRÍTICO"
+                : "impacto"
+              : "fallo";
+            return `rayo ${i + 1}: ${outcome} (${b.total} vs CA ${res.attackRoll?.targetAc ?? "?"})`;
+          })
+          .join(", ");
+        parts.push(beamLabel);
+      } else if (res.attackRoll) {
         parts.push(
           res.attackRoll.hit
             ? `${res.attackRoll.isCritical ? "CRÍTICO" : "Impacto"} (${res.attackRoll.total} vs CA ${res.attackRoll.targetAc})`
@@ -172,8 +192,20 @@ export function createCastSpellTool(rt: DmToolRuntime) {
       if (res.damageApplied !== undefined && res.damageApplied > 0) {
         parts.push(`${res.damageApplied} daño ${res.damageType ?? ""}`.trim());
       }
-      if (res.healingApplied !== undefined && res.healingApplied > 0) {
+      if (res.healingBlocked) {
+        parts.push("no recupera PG (curación bloqueada)");
+      } else if (res.healingApplied !== undefined && res.healingApplied > 0) {
         parts.push(`+${res.healingApplied} PG`);
+      }
+      if (res.aidApplied && res.aidApplied.length > 0) {
+        parts.push(
+          `Auxilio: ${res.aidApplied
+            .map(
+              (a) =>
+                `${a.targetName} ${a.hpBefore}→${a.hpAfter} PG (máx. ${a.hpMaxBefore}→${a.hpMaxAfter})`,
+            )
+            .join(", ")}`,
+        );
       }
       const targetDefeated =
         res.targetHpAfter !== undefined ? res.targetHpAfter <= 0 : undefined;
@@ -217,10 +249,13 @@ export function createCastSpellTool(rt: DmToolRuntime) {
         targetId: res.targetId,
         targetName: res.targetName,
         attackRoll: res.attackRoll,
+        ...(res.beamAttacks ? { beamAttacks: res.beamAttacks } : {}),
         savingThrow: res.savingThrow,
         damageApplied: res.damageApplied,
         damageType: res.damageType,
         healingApplied: res.healingApplied,
+        ...(res.healingBlocked ? { healingBlocked: true } : {}),
+        ...(res.aidApplied ? { aidApplied: res.aidApplied } : {}),
         targetHpAfter: res.targetHpAfter,
         ...(targetDefeated !== undefined ? { targetDefeated } : {}),
         ...(allEnemiesDefeated !== undefined ? { allEnemiesDefeated } : {}),

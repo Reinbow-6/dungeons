@@ -55,7 +55,7 @@ function buildPartyTestState(): GameState {
   const kael = base.characters.pc_kael!;
   return {
     ...base,
-    sceneId: "escena_08_otra_orilla",
+    sceneId: "escena_11_epilogo_vado",
     lastSeq: 10,
     unlockedClues: {
       escena_01_orilla: ["pista_orilla_14"],
@@ -207,6 +207,7 @@ describe("chronicle helpers", () => {
       "escena_01_orilla",
       "escena_03_parlamento",
       "escena_08_otra_orilla",
+      "escena_11_epilogo_vado",
     ]);
     expect(summary.keyDecisions.some((d) => d.detail?.includes("revertida"))).toBe(false);
     expect(summary.keyDecisions.some((d) => d.label.includes("Explorador del río → Aliado"))).toBe(
@@ -219,7 +220,7 @@ describe("chronicle helpers", () => {
     );
 
     expect(summary.stats).toEqual({
-      scenesVisited: 3,
+      scenesVisited: 4,
       combatsCount: 1,
       checksResolved: 2,
       checksSucceeded: 2,

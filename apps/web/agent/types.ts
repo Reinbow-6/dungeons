@@ -298,6 +298,8 @@ export interface CombatStartToolOutput {
       damageDice: string;
       damageType: string;
     }>;
+    attacksPerAction?: number;
+    attacksRemaining?: number;
   }>;
   seq?: number;
 }
@@ -332,6 +334,10 @@ export interface CombatAttackToolOutput {
   hit?: boolean;
   isCritical?: boolean;
   isCriticalMiss?: boolean;
+  /** Ataques por acción de Atacar (Ataque adicional / Multiattack). */
+  attacksPerAction?: number;
+  /** Ataques restantes de la Acción en este turno (0 = Acción agotada). */
+  attacksRemaining?: number;
   damageType?: string;
   damageExpressionUsed?: string | null;
   damageRolls?: number[];
@@ -582,6 +588,13 @@ export interface CastSpellToolOutput {
     isCritical: boolean;
     effectiveMode: "normal" | "advantage" | "disadvantage";
   };
+  beamAttacks?: Array<{
+    rolls: number[];
+    naturalRoll: number;
+    total: number;
+    hit: boolean;
+    isCritical: boolean;
+  }>;
   savingThrow?: {
     ability: string;
     dc: number;
@@ -594,6 +607,15 @@ export interface CastSpellToolOutput {
   damageApplied?: number;
   damageType?: string;
   healingApplied?: number;
+  healingBlocked?: boolean;
+  aidApplied?: Array<{
+    targetId: string;
+    targetName: string;
+    hpMaxBefore: number;
+    hpMaxAfter: number;
+    hpBefore: number;
+    hpAfter: number;
+  }>;
   targetHpAfter?: number;
   targetDefeated?: boolean;
   allEnemiesDefeated?: boolean;

@@ -1066,11 +1066,19 @@ export async function POST(req: Request) {
       });
       if (stale) return stale;
 
+      const attackerAfter = atkRes.combat.combatants.find(
+        (c) => c.id === atkRes.attackerId || c.actorId === atkRes.attackerId,
+      );
+      const attackerIsPc = attackerAfter?.kind === "pc";
       const expectedSeqAfterAttack = loaded.logHeadSeq + 1;
       let nextActiveCombatantName: string | undefined;
       if (
         !keepTurn &&
-        (actionCost ?? "action") === "action" &&
+        ((actionCost ?? "action") === "action" ||
+          actionCost === "bonus_action") &&
+        atkRes.attacksRemaining <= 0 &&
+        attackerAfter?.actionUsed === true &&
+        (!attackerIsPc || attackerAfter?.bonusActionUsed === true) &&
         atkRes.combat.active &&
         !atkRes.allEnemiesDefeated &&
         !atkRes.allPcsDefeated &&
@@ -1118,6 +1126,22 @@ export async function POST(req: Request) {
         attackNameEs: atkRes.attackNameEs,
         hit: atkRes.hit,
         isCritical: atkRes.isCritical,
+        attacksPerAction: atkRes.attacksPerAction,
+        attacksRemaining: atkRes.attacksRemaining,
+        ...(atkRes.attacksRemaining > 0
+          ? {
+              remainingAttacksHintEs: `Quedan ${atkRes.attacksRemaining} ataque(s) de esta Acción (Ataque adicional/Multiattack): no avances el turno; llamá de nuevo a declare_check con purpose: "attack" para el siguiente ataque.`,
+            }
+          : {}),
+        ...(attackerIsPc &&
+        atkRes.attacksRemaining === 0 &&
+        attackerAfter?.actionUsed === true &&
+        attackerAfter.bonusActionUsed === false
+          ? {
+              bonusActionPendingHintEs:
+                "Acción agotada; queda la Acción Adicional del PJ: usala si la declara o cerrá su turno con combat_next_turn.",
+            }
+          : {}),
         damageApplied: atkRes.damageApplied,
         damageType: atkRes.damageType,
         damageRolls: atkRes.damageRolls,

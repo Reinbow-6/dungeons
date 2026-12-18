@@ -8,7 +8,7 @@ import { commitToolEvent, RollModeZod, type DmToolRuntime } from "./runtime";
 export function createCombatAttackTool(rt: DmToolRuntime) {
   return tool({
     description:
-      "Resuelve un ataque en combate 5e (tirada 1d20 contra CA, críticos nat 20 / pifias nat 1, dados de daño, vulnerabilidades e inmunidades) y avanza automáticamente el turno del atacante activo salvo que keepTurn sea true. En modo híbrido, para ataques de PJs usá declare_check con purpose: 'attack'.",
+      "Resuelve un ataque en combate 5e (tirada 1d20 contra CA, críticos nat 20 / pifias nat 1, dados de daño, vulnerabilidades e inmunidades). Con Ataque adicional (PJ Nv. 5+) o Multiattack, cada llamada consume un ataque de la Acción. El turno avanza automáticamente recién cuando se agotan los ataques de la Acción y el atacante ya gastó su Acción Adicional (salvo keepTurn true); si la Acción Adicional sigue disponible, el turno queda abierto para usarla o cerrarlo con combat_next_turn. En modo híbrido, para ataques de PJs usá declare_check con purpose: 'attack'.",
     inputSchema: z
       .object({
         sceneId: z.string().min(1),
@@ -106,11 +106,38 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         messageEs = `${res.attackerName} impacta con ${res.attackNameEs} (${res.attackTotal} vs CA ${res.targetAc})${critTag} e inflige ${res.damageApplied} de daño (${res.damageType})${relTag}${sneakTag} a ${res.targetName} (${res.targetHpAfter} PG restantes).${defeatedTag}${concTag}`;
       }
 
+      const attackerAfter = res.combat.combatants.find(
+        (c) => c.id === res.attackerId || c.actorId === res.attackerId,
+      );
+      const attackerIsPc = attackerAfter?.kind === "pc";
+      const actionInProgress =
+        (input.actionCost ?? "action") === "action" &&
+        res.attacksRemaining > 0;
+      if (actionInProgress) {
+        messageEs += ` · Quedan ${res.attacksRemaining} ataque(s) de esta Acción (Ataque adicional/Multiattack): resolvelos con combat_attack en el mismo turno antes de avanzar.`;
+      }
+      const bonusActionPending =
+        attackerIsPc &&
+        attackerAfter !== undefined &&
+        res.attacksRemaining <= 0 &&
+        attackerAfter.actionUsed === true &&
+        attackerAfter.bonusActionUsed === false;
+      if (
+        bonusActionPending &&
+        (input.actionCost ?? "action") === "action"
+      ) {
+        messageEs += ` · Acción agotada; queda la Acción Adicional: usala si el jugador la declara (heal, cast_spell, use_feature o un ataque con actionCost bonus_action) o cerrá el turno con combat_next_turn.`;
+      }
+
       let nextActiveCombatantName: string | undefined;
       let turnAutoAdvanced = false;
       if (
         !input.keepTurn &&
-        (input.actionCost ?? "action") === "action" &&
+        ((input.actionCost ?? "action") === "action" ||
+          input.actionCost === "bonus_action") &&
+        res.attacksRemaining <= 0 &&
+        attackerAfter?.actionUsed === true &&
+        (!attackerIsPc || attackerAfter?.bonusActionUsed === true) &&
         res.combat.active &&
         !res.allEnemiesDefeated &&
         !res.allPcsDefeated &&
@@ -159,6 +186,8 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         hit: res.hit,
         isCritical: res.isCritical,
         isCriticalMiss: res.isCriticalMiss,
+        attacksPerAction: res.attacksPerAction,
+        attacksRemaining: res.attacksRemaining,
         damageType: res.damageType,
         damageExpressionUsed: res.damageExpressionUsed,
         damageRolls: res.damageRolls,
