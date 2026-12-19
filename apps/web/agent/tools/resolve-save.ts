@@ -9,7 +9,7 @@ import { AbilityZod, RollModeZod, type DmToolRuntime } from "./runtime";
 export function createResolveSaveTool(rt: DmToolRuntime) {
   return tool({
     description:
-      "Resuelve una tirada de salvación 5e contra una CD usando el motor determinista.",
+      "Resuelve una tirada de salvación 5e contra una CD usando el motor determinista (PJs en modo digital y enemigos/aliados activos en combate con sus salvaciones de statblock). Para PJs player-declared usá declare_check.",
     inputSchema: z
       .object({
         sceneId: z.string().min(1),

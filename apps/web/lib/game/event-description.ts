@@ -855,23 +855,51 @@ export function describeGameEvent(
       };
     }
 
+    case "COMBAT_ACTION_TAKEN": {
+      const actionKey = readString(payload, "action") ?? "acción";
+      const summary = readString(payload, "summaryEs");
+      const actorName = readString(payload, "actorName") ?? actor;
+      return {
+        seq: event.seq,
+        text: summary ?? `${actorName} usó ${actionKey}`,
+        title: `${actorName}: ${actionKey}`,
+        detail: readString(payload, "effectLabelEs"),
+        tone: "info",
+        toastTone: "neutral",
+        round,
+      };
+    }
+
     case "BOARD_TOKEN_MOVED": {
       const combatantName =
         readString(payload, "combatantName") ?? actor;
       const fromCoord = readString(payload, "fromCoord");
       const toCoord = readString(payload, "toCoord") ?? "casilla";
       const metersLabel = readString(payload, "metersLabelEs");
+      const difficultSquares = readNumber(payload, "difficultSquares") ?? 0;
+      const oaList = Array.isArray(payload.opportunityAttackTriggers)
+        ? payload.opportunityAttackTriggers
+        : [];
+      const extraParts: string[] = [];
+      if (difficultSquares > 0) {
+        extraParts.push(`terreno difícil (${difficultSquares} cas.)`);
+      }
+      if (oaList.length > 0) {
+        extraParts.push(`${oaList.length} OA disponible(s)`);
+      }
+      const baseDetail =
+        fromCoord && metersLabel
+          ? `${fromCoord} → ${toCoord} (${metersLabel})`
+          : undefined;
       return {
         seq: event.seq,
         text: `${combatantName} se movió a ${toCoord}`,
         title: `${combatantName} → ${toCoord}`,
         detail:
-          fromCoord && metersLabel
-            ? `${fromCoord} → ${toCoord} (${metersLabel})`
-            : undefined,
+          [baseDetail, ...extraParts].filter(Boolean).join(" · ") || undefined,
         rollText: metersLabel,
-        tone: "info",
-        toastTone: "neutral",
+        tone: oaList.length > 0 ? "condition" : "info",
+        toastTone: oaList.length > 0 ? "amber" : "neutral",
         round,
         quiet: true,
       };

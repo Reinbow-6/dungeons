@@ -113,6 +113,9 @@ export interface SrdMonster {
     wis: number;
     cha: number;
   };
+  proficiencyBonus?: number;
+  savingThrows?: Partial<Record<z.infer<typeof AbilitySchema>, number>>;
+  skills?: Partial<Record<z.infer<typeof SkillSchema>, number>>;
   damageVulnerabilities: string[];
   damageResistances: string[];
   damageImmunities: string[];

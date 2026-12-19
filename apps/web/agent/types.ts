@@ -405,6 +405,7 @@ export interface ApplyConditionToolOutput {
   conditionsAfter?: string[];
   exhaustionLevelAfter?: number;
   concentratingOnAfter?: string | null;
+  immuneConditions?: string[];
   seq?: number;
 }
 
@@ -768,9 +769,73 @@ export interface UseFeatureToolOutput {
   seq?: number;
 }
 
+export interface CombatActionToolInput {
+  sceneId: string;
+  actorId: string;
+  action:
+    | "dodge"
+    | "dash"
+    | "disengage"
+    | "help"
+    | "hide"
+    | "ready"
+    | "grapple"
+    | "shove";
+  targetId?: string;
+  actionCost?: "action" | "bonus_action" | "reaction" | "free";
+  helpKind?: "attack" | "ability_check";
+  dc?: number;
+  readyTriggerEs?: string;
+  shoveMode?: "prone" | "push";
+  saveAbility?: "str" | "dex";
+  keepTurn?: boolean;
+  reason?: string;
+}
+
+export interface CombatActionToolOutput {
+  ok: boolean;
+  code?: string;
+  messageEs: string;
+  action?: string;
+  actorId?: string;
+  actorName?: string;
+  targetId?: string;
+  targetName?: string;
+  movementAddedFeet?: number;
+  movementRemainingAfter?: number;
+  checkResult?: {
+    skill: "stealth";
+    dc: number;
+    rolls: number[];
+    naturalRoll: number;
+    modifier: number;
+    total: number;
+    success: boolean;
+  };
+  saveResult?: {
+    ability: "str" | "dex";
+    dc: number;
+    rolls: number[];
+    naturalRoll: number;
+    modifier: number;
+    total: number;
+    saved: boolean;
+  };
+  conditionApplied?: string;
+  pushedToCoord?: string;
+  pushedFeet?: number;
+  effectLabelEs?: string;
+  attacksPerAction?: number;
+  attacksRemaining?: number;
+  nextActiveCombatantName?: string;
+  turnAutoAdvanced?: boolean;
+  seq?: number;
+}
+
 export interface MoveCombatantToolInput {
   combatantId: string;
   coord: string;
+  forced?: boolean;
 }
 
 export interface MoveCombatantToolOutput {
@@ -783,6 +848,17 @@ export interface MoveCombatantToolOutput {
   toCoord?: string;
   squares?: number;
   metersLabelEs?: string;
+  costFeet?: number;
+  difficultSquares?: number;
+  movementRemainingAfter?: number;
+  opportunityAttackTriggers?: Array<{
+    attackerId: string;
+    attackerName: string;
+    attackerKind: "pc" | "enemy" | "ally" | "neutral";
+    targetId: string;
+    targetName: string;
+    reachFeet: number;
+  }>;
   seq?: number;
 }
 
@@ -826,6 +902,10 @@ export type DmToolSetTypes = {
   combat_attack: {
     input: CombatAttackToolInput;
     output: CombatAttackToolOutput;
+  };
+  combat_action: {
+    input: CombatActionToolInput;
+    output: CombatActionToolOutput;
   };
   combat_next_turn: {
     input: CombatNextTurnToolInput;

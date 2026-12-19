@@ -55,6 +55,7 @@ const LABELS: Record<DmToolPart["type"], string> = {
   "tool-lookup_rules": "Consulta SRD 5.2.1",
   "tool-combat_start": "Inicio de combate",
   "tool-combat_attack": "Ataque en combate",
+  "tool-combat_action": "Acción de combate",
   "tool-combat_next_turn": "Siguiente turno",
   "tool-combat_end": "Fin de combate",
   "tool-combat_disposition": "Cambio de bando",
@@ -99,6 +100,8 @@ function ToolCategoryIcon({
       return <SwordsIcon className={cls} />;
     case "tool-combat_attack":
       return <CrosshairIcon className={cls} />;
+    case "tool-combat_action":
+      return <ShieldCheckIcon className={cls} />;
     case "tool-combat_next_turn":
       return <ArrowRightIcon className={cls} />;
     case "tool-combat_end":
@@ -412,8 +415,28 @@ function summarizeTool(part: DmToolPart): {
         details: out,
       };
     }
+    case "tool-combat_action": {
+      const out = part.output;
+      return {
+        title:
+          out.ok && out.actorName && out.action
+            ? `${out.actorName}: ${out.action}`
+            : label,
+        description: out.messageEs,
+        badge: out.ok
+          ? {
+              label: out.conditionApplied ?? (out.action ?? "Listo"),
+              tone: out.saveResult && !out.saveResult.saved ? "amber" : "neutral",
+            }
+          : { label: out.code ?? "Error", tone: "rose" },
+        isError: !out.ok,
+        details: out,
+      };
+    }
     case "tool-move_combatant": {
       const out = part.output;
+      const hasOa =
+        Boolean(out.opportunityAttackTriggers && out.opportunityAttackTriggers.length > 0);
       return {
         title:
           out.ok && out.combatantName && out.toCoord
@@ -422,8 +445,12 @@ function summarizeTool(part: DmToolPart): {
         description: out.messageEs,
         badge: out.ok
           ? {
-              label: out.metersLabelEs ?? out.toCoord ?? "Movido",
-              tone: "neutral",
+              label: hasOa
+                ? "OA"
+                : out.difficultSquares && out.difficultSquares > 0
+                  ? `${out.metersLabelEs ?? out.toCoord ?? "Movido"} · dif.`
+                  : (out.metersLabelEs ?? out.toCoord ?? "Movido"),
+              tone: hasOa ? "amber" : "neutral",
             }
           : { label: out.code ?? "Error", tone: "rose" },
         isError: !out.ok,

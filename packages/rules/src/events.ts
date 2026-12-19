@@ -42,6 +42,7 @@ export const EventTypeSchema = z.enum([
   'INVENTORY_CHANGED',
   'COMBAT_STARTED',
   'COMBAT_ATTACK',
+  'COMBAT_ACTION_TAKEN',
   'COMBAT_TURN_ADVANCED',
   'COMBAT_DISPOSITION_CHANGED',
   'COMBAT_ENDED',
@@ -270,6 +271,7 @@ export type GameEvent = z.infer<typeof GameEventSchema>;
 function cloneEffect(ef: ActiveEffect): ActiveEffect {
   return {
     ...ef,
+    ...(ef.repeatSave ? { repeatSave: { ...ef.repeatSave } } : {}),
     modifiers: ef.modifiers.map((m) => ({
       ...m,
       ...(m.predicate ? { predicate: [...m.predicate] } : {}),
@@ -318,6 +320,12 @@ export function cloneCombatState(combat: CombatState): CombatState {
         ? { activeEffects: c.activeEffects.map(cloneEffect) }
         : {}),
       ...(c.position ? { position: { ...c.position } } : {}),
+      ...(c.savingThrows ? { savingThrows: { ...c.savingThrows } } : {}),
+      ...(c.skills ? { skills: { ...c.skills } } : {}),
+      ...(c.conditionImmunities
+        ? { conditionImmunities: [...c.conditionImmunities] }
+        : {}),
+      ...(c.traitsEs ? { traitsEs: [...c.traitsEs] } : {}),
     })),
     ...(combat.board
       ? {
@@ -328,7 +336,17 @@ export function cloneCombatState(combat: CombatState): CombatState {
             ...(combat.board.tiles
               ? { tiles: { ...combat.board.tiles } }
               : {}),
+            ...(combat.board.enforceRange !== undefined
+              ? { enforceRange: combat.board.enforceRange }
+              : {}),
           },
+        }
+      : {}),
+    ...(combat.pendingOpportunityAttacks
+      ? {
+          pendingOpportunityAttacks: combat.pendingOpportunityAttacks.map(
+            (p) => ({ ...p }),
+          ),
         }
       : {}),
   };
@@ -666,10 +684,20 @@ export function applyDelta(
     for (const rem of delta.effectsRemoved ?? []) {
       const char = ensureCloned(rem.targetId);
       if (char) {
-        char.activeEffects = removeEffectList(
-          char.activeEffects,
-          rem.effectId,
-        ).nextEffects;
+        const res = removeEffectList(char.activeEffects, rem.effectId);
+        char.activeEffects = res.nextEffects;
+        if (
+          res.removedEffect?.linkedCondition &&
+          char.conditions.includes(res.removedEffect.linkedCondition) &&
+          !(char.activeEffects ?? []).some(
+            (e) => e.linkedCondition === res.removedEffect?.linkedCondition,
+          )
+        ) {
+          conditionChangedActors.add(rem.targetId);
+          char.conditions = char.conditions.filter(
+            (c) => c !== res.removedEffect?.linkedCondition,
+          );
+        }
       }
     }
 

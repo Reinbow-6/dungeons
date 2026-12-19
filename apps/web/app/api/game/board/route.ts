@@ -28,6 +28,7 @@ const MoveTokenBodySchema = z.object({
     x: z.number().int().min(0).max(23),
     y: z.number().int().min(0).max(23),
   }),
+  forced: z.boolean().optional(),
 });
 
 const SetTileBodySchema = z.object({
@@ -50,11 +51,18 @@ const ResetOrClearBodySchema = z.object({
   action: z.enum(["reset_layout", "clear_tiles"]),
 });
 
+const SetRulesBodySchema = z.object({
+  campaignId: z.string().min(1),
+  action: z.literal("set_rules"),
+  enforceRange: z.boolean(),
+});
+
 const BoardRequestBodySchema = z.discriminatedUnion("action", [
   MoveTokenBodySchema,
   SetTileBodySchema,
   ResizeBoardBodySchema,
   ResetOrClearBodySchema,
+  SetRulesBodySchema,
 ]);
 
 type BoardRequestBody = z.infer<typeof BoardRequestBodySchema>;
@@ -134,6 +142,19 @@ function executeBoardMutation(
         to: body.to,
         actorId,
         source: "engine",
+        ...(body.forced ? { forced: true } : {}),
+      },
+      ctx,
+    );
+  }
+
+  if (body.action === "set_rules") {
+    return updateCombatBoard(
+      state,
+      {
+        action: "set_rules",
+        enforceRange: body.enforceRange,
+        actorId,
       },
       ctx,
     );
@@ -324,6 +345,14 @@ export async function POST(req: Request) {
         ok: true,
         state: authoritativeState,
         event: res.event,
+        ...("costFeet" in res
+          ? {
+              costFeet: res.costFeet,
+              difficultSquares: res.difficultSquares,
+              movementRemainingAfter: res.movementRemainingAfter,
+              opportunityAttackTriggers: res.opportunityAttackTriggers,
+            }
+          : {}),
       },
       { status: 200, headers },
     );

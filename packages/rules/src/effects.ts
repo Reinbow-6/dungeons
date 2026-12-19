@@ -1182,3 +1182,163 @@ export function collectSleepBreakOnDamage(
   }
   return { effectIds: [...removedIds], conditions };
 }
+
+/**
+ * SRD 5.2.1 *Disengage*: devuelve true si algún efecto activo inhibe ataques de oportunidad.
+ */
+export function hasOpportunityAttackImmunity(
+  effects: readonly ActiveEffect[] | undefined,
+): boolean {
+  return (effects ?? []).some((ef) => ef.preventsOpportunityAttacks === true);
+}
+
+/**
+ * Construye el ActiveEffect determinista para las acciones estándar de combate
+ * (9C-1 `RUL-02a`: Dodge, Disengage, Help, Hide, Ready, Grapple).
+ */
+export function buildCombatActionEffect(params: {
+  action: 'dodge' | 'disengage' | 'help' | 'hide' | 'ready' | 'grapple';
+  effectId: string;
+  sourceActorId: string;
+  helpKind?: 'attack' | 'ability_check';
+  readyTriggerEs?: string;
+}): ActiveEffect {
+  switch (params.action) {
+    case 'dodge':
+      return {
+        id: params.effectId,
+        slug: 'action:dodge',
+        labelEs: 'Esquivar (desventaja a atacantes, ventaja salv. DES)',
+        sourceActorId: params.sourceActorId,
+        durationRounds: 1,
+        remainingRounds: 1,
+        expiryTiming: 'start_of_owner_turn',
+        expiresOnCombatEnd: true,
+        modifiers: [
+          {
+            slug: 'action:dodge:attack',
+            labelEs: 'Esquivar (desventaja a atacantes)',
+            target: 'attack',
+            type: 'status',
+            predicate: ['!condition:incapacitated'],
+            imposesDisadvantageAgainst: true,
+          },
+          {
+            slug: 'action:dodge:dex-save',
+            labelEs: 'Esquivar (ventaja salvación DES)',
+            target: 'save',
+            type: 'status',
+            predicate: ['save:dex', '!condition:incapacitated'],
+            grantsAdvantage: true,
+          },
+        ],
+      };
+
+    case 'disengage':
+      return {
+        id: params.effectId,
+        slug: 'action:disengage',
+        labelEs: 'Retirarse (sin ataques de oportunidad)',
+        sourceActorId: params.sourceActorId,
+        durationRounds: 1,
+        remainingRounds: 1,
+        expiryTiming: 'end_of_owner_turn',
+        expiresOnCombatEnd: true,
+        preventsOpportunityAttacks: true,
+        modifiers: [],
+      };
+
+    case 'help':
+      if (params.helpKind === 'attack') {
+        return {
+          id: params.effectId,
+          slug: 'action:help',
+          labelEs: 'Ayudar (ventaja al próximo ataque contra este objetivo)',
+          sourceActorId: params.sourceActorId,
+          durationRounds: 1,
+          remainingRounds: 1,
+          expiryTiming: 'start_of_source_turn',
+          expiresOnCombatEnd: true,
+          consumeOnUse: true,
+          modifiers: [
+            {
+              slug: 'action:help:attack',
+              labelEs: 'Ayudar (ventaja próximo ataque)',
+              target: 'attack',
+              type: 'circumstance',
+              grantsAdvantageAgainst: true,
+            },
+          ],
+        };
+      }
+      return {
+        id: params.effectId,
+        slug: 'action:help',
+        labelEs: 'Ayudar (ventaja en próxima prueba)',
+        sourceActorId: params.sourceActorId,
+        durationRounds: 1,
+        remainingRounds: 1,
+        expiryTiming: 'start_of_source_turn',
+        expiresOnCombatEnd: true,
+        consumeOnUse: true,
+        modifiers: [
+          {
+            slug: 'action:help:check',
+            labelEs: 'Ayudar (ventaja próxima prueba)',
+            target: 'check',
+            type: 'circumstance',
+            grantsAdvantage: true,
+          },
+        ],
+      };
+
+    case 'hide':
+      return {
+        id: params.effectId,
+        slug: 'action:hide',
+        labelEs: 'Escondido (ventaja al atacar, condición invisible)',
+        sourceActorId: params.sourceActorId,
+        durationRounds: null,
+        remainingRounds: null,
+        expiresOnCombatEnd: true,
+        consumeOnUse: true,
+        linkedCondition: 'invisible',
+        modifiers: [
+          {
+            slug: 'action:hide:attack',
+            labelEs: 'Escondido (ventaja al atacar)',
+            target: 'attack',
+            type: 'circumstance',
+            grantsAdvantage: true,
+          },
+        ],
+      };
+
+    case 'ready':
+      return {
+        id: params.effectId,
+        slug: 'action:ready',
+        labelEs: `Acción preparada (${params.readyTriggerEs ?? 'al activarse el disparador'})`,
+        sourceActorId: params.sourceActorId,
+        durationRounds: 1,
+        remainingRounds: 1,
+        expiryTiming: 'start_of_owner_turn',
+        expiresOnCombatEnd: true,
+        readyTriggerEs: params.readyTriggerEs ?? 'al activarse el disparador',
+        modifiers: [],
+      };
+
+    case 'grapple':
+      return {
+        id: params.effectId,
+        slug: 'action:grapple',
+        labelEs: 'Agarrado (velocidad 0)',
+        sourceActorId: params.sourceActorId,
+        durationRounds: null,
+        remainingRounds: null,
+        expiresOnCombatEnd: true,
+        linkedCondition: 'grappled',
+        modifiers: [],
+      };
+  }
+}

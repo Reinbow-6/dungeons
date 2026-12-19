@@ -9,7 +9,7 @@ import { Condition5eZod, type DmToolRuntime } from "./runtime";
 export function createApplyConditionTool(rt: DmToolRuntime) {
   return tool({
     description:
-      "Aplica o remueve condiciones oficiales SRD 5.2.1 (blinded, frightened, prone, restrained, poisoned, paralyzed, stunned, unconscious, invisible, incapacitated, exhaustion), niveles de agotamiento o concentración sobre un personaje.",
+      "Aplica o remueve condiciones oficiales SRD 5.2.1 (blinded, frightened, prone, restrained, poisoned, paralyzed, stunned, unconscious, invisible, incapacitated, exhaustion), niveles de agotamiento o concentración sobre un PJ o un combatiente enemigo/aliado activo (respetando sus inmunidades a condiciones).",
     inputSchema: z
       .object({
         sceneId: z.string().min(1),
@@ -63,13 +63,20 @@ export function createApplyConditionTool(rt: DmToolRuntime) {
         res.conditionsAfter.length > 0
           ? res.conditionsAfter.join(", ")
           : "ninguna";
+      const immuneNote =
+        res.immuneConditions && res.immuneConditions.length > 0
+          ? ` (inmune a: ${res.immuneConditions.join(", ")})`
+          : "";
       return {
         ok: true,
-        messageEs: `Estado actualizado para ${res.actorId}: condiciones [${condText}], agotamiento ${res.exhaustionLevelAfter}, concentración ${res.concentratingOnAfter ?? "ninguna"}.`,
+        messageEs: `Estado actualizado para ${res.actorId}: condiciones [${condText}]${immuneNote}, agotamiento ${res.exhaustionLevelAfter}, concentración ${res.concentratingOnAfter ?? "ninguna"}.`,
         actorId: res.actorId,
         conditionsAfter: res.conditionsAfter,
         exhaustionLevelAfter: res.exhaustionLevelAfter,
         concentratingOnAfter: res.concentratingOnAfter,
+        ...(res.immuneConditions && res.immuneConditions.length > 0
+          ? { immuneConditions: res.immuneConditions }
+          : {}),
         seq: res.event.seq,
       };
     },

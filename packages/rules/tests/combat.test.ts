@@ -106,16 +106,21 @@ describe('5e-lite combat engine', () => {
       {
         id: 'shortbow',
         nameEs: 'Arco corto',
+        kind: 'ranged',
         attackBonus: 5,
         damageDice: '1d6+3',
         damageType: 'piercing',
+        rangeFeet: 80,
+        longRangeFeet: 320,
       },
       {
         id: 'shortsword',
         nameEs: 'Espada corta',
+        kind: 'melee',
         attackBonus: 5,
         damageDice: '1d6+3',
         damageType: 'piercing',
+        reachFeet: 5,
       },
     ]);
 
@@ -143,9 +148,11 @@ describe('5e-lite combat engine', () => {
       {
         id: 'longsword',
         nameEs: 'Espada larga',
+        kind: 'melee',
         attackBonus: 5,
         damageDice: '1d8+3',
         damageType: 'slashing',
+        reachFeet: 5,
       },
     ]);
 
@@ -160,9 +167,13 @@ describe('5e-lite combat engine', () => {
       {
         id: 'dagger',
         nameEs: 'Daga',
+        kind: 'melee',
         attackBonus: 5,
         damageDice: '1d4+3',
         damageType: 'piercing',
+        reachFeet: 5,
+        rangeFeet: 20,
+        longRangeFeet: 60,
       },
     ]);
 
@@ -174,9 +185,11 @@ describe('5e-lite combat engine', () => {
       {
         id: 'unarmed',
         nameEs: 'Golpe desarmado',
+        kind: 'melee',
         attackBonus: 5,
         damageDice: '1d4+3',
         damageType: 'bludgeoning',
+        reachFeet: 5,
       },
     ]);
   });

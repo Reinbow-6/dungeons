@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   AbilitiesBlockSchema,
+  AbilitySchema,
   RulesetProfileSchema,
   SkillSchema,
   type GameState,
@@ -44,15 +45,18 @@ export const AdventureCreatureSchema = z.object({
   id: z.string().min(1),
   nameEs: z.string().min(1),
   srdBaseIndex: z.string().min(1).optional(),
+  creatureType: z.string().min(1).optional(),
   cr: z.number().nonnegative(),
   ac: z.number().int().min(1).max(30),
   hp: z.number().int().min(1),
   speedTextEs: z.string().min(1),
   abilities: AbilitiesBlockSchema,
+  savingThrows: z.record(AbilitySchema, z.number().int()).optional(),
   skills: z.record(SkillSchema, z.number().int()).default({}),
   vulnerabilities: z.array(z.string().min(1)).default([]),
   immunities: z.array(z.string().min(1)).default([]),
   resistances: z.array(z.string().min(1)).optional(),
+  conditionImmunities: z.array(z.string().min(1)).optional(),
   traitsEs: z.array(z.string().min(1)).default([]),
   attacks: z.array(AdventureCreatureAttackSchema).min(1),
   /** Ataques por acción de Atacar en el statblock (Multiattack): 2 = "hace dos ataques". */

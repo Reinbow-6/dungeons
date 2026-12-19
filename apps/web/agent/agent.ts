@@ -29,6 +29,7 @@ import { getSpell, spellDisplayName } from "@dungeons/srd";
 import { createApplyConditionTool } from "@/agent/tools/apply-condition";
 import { createAwardXpTool } from "@/agent/tools/award-xp";
 import { createCastSpellTool } from "@/agent/tools/cast-spell";
+import { createCombatActionTool } from "@/agent/tools/combat-action";
 import { createCombatAttackTool } from "@/agent/tools/combat-attack";
 import { createCombatDispositionTool } from "@/agent/tools/combat-disposition";
 import { createCombatEndTool } from "@/agent/tools/combat-end";
@@ -408,8 +409,9 @@ export function buildDmDynamicTurnContext(
               (c.attacksPerAction ?? 1) > 1
                 ? ` — ${c.attacksRemaining ?? c.attacksPerAction}/${c.attacksPerAction} ataques por Acción (Ataque adicional/Multiattack)`
                 : "";
+            const typeTag = c.creatureType ? `, ${c.creatureType}` : "";
             const extrasStr = extras.length > 0 ? ` | ${extras.join(" · ")}` : "";
-            return `- ${idx + 1}. **${sanitizeUntrustedText(c.name, 80)}** (id: \`${c.id}\`, ${roleLabel})${statusTag} — Ini ${c.initiative} | PG ${c.hp.current}/${c.hp.max} | CA ${acLabel}${extrasStr}\n  - Ataques: ${attacksList || "ninguno"}${attacksPerActionTag}`;
+            return `- ${idx + 1}. **${sanitizeUntrustedText(c.name, 80)}** (id: \`${c.id}\`, ${roleLabel}${typeTag})${statusTag} — Ini ${c.initiative} | PG ${c.hp.current}/${c.hp.max} | CA ${acLabel}${extrasStr}\n  - Ataques: ${attacksList || "ninguno"}${attacksPerActionTag}`;
           })
           .join("\n");
 
@@ -437,12 +439,28 @@ export function buildDmDynamicTurnContext(
 
         const npcTurnHint =
           currentTurn && currentTurn.kind !== "pc"
-            ? " — [TURNO DE NPC/ENEMIGO: resolvelo AHORA con combat_attack o combat_next_turn hasta que vuelva a ser turno de un PJ]"
+            ? " — [TURNO DE NPC/ENEMIGO: resolvelo AHORA con combat_attack, combat_action o combat_next_turn hasta que vuelva a ser turno de un PJ]"
+            : "";
+
+        const pendingOaLine =
+          activeCombat.pendingOpportunityAttacks &&
+          activeCombat.pendingOpportunityAttacks.length > 0
+            ? `\n- **Ataques de oportunidad pendientes:** ${activeCombat.pendingOpportunityAttacks
+                .map((p) => {
+                  const aName =
+                    activeCombat.combatants.find((c) => c.id === p.attackerId)
+                      ?.name ?? p.attackerId;
+                  const tName =
+                    activeCombat.combatants.find((c) => c.id === p.targetId)
+                      ?.name ?? p.targetId;
+                  return `${aName} (\`${p.attackerId}\`) → ${tName} (\`${p.targetId}\`)`;
+                })
+                .join(", ")} — usá \`combat_attack\` con \`actionCost: "reaction"\` si ataca.`
             : "";
 
         const boardSummary = summarizeBoardForPrompt(activeCombat);
         return `\n### Combate activo (Ronda ${activeCombat.round})
-- **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)${npcTurnHint}` : "ninguno"}${econLine}
+- **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)${npcTurnHint}` : "ninguno"}${econLine}${pendingOaLine}
 - **Regla de ritmo y táctica:** narrá este turno en **1 a 2 oraciones breves**; los enemigos priorizan PJs de pie y amenazantes antes que PJs inconscientes a 0 PG (salvo crueldad explícita y telegrafiada).
 ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
 `;
@@ -767,6 +785,7 @@ export function createDmTools(rt: DmToolRuntime) {
     lookup_rules: createLookupRulesTool(rt),
     combat_start: createCombatStartTool(rt),
     combat_attack: createCombatAttackTool(rt),
+    combat_action: createCombatActionTool(rt),
     combat_next_turn: createCombatNextTurnTool(rt),
     combat_end: createCombatEndTool(rt),
     combat_disposition: createCombatDispositionTool(rt),
@@ -821,6 +840,7 @@ export function selectActiveDmToolNames(
 
   if (!inCombat) {
     excluded.add("combat_attack");
+    excluded.add("combat_action");
     excluded.add("combat_next_turn");
     excluded.add("combat_end");
     excluded.add("combat_disposition");
@@ -831,6 +851,12 @@ export function selectActiveDmToolNames(
     excluded.add("transition_scene");
   }
 
+  const hasNonPcCombatants =
+    inCombat &&
+    (state.combat?.combatants ?? []).some(
+      (c) => c.kind !== "pc" && !c.defeated,
+    );
+
   if (!hasSpellcaster) {
     excluded.add("cast_spell");
   }
@@ -838,8 +864,10 @@ export function selectActiveDmToolNames(
     excluded.add("death_save");
   }
   if (!hasEngineRolled) {
-    excluded.add("resolve_check");
-    excluded.add("resolve_save");
+    if (!hasNonPcCombatants) {
+      excluded.add("resolve_check");
+      excluded.add("resolve_save");
+    }
     excluded.add("investigate");
     excluded.add("death_save");
   }

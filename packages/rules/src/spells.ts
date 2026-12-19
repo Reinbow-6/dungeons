@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { formatMetersLabelEs, measureGridDistance } from './board.js';
 import {
   consumeCombatActionEconomy,
   doubleDiceExpression,
+  evaluateNonPcSaveMod,
   validateCombatActionEconomy,
 } from './combat.js';
 import {
@@ -91,6 +93,8 @@ export interface CoreSpellSpec {
   /** SRD 5.2.1 *Divine Smite*: Acción Adicional inmediatamente después de impactar cuerpo a cuerpo. */
   requiresMeleeHit?: boolean;
   damageType?: string;
+  /** Alcance máximo SRD 5.2.1 en pies (0 = Personal, 5 = Toque). */
+  rangeFeet?: number;
   appliedConditionOnFail?: Condition5e;
   cantripScales?: boolean;
   ritual?: boolean;
@@ -107,6 +111,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: false,
     baseDice: '1d10',
     damageType: 'fire',
+    rangeFeet: 120,
     cantripScales: true,
     summaryEs: 'Ataque mágico a distancia que inflige daño por fuego.',
   },
@@ -119,6 +124,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: false,
     baseDice: '1d8',
     damageType: 'cold',
+    rangeFeet: 60,
     cantripScales: true,
     summaryEs: 'Ataque mágico a distancia de frío (-3 m de velocidad hasta tu próximo turno).',
   },
@@ -131,6 +137,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: false,
     baseDice: '1d10',
     damageType: 'necrotic',
+    rangeFeet: 5,
     cantripScales: true,
     summaryEs: 'Ataque mágico cuerpo a cuerpo necrótico que impide curarse.',
   },
@@ -144,6 +151,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: false,
     baseDice: '1d8',
     damageType: 'radiant',
+    rangeFeet: 60,
     cantripScales: true,
     summaryEs: 'Llama divina (salvación de DES o daño radiante).',
   },
@@ -157,6 +165,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: false,
     baseDice: '1d6',
     damageType: 'acid',
+    rangeFeet: 60,
     cantripScales: true,
     summaryEs: 'Burbuja ácida (salvación de DES o daño ácido).',
   },
@@ -169,6 +178,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: false,
     baseDice: '1d8',
     damageType: 'fire',
+    rangeFeet: 60,
     cantripScales: true,
     summaryEs: 'Llama primigenia que ilumina y puede arrojarse como ataque mágico a distancia.',
   },
@@ -182,6 +192,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '1d10',
     beamPerTier: true,
     damageType: 'force',
+    rangeFeet: 120,
     summaryEs:
       'Rayo de energía arcana de fuerza a distancia (1d10 fuerza; 2/3/4 rayos a Nv. 5/11/17, cada uno con su propio ataque).',
   },
@@ -219,6 +230,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '4d6',
     upcastDicePerLevel: '1d6',
     damageType: 'radiant',
+    rangeFeet: 120,
     summaryEs: 'Ataque mágico radiante; el siguiente ataque contra el objetivo tiene ventaja.',
   },
   'magic-missile': {
@@ -231,6 +243,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseProjectiles: 3,
     projectilesPerUpcast: 1,
     damageType: 'force',
+    rangeFeet: 120,
     summaryEs: 'Dardos de fuerza que impactan automáticamente (3 dardos en Nv. 1, +1 por nivel superior).',
   },
   'burning-hands': {
@@ -244,6 +257,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '3d6',
     upcastDicePerLevel: '1d6',
     damageType: 'fire',
+    rangeFeet: 15,
     summaryEs: 'Cono de fuego (salvación de DES para recibir mitad de daño).',
   },
   thunderwave: {
@@ -257,6 +271,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '2d8',
     upcastDicePerLevel: '1d8',
     damageType: 'thunder',
+    rangeFeet: 15,
     summaryEs: 'Onda de choque (salvación de CON mitad; empuja 3 m si falla).',
   },
   'inflict-wounds': {
@@ -270,6 +285,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '2d10',
     upcastDicePerLevel: '1d10',
     damageType: 'necrotic',
+    rangeFeet: 5,
     summaryEs: 'Toque necrótico SRD 5.2.1 (salvación de CON mitad).',
   },
   'cure-wounds': {
@@ -281,6 +297,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '2d8',
     upcastDicePerLevel: '2d8',
     addsSpellMod: true,
+    rangeFeet: 5,
     summaryEs: 'Curación de toque SRD 5.2.1 (2d8 + mod de lanzamiento).',
   },
   'healing-word': {
@@ -293,6 +310,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '2d4',
     upcastDicePerLevel: '2d4',
     addsSpellMod: true,
+    rangeFeet: 60,
     summaryEs: 'Curación a distancia como Acción Adicional SRD 5.2.1 (2d4 + mod).',
   },
   bless: {
@@ -301,6 +319,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     level: 1,
     kind: 'utility',
     concentration: true,
+    rangeFeet: 30,
     summaryEs: 'Concentración: hasta 3 aliados suman +1d4 a ataques y salvaciones.',
   },
   bane: {
@@ -311,6 +330,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     saveAbility: 'cha',
     halfOnSave: false,
     concentration: true,
+    rangeFeet: 30,
     summaryEs: 'Concentración (salvación de CAR): enemigos restan 1d4 a ataques y salvaciones.',
   },
   'shield-of-faith': {
@@ -320,6 +340,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     kind: 'utility',
     castingAction: 'bonus_action',
     concentration: true,
+    rangeFeet: 60,
     summaryEs: 'Concentración: +2 a la CA de una criatura a 18 m.',
   },
   shield: {
@@ -329,6 +350,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     kind: 'utility',
     castingAction: 'reaction',
     concentration: false,
+    rangeFeet: 0,
     summaryEs: 'Reacción: +5 a la CA hasta el inicio de tu próximo turno y bloquea Proyectil mágico.',
   },
   sleep: {
@@ -339,6 +361,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     saveAbility: 'wis',
     halfOnSave: false,
     concentration: true,
+    rangeFeet: 60,
     appliedConditionOnFail: 'incapacitated',
     summaryEs: 'Concentración SRD 5.2.1 (salvación de SAB): incapacita y duerme al objetivo.',
   },
@@ -350,6 +373,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     saveAbility: 'dex',
     halfOnSave: false,
     concentration: true,
+    rangeFeet: 60,
     summaryEs: 'Concentración (salvación de DES): los objetivos brillan y los ataques contra ellos tienen ventaja.',
   },
   'hunters-mark': {
@@ -361,6 +385,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: true,
     baseDice: '1d6',
     damageType: 'force',
+    rangeFeet: 90,
     summaryEs:
       'Acción adicional + Concentración: marcás a una presa; tus ataques con arma contra ella infligen +1d6 de daño de fuerza.',
   },
@@ -372,6 +397,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     saveAbility: 'str',
     halfOnSave: false,
     concentration: true,
+    rangeFeet: 90,
     appliedConditionOnFail: 'restrained',
     summaryEs:
       'Concentración (salvación de FUE): raíces y maleza apresan a las criaturas en un cuadrado de 6 m.',
@@ -385,6 +411,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     concentration: true,
     baseDice: '1d6',
     damageType: 'necrotic',
+    rangeFeet: 90,
     summaryEs:
       'Acción adicional + Concentración: maldecís un objetivo; tus ataques le infligen +1d6 de daño necrótico.',
   },
@@ -400,6 +427,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '2d10',
     upcastDicePerLevel: '1d10',
     damageType: 'fire',
+    rangeFeet: 60,
     summaryEs:
       'Reacción al recibir daño (salvación de DES mitad): llamas infernales infligen 2d10 de daño por fuego.',
   },
@@ -414,8 +442,9 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '2d8',
     upcastDicePerLevel: '1d8',
     damageType: 'radiant',
+    rangeFeet: 5,
     summaryEs:
-      'Acción adicional tras impactar cuerpo a cuerpo: inflige 2d8 de daño radiante adicional (+1d8 por nivel superior).',
+      'Acción adicional tras impactar cuerpo a cuerpo: inflige 2d8 de daño radiante adicional (+1d8 por nivel superior; +1d8 extra contra infernales o no muertos).',
   },
   'detect-magic': {
     id: 'detect-magic',
@@ -424,6 +453,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     kind: 'utility',
     concentration: true,
     ritual: true,
+    rangeFeet: 0,
     summaryEs:
       'Concentración / Ritual: percibís auras mágicas y sus escuelas a 9 m durante 10 minutos.',
   },
@@ -438,6 +468,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseProjectiles: 3,
     projectilesPerUpcast: 1,
     damageType: 'fire',
+    rangeFeet: 120,
     summaryEs: 'Tres rayos de fuego a distancia (2d6 fuego cada uno).',
   },
   'hold-person': {
@@ -448,6 +479,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     saveAbility: 'wis',
     halfOnSave: false,
     concentration: true,
+    rangeFeet: 60,
     appliedConditionOnFail: 'paralyzed',
     summaryEs: 'Concentración (salvación de SAB): paraliza a un humanoide.',
   },
@@ -460,6 +492,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     flatBonus: 5,
     flatBonusRaisesHpMax: true,
     maxTargets: 3,
+    rangeFeet: 30,
     summaryEs:
       'Hasta 3 criaturas: +5 a PG máximos y actuales (+5 por nivel de espacio superior; dura 8 horas).',
   },
@@ -565,6 +598,7 @@ export const SpellFallbackMetaSchema = z.object({
    * (el motor ya no lo deriva de `level >= 1`).
    */
   halfOnSave: z.boolean().optional(),
+  rangeFeet: z.number().int().min(0).max(5280).optional(),
   ritual: z.boolean().optional(),
 });
 
@@ -599,6 +633,7 @@ export const ResolveCastSpellInputSchema = z
     actionCost: CombatActionCostSchema.optional(),
     asRitual: z.boolean().optional(),
     mode: RollModeSchema.optional(),
+    enforceRange: z.boolean().optional(),
     reason: z.string().trim().max(500).optional(),
     declared: z
       .object({
@@ -634,6 +669,7 @@ export type CastSpellErrorCode =
   | 'DIE_OUT_OF_RANGE'
   | 'UNSUPPORTED_SPELL_METADATA'
   | 'SMITE_REQUIRES_MELEE_HIT'
+  | 'OUT_OF_RANGE'
   | ActionEconomyErrorCode;
 
 export type ResolveCastSpellResult =
@@ -801,6 +837,7 @@ function resolveSpellSpec(
       halfOnSave: fallback.halfOnSave === true,
       baseDice: fallback.damageDice ?? undefined,
       damageType: fallback.damageType ?? undefined,
+      ...(fallback.rangeFeet !== undefined ? { rangeFeet: fallback.rangeFeet } : {}),
       cantripScales: fallback.level === 0,
       ritual: fallback.ritual,
       summaryEs: `Conjuro SRD 5.2.1 (${fallback.nameEs}, nivel ${slotLevel ?? fallback.level}).`,
@@ -1131,6 +1168,41 @@ export function resolveCastSpell(
         char: resolvedChar,
         combatantIdx: combIdx,
       });
+    }
+  }
+
+  // SRD 5.2.1: validación de alcance de conjuros en casillas cuando enforceRange está activo.
+  const shouldEnforceRange =
+    input.enforceRange ?? Boolean(activeCombat?.board?.enforceRange);
+  if (
+    shouldEnforceRange &&
+    activeCombat &&
+    casterCombatantIdx >= 0 &&
+    spec.rangeFeet !== undefined &&
+    spec.rangeFeet > 0
+  ) {
+    const casterComb = activeCombat.combatants[casterCombatantIdx]!;
+    if (casterComb.position) {
+      const checkIds =
+        spec.flatBonusRaisesHpMax && aidTargets
+          ? aidTargets.map((t) => ({ name: t.targetName, idx: t.combatantIdx }))
+          : targetCombatantIdx >= 0
+            ? [{ name: targetName ?? resolvedTargetId ?? 'objetivo', idx: targetCombatantIdx }]
+            : [];
+      for (const entry of checkIds) {
+        if (entry.idx < 0 || entry.idx === casterCombatantIdx) continue;
+        const tComb = activeCombat.combatants[entry.idx]!;
+        if (!tComb.position) continue;
+        const dist = measureGridDistance(casterComb.position, tComb.position);
+        if (dist.feet > spec.rangeFeet) {
+          const maxLabel = formatMetersLabelEs(spec.rangeFeet / 5);
+          return {
+            ok: false,
+            code: 'OUT_OF_RANGE',
+            messageEs: `${entry.name} está fuera del alcance de ${spec.nameEs} (${dist.metersLabelEs}; alcance máximo: ${maxLabel}).`,
+          };
+        }
+      }
     }
   }
 
@@ -1517,7 +1589,16 @@ export function resolveCastSpell(
       (spec.projectilesPerUpcast ?? 0) * extraUpcastLevels;
     // Usa el mismo cómputo de dados que el resto de los branches (base + upcast por
     // nivel de espacio). Sin tope: SRD 5.2.1 no fija máximo para divine-smite.
-    const singleExpr = computeEffectiveDice() ?? '1d4+1';
+    // SRD 5.2.1 *Divine Smite*: +1d8 radiante extra contra infernal (fiend) o no muerto (undead).
+    const smiteBonusAgainstType =
+      spec.id === 'divine-smite' &&
+      targetCombatant?.creatureType !== undefined &&
+      /^(fiend|undead)$/i.test(targetCombatant.creatureType);
+    let singleExpr = computeEffectiveDice() ?? '1d4+1';
+    if (smiteBonusAgainstType) {
+      const parsedSmite = parseDiceExpression(singleExpr);
+      singleExpr = `${parsedSmite.count + 1}d${parsedSmite.sides}${parsedSmite.modifier > 0 ? `+${parsedSmite.modifier}` : parsedSmite.modifier < 0 ? `${parsedSmite.modifier}` : ''}`;
+    }
     damageDiceUsed =
       projectiles > 1 ? `${projectiles}×(${singleExpr})` : singleExpr;
     if (input.declared?.effectDieResults) {
@@ -1570,8 +1651,8 @@ export function resolveCastSpell(
           rng: ctx.rng,
         });
     const npcAbilitySaveMod =
-      !targetChar && targetCombatant?.abilities
-        ? getAbilityModifier(targetCombatant.abilities[saveAbility])
+      !targetChar && targetCombatant
+        ? evaluateNonPcSaveMod(targetCombatant, saveAbility)
         : 0;
     const saveMod = targetSaveRes.totalMod + npcAbilitySaveMod;
     for (const effId of targetSaveRes.consumedEffectIds) {
@@ -1595,11 +1676,19 @@ export function resolveCastSpell(
       : rollD20(ctx.rng, effectiveSaveMode);
     dieResults = roll.rolls;
     const total = autoFail ? 0 : roll.chosen + saveMod;
-    // SRD 5.2.1 *Sleep*: las criaturas que no duermen (elfos) superan automáticamente.
+    // SRD 5.2.1 *Sleep*: las criaturas que no duermen (elfos, no muertos, constructos
+    // o inmunes a inconsciente/agotamiento) superan automáticamente.
+    const nonPcImmuneToSleep =
+      targetCombatant !== undefined &&
+      ((targetCombatant.creatureType !== undefined &&
+        /^(undead|construct)$/i.test(targetCombatant.creatureType)) ||
+        (targetCombatant.conditionImmunities ?? []).some((c) =>
+          /^(unconscious|exhaustion)$/i.test(c),
+        ));
     const sleepAutoSucceed =
       spec.id === 'sleep' &&
-      targetChar !== undefined &&
-      isNonSleeperSpecies(targetChar);
+      ((targetChar !== undefined && isNonSleeperSpecies(targetChar)) ||
+        nonPcImmuneToSleep);
     const saved =
       sleepAutoSucceed || (!autoFail && total >= stats.spellSaveDc);
 

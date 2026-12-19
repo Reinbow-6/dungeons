@@ -55,6 +55,17 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
         };
       }
 
+      const isPendingOa =
+        input.actionCost === "reaction" &&
+        Boolean(
+          state.combat?.pendingOpportunityAttacks?.some(
+            (p) =>
+              (p.attackerId === combatant?.id || p.attackerId === input.attackerId) &&
+              (p.targetId === input.targetId ||
+                state.combat?.combatants.find((c) => c.actorId === input.targetId)?.id === p.targetId),
+          ),
+        );
+
       const res = resolveCombatAttack(
         state,
         {
@@ -64,6 +75,7 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
           ...(input.attackId ? { attackId: input.attackId } : {}),
           ...(input.actionCost ? { actionCost: input.actionCost } : {}),
           ...(input.mode ? { mode: input.mode } : {}),
+          ...(isPendingOa ? { isOpportunityAttack: true } : {}),
         },
         {
           rng: rt.rng,
@@ -111,8 +123,7 @@ export function createCombatAttackTool(rt: DmToolRuntime) {
       );
       const attackerIsPc = attackerAfter?.kind === "pc";
       const actionInProgress =
-        (input.actionCost ?? "action") === "action" &&
-        res.attacksRemaining > 0;
+        res.attacksRemaining > 0 && attackerAfter?.actionUsed === false;
       if (actionInProgress) {
         messageEs += ` · Quedan ${res.attacksRemaining} ataque(s) de esta Acción (Ataque adicional/Multiattack): resolvelos con combat_attack en el mismo turno antes de avanzar.`;
       }

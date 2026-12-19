@@ -1,10 +1,13 @@
+import { getEffectiveSpeed, hasOpportunityAttackImmunity } from './effects.js';
 import { applyDelta, type EventSource, type GameEvent } from './events.js';
+import { getConditionsEffects } from './modifiers.js';
 import type { ResolverContext } from './resolvers.js';
 import type {
   BoardTileKind,
   CombatBoard,
   CombatState,
   Combatant,
+  CombatantKind,
   GameState,
   GridPosition,
 } from './types.js';
@@ -182,6 +185,9 @@ export function ensureCombatBoard(combat: CombatState): CombatState {
     rows,
     cellFeet: 5,
     ...(existingBoard?.tiles ? { tiles: { ...existingBoard.tiles } } : {}),
+    ...(existingBoard?.enforceRange !== undefined
+      ? { enforceRange: existingBoard.enforceRange }
+      : {}),
   };
 
   const occupied = new Set<string>();
@@ -231,7 +237,206 @@ export type BoardActionErrorCode =
   | 'COMBATANT_DEFEATED'
   | 'OUT_OF_BOUNDS'
   | 'CELL_OCCUPIED'
+  | 'TILE_BLOCKED'
+  | 'PATH_BLOCKED'
+  | 'INSUFFICIENT_MOVEMENT'
   | 'INVALID_BOARD_INPUT';
+
+export interface OpportunityAttackTrigger {
+  attackerId: string;
+  attackerName: string;
+  attackerKind: CombatantKind;
+  targetId: string;
+  targetName: string;
+  reachFeet: number;
+}
+
+export type MovementPathResult =
+  | {
+      reachable: true;
+      path: GridPosition[];
+      costFeet: number;
+      difficultSquares: number;
+    }
+  | { reachable: false };
+
+function areCombatantsHostile(a: Combatant, b: Combatant): boolean {
+  const aFriendly = a.kind === 'pc' || a.kind === 'ally';
+  const bFriendly = b.kind === 'pc' || b.kind === 'ally';
+  if (a.kind === 'neutral' || b.kind === 'neutral') return false;
+  return aFriendly !== bFriendly;
+}
+
+/**
+ * Shortest-path Dijkstra on a small 5e Chebyshev grid (8-directional moves).
+ * Obstacles and undefeated hostile combatants block passage.
+ * Entering `difficult`, `water`, or a friendly-occupied cell costs 10 ft instead of 5 ft.
+ */
+export function findMovementPath(
+  board: CombatBoard,
+  combatants: readonly Combatant[],
+  mover: Combatant,
+  from: GridPosition,
+  to: GridPosition,
+): MovementPathResult {
+  if (from.x === to.x && from.y === to.y) {
+    return { reachable: true, path: [{ ...from }], costFeet: 0, difficultSquares: 0 };
+  }
+
+  const cols = board.cols;
+  const rows = board.rows;
+  const tiles = board.tiles ?? {};
+  const hostileCells = new Set<string>();
+  const friendlyCells = new Set<string>();
+  for (const c of combatants) {
+    if (c.defeated || c.id === mover.id || !c.position) continue;
+    const key = `${c.position.x},${c.position.y}`;
+    if (areCombatantsHostile(mover, c)) {
+      hostileCells.add(key);
+    } else if (c.kind !== 'neutral') {
+      friendlyCells.add(key);
+    }
+  }
+
+  const keyOf = (x: number, y: number) => `${x},${y}`;
+  const startKey = keyOf(from.x, from.y);
+  const goalKey = keyOf(to.x, to.y);
+
+  const dist = new Map<string, { cost: number; difficult: number }>();
+  const prev = new Map<string, GridPosition>();
+  const visited = new Set<string>();
+  const queue: Array<{ pos: GridPosition; cost: number; difficult: number }> = [
+    { pos: { ...from }, cost: 0, difficult: 0 },
+  ];
+  dist.set(startKey, { cost: 0, difficult: 0 });
+
+  while (queue.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < queue.length; i += 1) {
+      if (queue[i]!.cost < queue[bestIdx]!.cost) {
+        bestIdx = i;
+      }
+    }
+    const current = queue.splice(bestIdx, 1)[0]!;
+    const curKey = keyOf(current.pos.x, current.pos.y);
+    if (visited.has(curKey)) continue;
+    visited.add(curKey);
+
+    if (curKey === goalKey) {
+      const path: GridPosition[] = [{ ...to }];
+      let walk = goalKey;
+      while (walk !== startKey) {
+        const p = prev.get(walk);
+        if (!p) break;
+        path.unshift({ ...p });
+        walk = keyOf(p.x, p.y);
+      }
+      return {
+        reachable: true,
+        path,
+        costFeet: current.cost,
+        difficultSquares: current.difficult,
+      };
+    }
+
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = current.pos.x + dx;
+        const ny = current.pos.y + dy;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+        const nKey = keyOf(nx, ny);
+        if (visited.has(nKey)) continue;
+        if (tiles[nKey] === 'obstacle') continue;
+        if (hostileCells.has(nKey)) continue;
+
+        const isDifficult =
+          tiles[nKey] === 'difficult' ||
+          tiles[nKey] === 'water' ||
+          friendlyCells.has(nKey);
+        const stepCost = isDifficult ? 10 : 5;
+        const nextCost = current.cost + stepCost;
+        const nextDifficult = current.difficult + (isDifficult ? 1 : 0);
+        const known = dist.get(nKey);
+        if (!known || nextCost < known.cost) {
+          dist.set(nKey, { cost: nextCost, difficult: nextDifficult });
+          prev.set(nKey, { x: current.pos.x, y: current.pos.y });
+          queue.push({ pos: { x: nx, y: ny }, cost: nextCost, difficult: nextDifficult });
+        }
+      }
+    }
+  }
+
+  return { reachable: false };
+}
+
+function getCombatantMeleeReachFeet(combatant: Combatant): number {
+  let maxReach = 5;
+  for (const atk of combatant.attacks) {
+    if (atk.kind === 'ranged') continue;
+    if (atk.reachFeet && atk.reachFeet > maxReach) {
+      maxReach = atk.reachFeet;
+    }
+  }
+  return maxReach;
+}
+
+/**
+ * SRD 5.2.1: detects opposing combatants whose melee reach the mover exits
+ * along `path`, skipping movers protected by Disengage and threateners without
+ * a reaction or who are incapacitated.
+ */
+export function detectOpportunityAttacks(
+  combat: CombatState,
+  mover: Combatant,
+  path: readonly GridPosition[],
+  state: GameState,
+): OpportunityAttackTrigger[] {
+  if (path.length < 2) return [];
+  const moverChar =
+    mover.kind === 'pc' && mover.actorId
+      ? state.characters[mover.actorId]
+      : undefined;
+  const moverEffects = moverChar?.activeEffects ?? mover.activeEffects ?? [];
+  if (hasOpportunityAttackImmunity(moverEffects)) {
+    return [];
+  }
+
+  const triggers: OpportunityAttackTrigger[] = [];
+  for (const threat of combat.combatants) {
+    if (threat.defeated || threat.id === mover.id || !threat.position) continue;
+    if (!areCombatantsHostile(mover, threat)) continue;
+    if (threat.reactionUsed) continue;
+    const threatChar =
+      threat.kind === 'pc' && threat.actorId
+        ? state.characters[threat.actorId]
+        : undefined;
+    const threatConds = threatChar?.conditions ?? threat.conditions ?? [];
+    if (getConditionsEffects(threatConds, 0).isIncapacitated) continue;
+
+    const reachFeet = getCombatantMeleeReachFeet(threat);
+    let provoked = false;
+    for (let i = 0; i < path.length - 1; i += 1) {
+      const before = measureGridDistance(threat.position, path[i]!).feet;
+      const after = measureGridDistance(threat.position, path[i + 1]!).feet;
+      if (before <= reachFeet && after > reachFeet) {
+        provoked = true;
+        break;
+      }
+    }
+    if (provoked) {
+      triggers.push({
+        attackerId: threat.id,
+        attackerName: threat.name,
+        attackerKind: threat.kind,
+        targetId: mover.id,
+        targetName: mover.name,
+        reachFeet,
+      });
+    }
+  }
+  return triggers;
+}
 
 export type MoveCombatantResult =
   | {
@@ -242,6 +447,10 @@ export type MoveCombatantResult =
       from: GridPosition;
       to: GridPosition;
       distance: GridDistanceResult;
+      costFeet: number;
+      difficultSquares: number;
+      movementRemainingAfter: number;
+      opportunityAttackTriggers: OpportunityAttackTrigger[];
     }
   | {
       ok: false;
@@ -256,6 +465,8 @@ export function moveCombatantOnBoard(
     to: GridPosition;
     actorId?: string;
     source?: EventSource;
+    ignoreMovementLimit?: boolean;
+    forced?: boolean;
   },
   ctx: Pick<ResolverContext, 'createId' | 'now'>,
 ): MoveCombatantResult {
@@ -322,14 +533,110 @@ export function moveCombatantOnBoard(
 
   const from = combatant.position ?? { x: 0, y: 0 };
   const to = { x: input.to.x, y: input.to.y };
+  const destTile = board.tiles?.[`${to.x},${to.y}`];
+  if (destTile === 'obstacle') {
+    return {
+      ok: false,
+      code: 'TILE_BLOCKED',
+      messageEs: `La casilla ${formatGridCoord(to)} es un obstáculo intransitable.`,
+    };
+  }
+
+  const moverChar =
+    combatant.kind === 'pc' && combatant.actorId
+      ? state.characters[combatant.actorId]
+      : undefined;
+  const effectiveSpeed = getEffectiveSpeed({
+    speed: moverChar?.speed ?? combatant.speed ?? 30,
+    conditions: moverChar?.conditions ?? combatant.conditions ?? [],
+    exhaustionLevel: moverChar?.exhaustionLevel,
+    activeEffects: moverChar?.activeEffects ?? combatant.activeEffects ?? [],
+    equippedArmorId: moverChar?.equippedArmorId,
+    abilities: moverChar?.abilities ?? combatant.abilities,
+  }).effectiveSpeed;
+  const availableFeet = combatant.movementRemaining ?? effectiveSpeed;
+
   const distance = measureGridDistance(from, to);
+  let costFeet = 0;
+  let difficultSquares = 0;
+  let path: GridPosition[] = [from, to];
+  let opportunityAttackTriggers: OpportunityAttackTrigger[] = [];
+
+  if (!input.forced && (from.x !== to.x || from.y !== to.y)) {
+    const pathResult = findMovementPath(
+      board,
+      normalizedCombat.combatants,
+      combatant,
+      from,
+      to,
+    );
+    if (!pathResult.reachable) {
+      return {
+        ok: false,
+        code: 'PATH_BLOCKED',
+        messageEs: `No hay ruta libre desde ${formatGridCoord(from)} hasta ${formatGridCoord(to)} (obstáculos o enemigos bloquean el paso).`,
+      };
+    }
+    path = pathResult.path;
+    costFeet = pathResult.costFeet;
+    difficultSquares = pathResult.difficultSquares;
+    if (!input.ignoreMovementLimit && costFeet > availableFeet) {
+      const reqLabel = formatMetersLabelEs(costFeet / 5);
+      const availLabel = formatMetersLabelEs(availableFeet / 5);
+      const diffNote =
+        difficultSquares > 0
+          ? ` (incluye ${difficultSquares} casilla(s) de terreno difícil con coste doble)`
+          : '';
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_MOVEMENT',
+        messageEs: `${combatant.name} no tiene movimiento suficiente: requiere ${reqLabel}${diffNote}, disponible ${availLabel}. Usá la acción Correr (Dash) para duplicar la velocidad.`,
+      };
+    }
+    opportunityAttackTriggers = detectOpportunityAttacks(
+      normalizedCombat,
+      combatant,
+      path,
+      state,
+    );
+  }
+
+  const movementRemainingAfter =
+    input.forced || input.ignoreMovementLimit
+      ? availableFeet
+      : Math.max(0, availableFeet - costFeet);
 
   const nextCombatants = normalizedCombat.combatants.map((c, idx) =>
-    idx === targetIdx ? { ...c, position: to } : c,
+    idx === targetIdx
+      ? { ...c, position: to, movementRemaining: movementRemainingAfter }
+      : c,
   );
+  const existingPending = normalizedCombat.pendingOpportunityAttacks ?? [];
+  const mergedPending = [...existingPending];
+  for (const trig of opportunityAttackTriggers) {
+    if (
+      !mergedPending.some(
+        (p) => p.attackerId === trig.attackerId && p.targetId === trig.targetId,
+      )
+    ) {
+      mergedPending.push({
+        attackerId: trig.attackerId,
+        targetId: trig.targetId,
+        reachFeet: trig.reachFeet,
+      });
+    }
+  }
+  const nextBoard: CombatBoard =
+    !input.forced
+      ? { ...board, enforceRange: true }
+      : { ...board };
   const nextCombat: CombatState = {
     ...normalizedCombat,
+    board: nextBoard,
     combatants: nextCombatants,
+    ...(mergedPending.length > 0
+      ? { pendingOpportunityAttacks: mergedPending }
+      : {}),
   };
 
   const nextSeq = state.lastSeq + 1;
@@ -354,6 +661,13 @@ export function moveCombatantOnBoard(
       toCoord: formatGridCoord(to),
       squares: distance.squares,
       metersLabelEs: distance.metersLabelEs,
+      costFeet,
+      difficultSquares,
+      movementRemainingAfter,
+      ...(input.forced ? { forced: true } : {}),
+      ...(opportunityAttackTriggers.length > 0
+        ? { opportunityAttackTriggers }
+        : {}),
       round: normalizedCombat.round,
     },
     stateDelta: {
@@ -372,6 +686,10 @@ export function moveCombatantOnBoard(
     from,
     to,
     distance,
+    costFeet,
+    difficultSquares,
+    movementRemainingAfter,
+    opportunityAttackTriggers,
   };
 }
 
@@ -395,6 +713,11 @@ export type UpdateBoardInput =
     }
   | {
       action: 'clear_tiles';
+      actorId?: string;
+    }
+  | {
+      action: 'set_rules';
+      enforceRange: boolean;
       actorId?: string;
     };
 
@@ -526,6 +849,14 @@ export function updateCombatBoard(
         cols: layout.board.cols,
         rows: layout.board.rows,
         cellFeet: 5,
+      },
+    };
+  } else if (input.action === 'set_rules') {
+    nextCombat = {
+      ...nextCombat,
+      board: {
+        ...currentBoard,
+        enforceRange: input.enforceRange,
       },
     };
   }

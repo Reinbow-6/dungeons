@@ -9,7 +9,7 @@ import { CheckTargetZod, RollModeZod, type DmToolRuntime } from "./runtime";
 export function createResolveCheckTool(rt: DmToolRuntime) {
   return tool({
     description:
-      "Resuelve una prueba de habilidad o característica usando el motor determinista 5e (solo modo digital). Prohibido enviar totales o dados inventados.",
+      "Resuelve una prueba de habilidad o característica usando el motor determinista 5e (PJs en modo digital y cualquier enemigo/aliado activo en combate usando su statblock). Prohibido enviar totales o dados inventados; para PJs player-declared usá declare_check.",
     inputSchema: z
       .object({
         sceneId: z.string().min(1),

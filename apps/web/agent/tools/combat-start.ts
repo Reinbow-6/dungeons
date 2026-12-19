@@ -3,11 +3,13 @@ import {
   getAbilityModifier,
   isNpcPresentInCurrentScene,
   normalizeNpcSlug,
+  parseAttackRangeFeet,
   startCombat,
   type AdventureCreature,
   type CombatEnemyDefinition,
   type NpcProfileState,
 } from "@dungeons/rules";
+import { getMonster } from "@dungeons/srd";
 import { tool } from "ai";
 import { z } from "zod";
 
@@ -109,15 +111,57 @@ function buildCombatDefinitions(
     }
 
     const totalOfKind = totalsByCreature.get(group.creatureId) ?? 1;
+    const srdBase = statBlock.srdBaseIndex
+      ? getMonster(statBlock.srdBaseIndex)
+      : undefined;
     const dexMod = getAbilityModifier(statBlock.abilities.dex);
     const speed = parseSpeedFeet(statBlock.speedTextEs);
-    const attacks = statBlock.attacks.map((atk, idx) => ({
-      id: slugifyAttackId(atk.nameEs) || `ataque_${idx + 1}`,
-      nameEs: atk.nameEs,
-      attackBonus: atk.attackBonus,
-      damageDice: atk.damageDice,
-      damageType: atk.damageType,
-    }));
+    const attacks = statBlock.attacks.map((atk, idx) => {
+      const parsedRange = parseAttackRangeFeet(atk.rangeText, atk.kind);
+      return {
+        id: slugifyAttackId(atk.nameEs) || `ataque_${idx + 1}`,
+        nameEs: atk.nameEs,
+        kind: atk.kind,
+        attackBonus: atk.attackBonus,
+        damageDice: atk.damageDice,
+        damageType: atk.damageType,
+        ...(parsedRange.reachFeet !== undefined
+          ? { reachFeet: parsedRange.reachFeet }
+          : {}),
+        ...(parsedRange.rangeFeet !== undefined
+          ? { rangeFeet: parsedRange.rangeFeet }
+          : {}),
+        ...(parsedRange.longRangeFeet !== undefined
+          ? { longRangeFeet: parsedRange.longRangeFeet }
+          : {}),
+      };
+    });
+
+    const mergedSavingThrows = {
+      ...(srdBase?.savingThrows ?? {}),
+      ...(statBlock.savingThrows ?? {}),
+    };
+    const mergedSkills = {
+      ...(srdBase?.skills ?? {}),
+      ...(statBlock.skills ?? {}),
+    };
+    const creatureType = statBlock.creatureType ?? srdBase?.type;
+    const vulnerabilities =
+      statBlock.vulnerabilities.length > 0
+        ? [...statBlock.vulnerabilities]
+        : [...(srdBase?.damageVulnerabilities ?? [])];
+    const immunities =
+      statBlock.immunities.length > 0
+        ? [...statBlock.immunities]
+        : [...(srdBase?.damageImmunities ?? [])];
+    const resistances =
+      statBlock.resistances && statBlock.resistances.length > 0
+        ? [...statBlock.resistances]
+        : [...(srdBase?.damageResistances ?? [])];
+    const conditionImmunities =
+      statBlock.conditionImmunities && statBlock.conditionImmunities.length > 0
+        ? [...statBlock.conditionImmunities]
+        : [...(srdBase?.conditionImmunities ?? [])];
 
     for (let i = 0; i < group.count; i += 1) {
       const nextNum = (indexByCreature.get(group.creatureId) ?? 0) + 1;
@@ -134,19 +178,28 @@ function buildCombatDefinitions(
         id,
         name,
         creatureId: statBlock.id,
+        ...(creatureType ? { creatureType: creatureType.toLowerCase() } : {}),
+        ...(statBlock.cr !== undefined ? { cr: statBlock.cr } : {}),
+        ...(srdBase?.xp !== undefined ? { xp: srdBase.xp } : {}),
         hp: statBlock.hp,
         ac: statBlock.ac,
         speed,
         dexMod,
         abilities: { ...statBlock.abilities },
+        ...(Object.keys(mergedSavingThrows).length > 0
+          ? { savingThrows: mergedSavingThrows }
+          : {}),
+        ...(Object.keys(mergedSkills).length > 0 ? { skills: mergedSkills } : {}),
         attacks,
         ...(statBlock.attacksPerAction !== undefined
           ? { attacksPerAction: statBlock.attacksPerAction }
           : {}),
-        vulnerabilities: [...statBlock.vulnerabilities],
-        immunities: [...statBlock.immunities],
-        ...(statBlock.resistances && statBlock.resistances.length > 0
-          ? { resistances: [...statBlock.resistances] }
+        vulnerabilities,
+        immunities,
+        ...(resistances.length > 0 ? { resistances } : {}),
+        ...(conditionImmunities.length > 0 ? { conditionImmunities } : {}),
+        ...(statBlock.traitsEs.length > 0
+          ? { traitsEs: [...statBlock.traitsEs] }
           : {}),
       });
     }

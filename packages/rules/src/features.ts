@@ -669,9 +669,11 @@ export function resolveUseFeature(
         if (conds.autoFailStrDexSaves) {
           saveTotal = 0;
         } else {
-          const dexMod = targetComb?.abilities
-            ? getAbilityModifier(targetComb.abilities.dex)
-            : 0;
+          const dexMod =
+            targetComb?.savingThrows?.dex ??
+            (targetComb?.abilities
+              ? getAbilityModifier(targetComb.abilities.dex)
+              : 0);
           saveTotal =
             rollD20(ctx.rng, conds.disadvantageOnDexSaves ? 'disadvantage' : 'normal')
               .chosen + dexMod;

@@ -1939,6 +1939,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           messageEs?: string
           state?: GameState
           event?: GameEvent
+          opportunityAttackTriggers?: Array<{ attackerName: string }>
         }
         if (!res.ok || !data.ok || !data.state || !data.event) {
           pushToast({
@@ -1951,6 +1952,19 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         setGameState(data.state)
         setEvents((prev) => [...prev, data.event!])
         notifyNewEvents([data.event], true)
+        if (
+          data.opportunityAttackTriggers &&
+          data.opportunityAttackTriggers.length > 0
+        ) {
+          const names = data.opportunityAttackTriggers
+            .map((t) => t.attackerName)
+            .join(", ")
+          pushToast({
+            title: "Ataque de oportunidad disponible",
+            description: `${names} puede reaccionar (actionCost: "reaction").`,
+            tone: "amber",
+          })
+        }
         notifyPeers({ reason: "board_move" })
         return true
       } catch {

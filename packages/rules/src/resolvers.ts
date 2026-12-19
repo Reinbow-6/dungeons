@@ -2,9 +2,12 @@ import { z } from 'zod';
 import {
   buildRollTags,
   collectConcentrationPurge,
+  collectSleepBreakOnDamage,
+  resolveModifiers,
 } from './effects.js';
 import {
   applyDelta,
+  cloneCombatState,
   type GameEvent,
   type GameStateDelta,
 } from './events.js';
@@ -14,6 +17,7 @@ import {
   getAbilityModifier,
   getCheckModifier,
   getConditionPenalty,
+  getConditionsEffects,
   getProficiencyBonus,
   getSavingThrowModifier,
   resolveDamageRelation,
@@ -39,6 +43,7 @@ import {
   VisibilitySchema,
   type ActiveEffect,
   type Character,
+  type Combatant,
   type CombatantKind,
   type Condition5e,
   type GameState,
@@ -46,6 +51,30 @@ import {
   type SceneClue,
   type Visibility,
 } from './types.js';
+
+function resolveActorOrCombatant(
+  state: GameState,
+  actorId: string,
+):
+  | { isPc: true; character: Character }
+  | { isPc: false; combatant: Combatant; combatantIdx: number }
+  | null {
+  const char = state.characters[actorId];
+  if (char) return { isPc: true, character: char };
+  if (state.combat?.active) {
+    const idx = state.combat.combatants.findIndex(
+      (c) => c.id === actorId || c.actorId === actorId,
+    );
+    if (idx >= 0) {
+      const comb = state.combat.combatants[idx]!;
+      if (comb.actorId && state.characters[comb.actorId]) {
+        return { isPc: true, character: state.characters[comb.actorId]! };
+      }
+      return { isPc: false, combatant: comb, combatantIdx: idx };
+    }
+  }
+  return null;
+}
 
 export interface ResolverContext {
   rng: Rng;
@@ -177,14 +206,155 @@ export function resolveCheck(
     };
   }
 
-  const actor = state.characters[input.actorId];
-  if (!actor) {
+  const targetRef = resolveActorOrCombatant(state, input.actorId);
+  if (!targetRef) {
     return {
       ok: false,
       code: 'UNKNOWN_ACTOR',
-      messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+      messageEs: `No existe el personaje ni combatiente "${input.actorId}" en el estado actual.`,
     };
   }
+
+  if (!targetRef.isPc) {
+    const comb = targetRef.combatant;
+    if (comb.defeated) {
+      return {
+        ok: false,
+        code: 'ALREADY_DEAD',
+        messageEs: `${comb.name} está derrotado y no puede realizar pruebas.`,
+      };
+    }
+    const resolvedDc = resolveSceneDc(
+      state,
+      input.sceneId,
+      input.dcRef,
+      input.dc,
+    );
+    if (!resolvedDc.ok) {
+      return { ok: false, code: resolvedDc.code, messageEs: resolvedDc.messageEs };
+    }
+    const ability =
+      input.skill in SKILL_TO_ABILITY
+        ? SKILL_TO_ABILITY[input.skill as keyof typeof SKILL_TO_ABILITY]
+        : input.skill;
+    const explicitSkillMod =
+      input.skill in SKILL_TO_ABILITY
+        ? comb.skills?.[input.skill as keyof typeof SKILL_TO_ABILITY]
+        : undefined;
+    const baseMod =
+      explicitSkillMod !== undefined
+        ? explicitSkillMod
+        : getAbilityModifier(
+            comb.abilities?.[ability as Character['savingThrowProficiencies'][number]] ?? 10,
+          );
+    const conds = comb.conditions ?? [];
+    const condEffects = getConditionsEffects(conds, 0);
+    const tags = buildRollTags({
+      kind: 'check',
+      skill: input.skill,
+      ability: ability as Character['savingThrowProficiencies'][number],
+      requiresSight: input.requiresSight,
+      conditions: conds,
+      inCombat: true,
+      sceneId: input.sceneId,
+    });
+    const modBreakdown = resolveModifiers({
+      baseModifiers: [
+        {
+          slug: `actor:${input.skill}`,
+          labelEs: `${comb.name} (${input.skill})`,
+          target: 'check',
+          value: baseMod,
+          type: 'untyped',
+        },
+      ],
+      activeEffects: comb.activeEffects,
+      target: 'check',
+      tags,
+      rng: ctx.rng,
+    });
+    const effectiveMode = resolveRollMode({
+      requested: input.mode ?? 'normal',
+      hasAdvantage: modBreakdown.grantsAdvantage,
+      hasDisadvantage:
+        modBreakdown.imposesDisadvantage || condEffects.imposesDisadvantageOnChecks,
+    });
+    const checkId = input.checkId ?? ctx.createId();
+    const nextSeq = state.lastSeq + 1;
+    const autoFailed = Boolean(input.requiresSight && condEffects.autoFailSightChecks);
+    const roll = autoFailed ? null : rollD20(ctx.rng, effectiveMode);
+    const naturalRoll = roll ? roll.chosen : 0;
+    const rolls = roll ? roll.rolls : [];
+    const total = roll ? naturalRoll + modBreakdown.totalMod : 0;
+    const success = autoFailed ? false : total >= resolvedDc.dc;
+    const margin = autoFailed ? -resolvedDc.dc : total - resolvedDc.dc;
+
+    const stateDelta: GameStateDelta = {
+      flagsSet: {
+        [`check:${checkId}:success`]: success,
+      },
+      ...(modBreakdown.consumedEffectIds.length > 0
+        ? {
+            effectsRemoved: modBreakdown.consumedEffectIds.map((effectId) => ({
+              targetId: comb.id,
+              effectId,
+            })),
+          }
+        : {}),
+    };
+    const event: GameEvent = {
+      id: ctx.createId(),
+      campaignId: state.campaignId,
+      sessionId: state.sessionId,
+      seq: nextSeq,
+      type: 'CHECK_RESOLVED',
+      source: 'engine',
+      visibility: input.visibility ?? 'public',
+      actor: comb.id,
+      checkId,
+      declaredTotal: null,
+      dieResults: rolls,
+      payload: {
+        sceneId: input.sceneId,
+        actorKind: comb.kind,
+        actorName: comb.name,
+        skill: input.skill,
+        dc: resolvedDc.dc,
+        dcRef: input.dcRef ?? null,
+        dcSource: resolvedDc.source,
+        dcDeclaredByModel: input.dc ?? null,
+        mode: effectiveMode,
+        modifier: modBreakdown.totalMod,
+        breakdown: modBreakdown.breakdown,
+        total,
+        success,
+        margin,
+        ...(autoFailed ? { autoFailed: true, autoFailReason: 'CONDITION_AUTO_FAIL' } : {}),
+      },
+      stateDelta,
+      revertedByEventId: null,
+      createdAt: ctx.now(),
+    };
+    const nextState = applyDelta(state, stateDelta, nextSeq);
+    return {
+      ok: true,
+      checkId,
+      success,
+      ...(autoFailed ? { autoFailed: true } : {}),
+      margin,
+      total,
+      dc: resolvedDc.dc,
+      naturalRoll,
+      modifier: modBreakdown.totalMod,
+      breakdown: modBreakdown.breakdown,
+      effectiveMode,
+      rolls,
+      event,
+      nextState,
+    };
+  }
+
+  const actor = targetRef.character;
 
   if (isDeadActor(actor)) {
     return {
@@ -391,14 +561,155 @@ export function resolveSave(
     };
   }
 
-  const actor = state.characters[input.actorId];
-  if (!actor) {
+  const targetRef = resolveActorOrCombatant(state, input.actorId);
+  if (!targetRef) {
     return {
       ok: false,
       code: 'UNKNOWN_ACTOR',
-      messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+      messageEs: `No existe el personaje ni combatiente "${input.actorId}" en el estado actual.`,
     };
   }
+
+  if (!targetRef.isPc) {
+    const comb = targetRef.combatant;
+    if (comb.defeated) {
+      return {
+        ok: false,
+        code: 'ALREADY_DEAD',
+        messageEs: `${comb.name} está derrotado y no puede realizar salvaciones.`,
+      };
+    }
+    if (input.declared) {
+      return {
+        ok: false,
+        code: 'WRONG_MODE',
+        messageEs: `El combatiente no-PJ "${comb.name}" se resuelve con tirada del motor (sin declared).`,
+      };
+    }
+    const resolvedDc = resolveSceneDc(
+      state,
+      input.sceneId,
+      input.dcRef,
+      input.dc,
+    );
+    if (!resolvedDc.ok) {
+      return { ok: false, code: resolvedDc.code, messageEs: resolvedDc.messageEs };
+    }
+    const conds = comb.conditions ?? [];
+    const condEffects = getConditionsEffects(conds, 0);
+    const saveTags = buildRollTags({
+      kind: 'save',
+      ability: input.ability,
+      conditions: conds,
+      inCombat: true,
+      sceneId: input.sceneId,
+    });
+    const baseSaveMod =
+      comb.savingThrows?.[input.ability] ??
+      getAbilityModifier(comb.abilities?.[input.ability] ?? 10);
+    const saveBreakdown = resolveModifiers({
+      baseModifiers: [
+        {
+          slug: `save:${input.ability}`,
+          labelEs: `${comb.name} (salv. ${input.ability.toUpperCase()})`,
+          target: 'save',
+          value: baseSaveMod,
+          type: 'untyped',
+        },
+      ],
+      activeEffects: comb.activeEffects,
+      target: 'save',
+      tags: saveTags,
+      rng: ctx.rng,
+    });
+    const isStrOrDex = input.ability === 'str' || input.ability === 'dex';
+    const autoFailed = Boolean(condEffects.autoFailStrDexSaves && isStrOrDex);
+    const effectiveMode = resolveRollMode({
+      requested: input.mode ?? 'normal',
+      hasAdvantage: saveBreakdown.grantsAdvantage,
+      hasDisadvantage:
+        saveBreakdown.imposesDisadvantage ||
+        (condEffects.disadvantageOnDexSaves && input.ability === 'dex'),
+    });
+    const checkId = input.checkId ?? ctx.createId();
+    const nextSeq = state.lastSeq + 1;
+    let naturalRoll = 0;
+    let rolls: number[] = [];
+    let total = 0;
+    if (!autoFailed) {
+      const roll = rollD20(ctx.rng, effectiveMode);
+      naturalRoll = roll.chosen;
+      rolls = roll.rolls;
+      total = naturalRoll + saveBreakdown.totalMod;
+    }
+    const success = autoFailed ? false : total >= resolvedDc.dc;
+    const margin = autoFailed ? -resolvedDc.dc : total - resolvedDc.dc;
+    const stateDelta: GameStateDelta = {
+      flagsSet: {
+        [`save:${checkId}:success`]: success,
+      },
+      ...(saveBreakdown.consumedEffectIds.length > 0
+        ? {
+            effectsRemoved: saveBreakdown.consumedEffectIds.map((effectId) => ({
+              targetId: comb.id,
+              effectId,
+            })),
+          }
+        : {}),
+    };
+    const event: GameEvent = {
+      id: ctx.createId(),
+      campaignId: state.campaignId,
+      sessionId: state.sessionId,
+      seq: nextSeq,
+      type: 'SAVE_RESOLVED',
+      source: 'engine',
+      visibility: input.visibility ?? 'public',
+      actor: comb.id,
+      checkId,
+      declaredTotal: null,
+      dieResults: rolls,
+      payload: {
+        sceneId: input.sceneId,
+        actorKind: comb.kind,
+        actorName: comb.name,
+        ability: input.ability,
+        dc: resolvedDc.dc,
+        dcRef: input.dcRef ?? null,
+        dcSource: resolvedDc.source,
+        dcDeclaredByModel: input.dc ?? null,
+        mode: effectiveMode,
+        modifier: saveBreakdown.totalMod,
+        breakdown: saveBreakdown.breakdown,
+        total,
+        success,
+        margin,
+        ...(autoFailed ? { autoFailed: true, autoFailReason: 'CONDITION_AUTO_FAIL' } : {}),
+      },
+      stateDelta,
+      revertedByEventId: null,
+      createdAt: ctx.now(),
+    };
+    const nextState = applyDelta(state, stateDelta, nextSeq);
+    return {
+      ok: true,
+      checkId,
+      success,
+      ...(autoFailed ? { autoFailed: true } : {}),
+      margin,
+      total,
+      dc: resolvedDc.dc,
+      naturalRoll,
+      modifier: saveBreakdown.totalMod,
+      breakdown: saveBreakdown.breakdown,
+      effectiveMode,
+      rolls,
+      event,
+      nextState,
+    };
+  }
+
+  const actor = targetRef.character;
 
   if (isDeadActor(actor)) {
     return {
@@ -1457,8 +1768,8 @@ export function resolveDamageRoll(
     };
   }
 
-  const target = state.characters[input.targetActorId];
-  if (!target) {
+  const targetRef = resolveActorOrCombatant(state, input.targetActorId);
+  if (!targetRef) {
     return {
       ok: false,
       code: 'UNKNOWN_ACTOR',
@@ -1509,6 +1820,103 @@ export function resolveDamageRoll(
   }
 
   const damageRolled = Math.max(0, rawTotal);
+
+  if (!targetRef.isPc) {
+    const comb = targetRef.combatant;
+    const dmgRel = input.damageType
+      ? resolveDamageRelation(damageRolled, input.damageType, {
+          resistances: comb.resistances,
+          immunities: comb.immunities,
+          vulnerabilities: comb.vulnerabilities,
+        })
+      : { relation: 'normal' as DamageRelation, damageApplied: damageRolled };
+    const damageApplied = dmgRel.damageApplied;
+    const hpBefore = comb.hp.current;
+    const hpAfter = Math.max(0, hpBefore - damageApplied);
+    const nextCombat = cloneCombatState(state.combat!);
+    const nextComb = nextCombat.combatants[targetRef.combatantIdx]!;
+    nextComb.hp.current = hpAfter;
+    nextComb.defeated = hpAfter <= 0;
+
+    const sleepBreak =
+      damageApplied > 0
+        ? collectSleepBreakOnDamage(comb.activeEffects)
+        : { effectIds: [], conditions: [] };
+    if (sleepBreak.conditions.length > 0 && nextComb.conditions) {
+      nextComb.conditions = nextComb.conditions.filter(
+        (c) => !sleepBreak.conditions.includes(c),
+      );
+    }
+
+    const nextSeq = state.lastSeq + 1;
+    const stateDelta: GameStateDelta = {
+      combat: nextCombat,
+      ...(sleepBreak.effectIds.length > 0
+        ? {
+            effectsRemoved: sleepBreak.effectIds.map((effectId) => ({
+              targetId: comb.id,
+              effectId,
+            })),
+          }
+        : {}),
+      ...(sleepBreak.conditions.length > 0
+        ? {
+            conditionsRemoved: sleepBreak.conditions.map((condition) => ({
+              actorId: comb.id,
+              condition,
+            })),
+          }
+        : {}),
+    };
+    const event: GameEvent = {
+      id: ctx.createId(),
+      campaignId: state.campaignId,
+      sessionId: state.sessionId,
+      seq: nextSeq,
+      type: 'DAMAGE_APPLIED',
+      source: input.declared ? 'player-declared' : 'engine',
+      visibility: input.visibility ?? 'public',
+      actor: input.sourceActorId,
+      checkId: null,
+      declaredTotal: input.declared ? damageRolled : null,
+      dieResults: input.declared ? rolls : null,
+      payload: {
+        sceneId: input.sceneId,
+        sourceActorId: input.sourceActorId,
+        targetActorId: comb.id,
+        targetKind: comb.kind,
+        targetName: comb.name,
+        diceExpression: input.diceExpression,
+        damageType: input.damageType ?? null,
+        damageRelation: dmgRel.relation,
+        rolls,
+        modifier,
+        damageRolled,
+        damageApplied,
+        absorbedByTemp: 0,
+        concentrationCheck: null,
+        targetDefeated: nextComb.defeated,
+      },
+      stateDelta,
+      revertedByEventId: null,
+      createdAt: ctx.now(),
+    };
+    const nextState = applyDelta(state, stateDelta, nextSeq);
+    return {
+      ok: true,
+      damageRolled,
+      damageApplied,
+      damageRelation: dmgRel.relation,
+      rolls,
+      modifier,
+      hpBefore,
+      hpAfter,
+      event,
+      nextState,
+    };
+  }
+
+  const target = targetRef.character;
   const dmgRel = input.damageType
     ? resolveDamageRelation(damageRolled, input.damageType, {
         resistances: target.resistances,
@@ -1851,6 +2259,7 @@ export type ResolveConditionChangeResult =
       conditionsAfter: Condition5e[];
       exhaustionLevelAfter: number;
       concentratingOnAfter: string | null;
+      immuneConditions?: string[];
       event: GameEvent;
       nextState: GameState;
     }
@@ -1883,14 +2292,121 @@ export function resolveConditionChange(
     };
   }
 
-  const actor = state.characters[input.actorId];
-  if (!actor) {
+  const targetRef = resolveActorOrCombatant(state, input.actorId);
+  if (!targetRef) {
     return {
       ok: false,
       code: 'UNKNOWN_ACTOR',
-      messageEs: `No existe el personaje "${input.actorId}" en el estado actual.`,
+      messageEs: `No existe el personaje ni combatiente "${input.actorId}" en el estado actual.`,
     };
   }
+
+  if (!targetRef.isPc) {
+    const comb = targetRef.combatant;
+    const hasNonPcMutation =
+      (input.addConditions && input.addConditions.length > 0) ||
+      (input.removeConditions && input.removeConditions.length > 0);
+    if (!hasNonPcMutation) {
+      return {
+        ok: false,
+        code: 'INVALID_INPUT',
+        messageEs:
+          'Debés indicar al menos un cambio de condición para el combatiente.',
+      };
+    }
+    const uniqueAdd = Array.from(new Set(input.addConditions ?? []));
+    const uniqueRemove = Array.from(new Set(input.removeConditions ?? []));
+    const immuneSet = new Set(
+      (comb.conditionImmunities ?? []).map((c) => c.toLowerCase()),
+    );
+    const immuneConditions: string[] = [];
+    const allowedAdd = uniqueAdd.filter((c) => {
+      if (immuneSet.has(c.toLowerCase())) {
+        immuneConditions.push(c);
+        return false;
+      }
+      return true;
+    });
+    const nextCombat = cloneCombatState(state.combat!);
+    const nextComb = nextCombat.combatants[targetRef.combatantIdx]!;
+    const condsSet = new Set(nextComb.conditions ?? []);
+    for (const c of allowedAdd) {
+      if (c !== 'exhaustion') condsSet.add(c);
+    }
+    for (const c of uniqueRemove) {
+      condsSet.delete(c);
+    }
+    nextComb.conditions = Array.from(condsSet);
+
+    const timedEffectsAdded: Array<{ targetId: string; effect: ActiveEffect }> = [];
+    if (input.durationRounds !== undefined && allowedAdd.length > 0) {
+      for (const cond of allowedAdd) {
+        if (cond === 'exhaustion') continue;
+        timedEffectsAdded.push({
+          targetId: comb.id,
+          effect: {
+            id: ctx.createId(),
+            slug: `condition:${cond}`,
+            labelEs: cond,
+            durationRounds: input.durationRounds,
+            remainingRounds: input.durationRounds,
+            expiryTiming: input.expiryTiming ?? 'end_of_owner_turn',
+            expiresOnCombatEnd: true,
+            expiresOnRest: 'long',
+            linkedCondition: cond,
+            modifiers: [],
+          },
+        });
+      }
+    }
+
+    const stateDelta: GameStateDelta = {
+      combat: nextCombat,
+      ...(timedEffectsAdded.length > 0 ? { effectsAdded: timedEffectsAdded } : {}),
+    };
+    const nextSeq = state.lastSeq + 1;
+    const event: GameEvent = {
+      id: ctx.createId(),
+      campaignId: state.campaignId,
+      sessionId: state.sessionId,
+      seq: nextSeq,
+      type: 'CONDITION_CHANGED',
+      source: 'engine',
+      visibility: input.visibility ?? 'public',
+      actor: comb.id,
+      checkId: null,
+      declaredTotal: null,
+      dieResults: null,
+      payload: {
+        sceneId: input.sceneId,
+        actorId: comb.id,
+        actorKind: comb.kind,
+        actorName: comb.name,
+        addConditions: allowedAdd,
+        removeConditions: uniqueRemove,
+        ...(immuneConditions.length > 0 ? { immuneConditions } : {}),
+        exhaustionBefore: 0,
+        exhaustionAfter: 0,
+        reason: input.reason,
+      },
+      stateDelta,
+      revertedByEventId: null,
+      createdAt: ctx.now(),
+    };
+    const nextState = applyDelta(state, stateDelta, nextSeq);
+    return {
+      ok: true,
+      actorId: comb.id,
+      conditionsAfter: [...nextComb.conditions],
+      exhaustionLevelAfter: 0,
+      concentratingOnAfter: null,
+      ...(immuneConditions.length > 0 ? { immuneConditions } : {}),
+      event,
+      nextState,
+    };
+  }
+
+  const actor = targetRef.character;
 
   const hasMutation =
     (input.addConditions && input.addConditions.length > 0) ||

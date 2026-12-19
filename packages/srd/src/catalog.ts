@@ -1,6 +1,8 @@
 import {
+  AbilitySchema,
   AGUAS_QUIETAS_PACK,
   CORE_SPELLS_521,
+  SkillSchema,
   type Ability,
   type AdventureCreature,
   type Condition5e,
@@ -559,6 +561,11 @@ interface RawMonster {
   intelligence: number;
   wisdom: number;
   charisma: number;
+  proficiency_bonus?: number;
+  proficiencies?: Array<{
+    value?: number;
+    proficiency?: { index?: string; name?: string };
+  }>;
   damage_vulnerabilities?: string[];
   damage_resistances?: string[];
   damage_immunities?: string[];
@@ -574,6 +581,29 @@ const MONSTERS: SrdMonster[] = (monstersRaw as unknown as RawMonster[]).map(
       .filter(([, v]) => typeof v === 'string')
       .map(([k, v]) => `${k} ${v}`)
       .join(', ');
+
+    const savingThrows: Partial<Record<Ability, number>> = {};
+    const skills: Partial<Record<Skill, number>> = {};
+    for (const entry of raw.proficiencies ?? []) {
+      const idx = entry.proficiency?.index;
+      const val = entry.value;
+      if (typeof idx !== 'string' || typeof val !== 'number' || !Number.isFinite(val)) {
+        continue;
+      }
+      if (idx.startsWith('saving-throw-')) {
+        const abilityRaw = idx.slice('saving-throw-'.length);
+        const parsedAbility = AbilitySchema.safeParse(abilityRaw);
+        if (parsedAbility.success) {
+          savingThrows[parsedAbility.data] = Math.trunc(val);
+        }
+      } else if (idx.startsWith('skill-')) {
+        const skillRaw = idx.slice('skill-'.length).replace(/-/g, '_');
+        const parsedSkill = SkillSchema.safeParse(skillRaw);
+        if (parsedSkill.success) {
+          skills[parsedSkill.data] = Math.trunc(val);
+        }
+      }
+    }
 
   return {
     index: raw.index,
@@ -596,6 +626,11 @@ const MONSTERS: SrdMonster[] = (monstersRaw as unknown as RawMonster[]).map(
       wis: raw.wisdom,
       cha: raw.charisma,
     },
+    ...(typeof raw.proficiency_bonus === 'number' && Number.isFinite(raw.proficiency_bonus)
+      ? { proficiencyBonus: Math.trunc(raw.proficiency_bonus) }
+      : {}),
+    ...(Object.keys(savingThrows).length > 0 ? { savingThrows } : {}),
+    ...(Object.keys(skills).length > 0 ? { skills } : {}),
     damageVulnerabilities: raw.damage_vulnerabilities ?? [],
     damageResistances: raw.damage_resistances ?? [],
     damageImmunities: raw.damage_immunities ?? [],

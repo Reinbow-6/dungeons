@@ -58,6 +58,7 @@ type StepPart = Extract<
       | "tool-lookup_rules"
       | "tool-combat_start"
       | "tool-combat_attack"
+      | "tool-combat_action"
       | "tool-combat_next_turn"
       | "tool-combat_end"
       | "tool-combat_disposition"
@@ -87,6 +88,7 @@ function isDmToolPart(part: StepPart): part is DmToolPart {
     part.type === "tool-lookup_rules" ||
     part.type === "tool-combat_start" ||
     part.type === "tool-combat_attack" ||
+    part.type === "tool-combat_action" ||
     part.type === "tool-combat_next_turn" ||
     part.type === "tool-combat_end" ||
     part.type === "tool-combat_disposition" ||
@@ -704,6 +706,7 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
     part.type === "tool-lookup_rules" ||
     part.type === "tool-combat_start" ||
     part.type === "tool-combat_attack" ||
+    part.type === "tool-combat_action" ||
     part.type === "tool-combat_next_turn" ||
     part.type === "tool-combat_end" ||
     part.type === "tool-combat_disposition" ||

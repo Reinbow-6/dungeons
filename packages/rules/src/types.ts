@@ -159,6 +159,14 @@ export const ActiveEffectSchema = z.object({
    */
   blocksHealing: z.boolean().optional(),
   /**
+   * SRD 5.2.1 *Disengage*: inhibe ataques de oportunidad mientras esté activo.
+   */
+  preventsOpportunityAttacks: z.boolean().optional(),
+  /**
+   * SRD 5.2.1 *Ready*: disparador declarado para la acción preparada.
+   */
+  readyTriggerEs: z.string().min(1).optional(),
+  /**
    * SRD 5.2.1 *Sleep*: al expirar la etapa actual se hace una salvación repetida.
    * Si falla, el efecto se reemplaza por `linkedCondition = failCondition` durante
    * `failDurationRounds`; si supera, el conjuro termina sobre ese objetivo.
@@ -388,11 +396,24 @@ export type CombatantKind = z.infer<typeof CombatantKindSchema>;
 export const CombatantAttackSchema = z.object({
   id: z.string().min(1),
   nameEs: z.string().min(1),
+  kind: z.enum(['melee', 'ranged']).optional(),
   attackBonus: z.number().int(),
   damageDice: z.string().min(1),
   damageType: z.string().min(1),
+  reachFeet: z.number().int().min(0).max(120).optional(),
+  rangeFeet: z.number().int().min(0).max(1200).optional(),
+  longRangeFeet: z.number().int().min(0).max(2400).optional(),
 });
 export type CombatantAttack = z.infer<typeof CombatantAttackSchema>;
+
+export const PendingOpportunityAttackSchema = z.object({
+  attackerId: z.string().min(1),
+  targetId: z.string().min(1),
+  reachFeet: z.number().int().min(0).max(120),
+});
+export type PendingOpportunityAttack = z.infer<
+  typeof PendingOpportunityAttackSchema
+>;
 
 export const GridPositionSchema = z.object({
   x: z.number().int().min(0).max(23),
@@ -407,8 +428,10 @@ export const CombatBoardSchema = z.object({
   cols: z.number().int().min(4).max(24).default(10),
   rows: z.number().int().min(4).max(24).default(8),
   cellFeet: z.literal(5).default(5),
-  /** Clave "x,y" -> tipo de tiza visual (solo referencia en Fase 1). */
+  /** Clave "x,y" -> tipo de terreno / tiza (obstáculo, agua, terreno difícil). */
   tiles: z.record(z.string(), BoardTileKindSchema).optional(),
+  /** Si es true, ataques y conjuros validan alcance en casillas sobre el tablero. */
+  enforceRange: z.boolean().optional(),
 });
 export type CombatBoard = z.infer<typeof CombatBoardSchema>;
 
@@ -450,6 +473,16 @@ export const CombatantSchema = z.object({
   /** Ataques restantes de la acción de Atacar en el turno actual. */
   attacksRemaining: z.number().int().min(0).max(10).optional(),
   abilities: AbilitiesBlockSchema.optional(),
+  /** Tipo de criatura normalizado en minúsculas (p. ej. humanoid, undead, fiend, construct). */
+  creatureType: z.string().min(1).optional(),
+  /** Bonificadores explícitos de salvación del statblock (incluye competencia). */
+  savingThrows: z.record(AbilitySchema, z.number().int()).optional(),
+  /** Bonificadores explícitos de habilidad del statblock. */
+  skills: z.record(SkillSchema, z.number().int()).optional(),
+  /** Inmunidades a condiciones del statblock (p. ej. poisoned, unconscious). */
+  conditionImmunities: z.array(z.string().min(1)).optional(),
+  /** Rasgos narrativos/tácticos del statblock copiados al iniciar combate. */
+  traitsEs: z.array(z.string().min(1)).optional(),
   defeated: z.boolean(),
 });
 export type Combatant = z.infer<typeof CombatantSchema>;
@@ -460,6 +493,7 @@ export const CombatStateSchema = z.object({
   turnIndex: z.number().int().min(0),
   combatants: z.array(CombatantSchema),
   board: CombatBoardSchema.optional(),
+  pendingOpportunityAttacks: z.array(PendingOpportunityAttackSchema).optional(),
 });
 export type CombatState = z.infer<typeof CombatStateSchema>;
 

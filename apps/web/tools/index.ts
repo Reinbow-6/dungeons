@@ -42,6 +42,7 @@ export type DmToolPart = Extract<
       | "tool-lookup_rules"
       | "tool-combat_start"
       | "tool-combat_attack"
+      | "tool-combat_action"
       | "tool-combat_next_turn"
       | "tool-combat_end"
       | "tool-combat_disposition"

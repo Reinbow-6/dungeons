@@ -295,12 +295,22 @@ export function TacticalBoard({
         return;
       }
 
+      const destTile = normalizedCombat.board.tiles?.[`${to.x},${to.y}`];
+      if (destTile === "obstacle") {
+        playSound("notification.warning");
+        showNotice(
+          `Casilla ${formatGridCoord(to)} bloqueada por un obstáculo.`,
+          "err",
+        );
+        return;
+      }
+
       const from = c.position ?? { x: 0, y: 0 };
       const dist = measureGridDistance(from, to);
       const maxFeet = c.movementRemaining ?? c.speed ?? 30;
       if (dist.feet > maxFeet) {
         showNotice(
-          `${c.name} → ${formatGridCoord(to)} (${dist.metersLabelEs}) · supera ${formatMetersLabelEs(Math.round(maxFeet / 5))} (libre)`,
+          `${c.name} → ${formatGridCoord(to)} (${dist.metersLabelEs}) supera ${formatMetersLabelEs(Math.round(maxFeet / 5))} disponibles.`,
           "warn",
         );
       }

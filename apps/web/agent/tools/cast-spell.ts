@@ -7,6 +7,22 @@ import type { CastSpellToolOutput } from "@/agent/types";
 import { isStaleSeqError } from "@/lib/game/store";
 import { RollModeZod, type DmToolRuntime } from "./runtime";
 
+function parseSpellRangeFeet(rangeText: string | undefined): number | undefined {
+  if (!rangeText) return undefined;
+  const lower = rangeText.trim().toLowerCase();
+  if (lower.startsWith("self") || lower.startsWith("personal")) return 0;
+  if (lower.startsWith("touch") || lower.startsWith("toque")) return 5;
+  const milesMatch = /(\d+)\s*mile/i.exec(lower);
+  if (milesMatch) return Number(milesMatch[1]) * 5280;
+  const feetMatch = /(\d+)\s*(?:ft|feet|foot|pies)/i.exec(lower);
+  if (feetMatch) return Number(feetMatch[1]);
+  const meterMatch = /(\d+(?:[.,]\d+)?)\s*m\b/i.exec(lower);
+  if (meterMatch) {
+    return Math.round(Number(meterMatch[1]!.replace(",", ".")) / 1.5) * 5;
+  }
+  return undefined;
+}
+
 export function createCastSpellTool(rt: DmToolRuntime) {
   return tool({
     description:
@@ -133,6 +149,9 @@ export function createCastSpellTool(rt: DmToolRuntime) {
                   attackType: srdFallback.attackType,
                   damageType: srdFallback.damageType,
                   damageDice: fallbackDamage ?? null,
+                  ...(parseSpellRangeFeet(srdFallback.range) !== undefined
+                    ? { rangeFeet: parseSpellRangeFeet(srdFallback.range) }
+                    : {}),
                   ritual: srdFallback.ritual,
                 },
               }
