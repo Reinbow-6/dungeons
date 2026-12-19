@@ -388,6 +388,10 @@ export function getEffectiveSpeed(actor: {
   exhaustionLevel?: number;
   activeEffects?: readonly ActiveEffect[];
   equippedArmorId?: string | null;
+  shieldEquipped?: boolean;
+  classId?: string;
+  level?: number;
+  features?: readonly { id: string }[];
   abilities?: { str: number };
 }): { baseSpeed: number; effectiveSpeed: number; breakdown: ResolvedModifierEntry[] } {
   const zeroConditions = actor.conditions.filter((c) =>
@@ -453,6 +457,37 @@ export function getEffectiveSpeed(actor: {
         type: 'untyped',
       });
     }
+  }
+  const hasUnarmoredMovement =
+    !actor.equippedArmorId &&
+    !actor.shieldEquipped &&
+    ((actor.features ?? []).some((f) => f.id === 'unarmored_movement') ||
+      (actor.classId === 'monk' && (actor.level ?? 1) >= 2));
+  if (hasUnarmoredMovement) {
+    baseModifiers.push({
+      slug: 'feature:unarmored_movement',
+      labelEs: 'Movimiento sin armadura',
+      target: 'speed',
+      value: 10,
+      type: 'untyped',
+    });
+  }
+  const isHeavyArmor =
+    Boolean(actor.equippedArmorId) &&
+    isStandardArmorId(actor.equippedArmorId!) &&
+    STANDARD_ARMORS[actor.equippedArmorId!].category === 'heavy';
+  const hasFastMovement =
+    !isHeavyArmor &&
+    ((actor.features ?? []).some((f) => f.id === 'fast_movement') ||
+      (actor.classId === 'barbarian' && (actor.level ?? 1) >= 5));
+  if (hasFastMovement) {
+    baseModifiers.push({
+      slug: 'feature:fast_movement',
+      labelEs: 'Movimiento rápido',
+      target: 'speed',
+      value: 10,
+      type: 'untyped',
+    });
   }
   const res = resolveModifiers({
     baseModifiers,

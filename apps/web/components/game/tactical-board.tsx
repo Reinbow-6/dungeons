@@ -995,10 +995,17 @@ export function TacticalBoard({
                   gridTemplateRows: `repeat(${rows}, ${CELL_PX}px)`,
                 }}
               >
-                {Array.from({ length: cols * rows }, (_, idx) => {
+                {(() => {
+                  const aoeCellSet = new Set(
+                    (board.lastAoeOverlay?.cells ?? []).map(
+                      (c) => `${c.x},${c.y}`,
+                    ),
+                  );
+                  return Array.from({ length: cols * rows }, (_, idx) => {
                   const x = idx % cols;
                   const y = Math.floor(idx / cols);
                   const tile = board.tiles?.[`${x},${y}`];
+                  const isAoeCell = aoeCellSet.has(`${x},${y}`);
                   const isInRange = Boolean(
                     selectedCombatant?.position &&
                       !dragState &&
@@ -1048,6 +1055,7 @@ export function TacticalBoard({
                       role="gridcell"
                       data-cell-x={x}
                       data-cell-y={y}
+                      data-aoe={isAoeCell ? "true" : undefined}
                       aria-label={`Casilla ${GRID_LETTERS[x]}${y + 1}`}
                       style={tileStyle}
                       className={cn(
@@ -1055,6 +1063,8 @@ export function TacticalBoard({
                         x === cols - 1 && "border-r-0",
                         y === rows - 1 && "border-b-0",
                         isInRange && "bg-primary/[0.06] dark:bg-primary/[0.14]",
+                        isAoeCell &&
+                          "bg-amber-500/20 ring-1 ring-inset ring-amber-500/50",
                         isHover &&
                           (hoverBlocked
                             ? "bg-destructive/15 outline-1 outline-destructive -outline-offset-1"
@@ -1075,7 +1085,8 @@ export function TacticalBoard({
                       )}
                     </div>
                   );
-                })}
+                });
+                })()}
               </div>
 
               {/* SVG de medición / arrastre */}

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import React from "react";
 import { AGUAS_QUIETAS_PACK, createRng, type GameEvent } from "@dungeons/rules";
 import type { ToolExecutionOptions } from "ai";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -10,6 +12,8 @@ import {
   type DmToolRuntime,
 } from "@/agent/agent";
 import { POST as boardPost } from "@/app/api/game/board/route";
+import { TacticalBoard } from "@/components/game/tactical-board";
+import { SensoryUIProvider } from "@/components/ui/sensory-ui/config/provider";
 import {
   createGuestSessionToken,
   GUEST_COOKIE_NAME,
@@ -306,5 +310,100 @@ describe("Tanda 9 (9C/9D/9E) — web tools, prompts, hybrid boundary & board API
     const lastEv = rt.getEvents().at(-1)!;
     expect(lastEv.type).toBe("COMBAT_ACTION_TAKEN");
     expect(describeGameEvent(lastEv).title).toContain("dash");
+  });
+
+  it("supports cast_spell AoE (aoeCoord/aoeDirectionCoord), multi-projectile targetIds splitting, event summary and TacticalBoard overlay", async () => {
+    const { rt, setState } = await makeRuntime("digital");
+    const tools = createDmTools(rt);
+
+    // Prepare a caster with burning-hands and magic-missile in combat with 2 enemies on the board
+    await execTool(tools.combat_start, {
+      sceneId: "escena_01_orilla",
+      enemies: [{ creatureId: "explorador_espesura", count: 2 }],
+    });
+    const cur = structuredClone(rt.getState());
+    cur.characters.pc_kael = {
+      ...cur.characters.pc_kael!,
+      spellcastingAbility: "int",
+      knownSpells: ["burning-hands", "magic-missile"],
+      spellSlots: { "1": { current: 4, max: 4 } },
+    };
+    const kaelIdx = cur.combat!.combatants.findIndex((c) => c.id === "pc_kael");
+    cur.combat!.turnIndex = kaelIdx;
+    cur.combat!.board = { cols: 10, rows: 8, cellFeet: 5, tiles: {} };
+    const enemies = cur.combat!.combatants.filter((c) => c.kind === "enemy");
+    cur.combat!.combatants[kaelIdx]!.position = { x: 2, y: 3 };
+    cur.combat!.combatants[kaelIdx]!.actionUsed = false;
+    enemies[0]!.position = { x: 3, y: 3 };
+    enemies[1]!.position = { x: 4, y: 4 };
+    setState(cur);
+
+    // Invalid direction without origin -> INVALID_COORD
+    const badCoord = await execTool<{ ok: boolean; code?: string }>(
+      tools.cast_spell,
+      {
+        sceneId: "escena_01_orilla",
+        casterId: "pc_kael",
+        spellId: "burning-hands",
+        aoeDirectionCoord: "F4",
+      },
+    );
+    expect(badCoord.ok).toBe(false);
+    expect(badCoord.code).toBe("INVALID_COORD");
+
+    // Burning hands cone from C4 towards F4 hits both enemies
+    const aoeOut = await execTool<{
+      ok: boolean;
+      messageEs: string;
+      targets?: Array<{ targetId: string; damageApplied?: number }>;
+      aoeCells?: Array<{ x: number; y: number }>;
+    }>(tools.cast_spell, {
+      sceneId: "escena_01_orilla",
+      casterId: "pc_kael",
+      spellId: "burning-hands",
+      aoeCoord: "C4",
+      aoeDirectionCoord: "F4",
+    });
+    expect(aoeOut.ok).toBe(true);
+    expect(aoeOut.targets).toHaveLength(2);
+    expect(aoeOut.aoeCells && aoeOut.aoeCells.length).toBeGreaterThan(0);
+    expect(aoeOut.messageEs).toContain("Objetivos (2):");
+
+    const aoeEv = rt.getEvents().at(-1)!;
+    const desc = describeGameEvent(aoeEv);
+    expect(desc.text).toContain("2 objetivos");
+    expect(desc.detail).toContain("2 objetivos afectados");
+
+    // TacticalBoard renders translucent AoE overlay for lastAoeOverlay
+    const html = renderToStaticMarkup(
+      React.createElement(
+        SensoryUIProvider,
+        null,
+        React.createElement(TacticalBoard, {
+          combat: rt.getState().combat,
+          characters: rt.getState().characters,
+        }),
+      ),
+    );
+    expect(html).toContain('data-aoe="true"');
+    expect(html).toContain("bg-amber-500/20");
+
+    // Reset action economy and test magic-missile 1:1 targetIds splitting with duplicate target
+    const nextCur = structuredClone(rt.getState());
+    const idx2 = nextCur.combat!.combatants.findIndex((c) => c.id === "pc_kael");
+    nextCur.combat!.combatants[idx2]!.actionUsed = false;
+    setState(nextCur);
+
+    const mmOut = await execTool<{
+      ok: boolean;
+      targets?: Array<{ targetId: string }>;
+    }>(tools.cast_spell, {
+      sceneId: "escena_01_orilla",
+      casterId: "pc_kael",
+      spellId: "magic-missile",
+      targetIds: [enemies[0]!.id, enemies[0]!.id, enemies[1]!.id],
+    });
+    expect(mmOut.ok).toBe(true);
+    expect(mmOut.targets).toHaveLength(3);
   });
 });

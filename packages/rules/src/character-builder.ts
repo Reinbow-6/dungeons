@@ -11,8 +11,10 @@ import {
 import { getAbilityModifier } from './modifiers.js';
 import {
   CLASS_PROGRESSION_SPECS,
+  SRD_FEATS_521,
   type ClassComplexity,
   type ClassProgressionSpec,
+  type SrdFeatId,
 } from './progression.js';
 import {
   AbilitiesBlockSchema,
@@ -474,6 +476,7 @@ export interface BackgroundSpec {
   descriptionEs: string;
   recommendedAbilities: readonly [Ability, Ability, Ability];
   skills: readonly [Skill, Skill];
+  originFeatId: SrdFeatId;
   startingGold: number;
   feature: {
     id: string;
@@ -483,7 +486,7 @@ export interface BackgroundSpec {
 }
 
 /**
- * Curated SRD 5.2.1 backgrounds granting 2 skill proficiencies, +2/+1 or +1/+1/+1 ability bonuses, and starting gold.
+ * Curated SRD 5.2.1 backgrounds granting 2 skill proficiencies, +2/+1 or +1/+1/+1 ability bonuses, Origin Feat, and starting gold.
  */
 export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
   soldier: {
@@ -492,6 +495,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Veterano de marchas forzadas, guarniciones y asedios.',
     recommendedAbilities: ['str', 'dex', 'con'],
     skills: ['athletics', 'intimidation'],
+    originFeatId: 'savage_attacker',
     startingGold: 14,
     feature: {
       id: 'bg_soldier',
@@ -506,6 +510,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Servidor de un templo o cofradía sagrada versado en ritos.',
     recommendedAbilities: ['int', 'wis', 'cha'],
     skills: ['insight', 'religion'],
+    originFeatId: 'magic_initiate',
     startingGold: 8,
     feature: {
       id: 'bg_acolyte',
@@ -520,6 +525,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Antiguo contrabandista, espía o ladrón de callejones.',
     recommendedAbilities: ['dex', 'con', 'int'],
     skills: ['sleight_of_hand', 'stealth'],
+    originFeatId: 'alert',
     startingGold: 16,
     feature: {
       id: 'bg_criminal',
@@ -534,6 +540,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Investigador de archivos antiguos, grimorios y lenguas muertas.',
     recommendedAbilities: ['con', 'int', 'wis'],
     skills: ['arcana', 'history'],
+    originFeatId: 'magic_initiate',
     startingGold: 8,
     feature: {
       id: 'bg_sage',
@@ -548,6 +555,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Baquiano de fronteras, ciénagas y pasos de montaña.',
     recommendedAbilities: ['dex', 'con', 'wis'],
     skills: ['stealth', 'survival'],
+    originFeatId: 'magic_initiate',
     startingGold: 5,
     feature: {
       id: 'bg_guide',
@@ -562,6 +570,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Trovador o acróbata acostumbrado a tabernas, plazas y cortes.',
     recommendedAbilities: ['str', 'dex', 'cha'],
     skills: ['acrobatics', 'performance'],
+    originFeatId: 'musician',
     startingGold: 11,
     feature: {
       id: 'bg_entertainer',
@@ -577,6 +586,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
       'Marcado por un horror indecible que nadie más comprende; cargas con cicatrices ocultas.',
     recommendedAbilities: ['int', 'wis', 'cha'],
     skills: ['investigation', 'religion'],
+    originFeatId: 'tough',
     startingGold: 10,
     feature: {
       id: 'bg_haunted_one',
@@ -591,6 +601,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Centinela de murallas y caminos acostumbrado a vigilar de noche.',
     recommendedAbilities: ['str', 'int', 'wis'],
     skills: ['athletics', 'perception'],
+    originFeatId: 'alert',
     startingGold: 12,
     feature: {
       id: 'bg_guard',
@@ -605,6 +616,7 @@ export const BACKGROUND_SPECS: Record<string, BackgroundSpec> = {
     descriptionEs: 'Comerciante de caravanas acostumbrado al regateo y rutas de río.',
     recommendedAbilities: ['con', 'int', 'cha'],
     skills: ['animal_handling', 'persuasion'],
+    originFeatId: 'lucky',
     startingGold: 22,
     feature: {
       id: 'bg_merchant',
@@ -1394,11 +1406,15 @@ export function buildCustomCharacter(
   }
 
   // 5. Level-1 HP, hit dice, spell slots, features, AC, starting gold (integer po)
+  const originFeatSpec = backgroundSpec
+    ? SRD_FEATS_521[backgroundSpec.originFeatId]
+    : undefined;
   const hitDieSides = Number(classSpec.hitDie.slice(1));
   const conMod = getAbilityModifier(abilities.con);
+  const originToughBonus = originFeatSpec?.id === 'tough' ? 2 : 0;
   const hpMax = Math.max(
     1,
-    hitDieSides + conMod + speciesSpec.hpBonusPerLevel,
+    hitDieSides + conMod + speciesSpec.hpBonusPerLevel + originToughBonus,
   );
 
   const level1Slots = classSpec.spellSlotsByLevel[1] ?? {};
@@ -1463,6 +1479,9 @@ export function buildCustomCharacter(
                   : {}),
     ...(input.speciesId === 'dragonborn'
       ? { breath_weapon: { current: 2, max: 2, recharge: 'long' as const } }
+      : {}),
+    ...(originFeatSpec?.id === 'lucky'
+      ? { lucky: { current: 2, max: 2, recharge: 'long' as const } }
       : {}),
   };
   const hasFeatureUses = Object.keys(featureUses).length > 0;
@@ -1539,6 +1558,17 @@ export function buildCustomCharacter(
             level: 1,
             descriptionEs: backgroundSpec.feature.descriptionEs,
           },
+          ...(originFeatSpec
+            ? [
+                {
+                  id: originFeatSpec.id,
+                  nameEs: originFeatSpec.nameEs,
+                  source: 'feat' as const,
+                  level: 1,
+                  descriptionEs: originFeatSpec.descriptionEs,
+                },
+              ]
+            : []),
         ]
       : []),
   ];
@@ -1565,6 +1595,7 @@ export function buildCustomCharacter(
     speciesId: speciesSpec.id,
     className: classSpec.nameEs,
     classId: classSpec.id,
+    ...(backgroundSpec ? { backgroundId: backgroundSpec.id } : {}),
     backgroundEs: input.backgroundEs ?? backgroundSpec?.nameEs ?? 'Aventurero',
     level: 1,
     xp: 0,

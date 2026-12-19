@@ -62,6 +62,49 @@ export function listBuiltinAdventurePackSummaries(): AdventurePackSummary[] {
   );
 }
 
+const PACK_CACHE_MAX_ENTRIES = 64;
+const PACK_CACHE_TTL_MS = 5 * 60_000;
+
+interface CachedPackEntry {
+  pack: AdventurePack;
+  expiresAt: number;
+}
+
+const serverPackCache = new Map<string, CachedPackEntry>();
+
+/**
+ * Caché acotada en memoria (TTL 5 min, máx. 64 entradas) para evitar releer y
+ * deserializar `AdventurePack` en cada poll de sincronización.
+ */
+export function getCachedAdventurePack(key: string): AdventurePack | null {
+  const entry = serverPackCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    serverPackCache.delete(key);
+    return null;
+  }
+  return entry.pack;
+}
+
+export function setCachedAdventurePack(key: string, pack: AdventurePack): void {
+  if (serverPackCache.has(key)) {
+    serverPackCache.delete(key);
+  } else if (serverPackCache.size >= PACK_CACHE_MAX_ENTRIES) {
+    const oldestKey = serverPackCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      serverPackCache.delete(oldestKey);
+    }
+  }
+  serverPackCache.set(key, {
+    pack,
+    expiresAt: Date.now() + PACK_CACHE_TTL_MS,
+  });
+}
+
+export function invalidateCachedAdventurePack(key: string): void {
+  serverPackCache.delete(key);
+}
+
 export function getFallbackAdventurePack(): AdventurePack {
   return RESOLVED_BUILTINS["aguas-quietas"] ?? AGUAS_QUIETAS_PACK;
 }

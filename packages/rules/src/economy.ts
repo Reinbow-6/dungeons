@@ -606,6 +606,13 @@ export function computeCharacterAc(
       baseAc = 10 + dexMod + getAbilityModifier(character.abilities.con);
     } else if (character.classId === 'monk' && !hasShield) {
       baseAc = 10 + dexMod + getAbilityModifier(character.abilities.wis);
+    } else if (
+      (character.features ?? []).some((f) => f.id === 'draconic_resilience')
+    ) {
+      baseAc = Math.max(
+        baseAc,
+        10 + dexMod + getAbilityModifier(character.abilities.cha),
+      );
     }
   } else {
     const armor = STANDARD_ARMORS[armorId];

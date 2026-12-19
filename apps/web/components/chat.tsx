@@ -792,21 +792,35 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     (
       data: CampaignApiPayload,
       restoreMessages = false,
-      silentEvents = restoreMessages
+      silentEvents = restoreMessages,
+      options?: { incremental?: boolean }
     ) => {
       const campaignChanged = campaignIdRef.current !== data.campaignId
       campaignIdRef.current = data.campaignId
       setCampaignId(data.campaignId)
       setSessionNumber(data.sessionNumber ?? 1)
-      if ("adventurePack" in data) {
-        setAdventurePack(data.adventurePack ?? null)
+      if ("adventurePack" in data && data.adventurePack) {
+        setAdventurePack(data.adventurePack)
       }
       if ("room" in data) {
         setRoomState(data.room ?? null)
       }
       setGameState(data.state)
-      setEvents(data.events)
-      notifyNewEvents(data.events, silentEvents, campaignChanged)
+      if (options?.incremental && !campaignChanged) {
+        if (data.events.length > 0) {
+          setEvents((prev) => {
+            const bySeq = new Map(prev.map((e) => [e.seq, e]))
+            for (const ev of data.events) {
+              bySeq.set(ev.seq, ev)
+            }
+            return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq)
+          })
+          notifyNewEvents(data.events, silentEvents, false)
+        }
+      } else {
+        setEvents(data.events)
+        notifyNewEvents(data.events, silentEvents, campaignChanged)
+      }
       setSessionSummaries(data.sessionSummaries ?? [])
       setMemoryFacts(data.memoryFacts ?? [])
       if (Array.isArray(data.presets)) {
@@ -949,8 +963,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
   ])
 
   const handleRoomSyncedCampaign = React.useCallback(
-    (data: CampaignApiPayload) => {
-      applyCampaignPayload(data, true, false)
+    (data: CampaignApiPayload, meta?: { incremental: boolean }) => {
+      applyCampaignPayload(data, true, false, meta)
     },
     [applyCampaignPayload]
   )
@@ -981,6 +995,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       status === "submitted" ||
       status === "streaming" ||
       validatingDeclareCheck,
+    logHeadSeq: events.at(-1)?.seq ?? gameState?.lastSeq ?? 0,
+    hasAdventurePack: Boolean(adventurePack),
     onSyncedCampaign: handleRoomSyncedCampaign,
     onRoomRemoved: handleRoomRemoved,
   })

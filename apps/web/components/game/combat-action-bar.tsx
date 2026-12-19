@@ -37,9 +37,16 @@ const BONUS_FEATURES = new Set<UseFeatureId>([
   "rage",
   "bardic_inspiration",
   "innate_sorcery",
+  "steady_aim",
+  "wild_shape",
 ]);
 
-const ACTION_FEATURES = new Set<UseFeatureId>(["breath_weapon", "lay_on_hands"]);
+const ACTION_FEATURES = new Set<UseFeatureId>([
+  "breath_weapon",
+  "lay_on_hands",
+  "channel_divinity",
+  "lands_aid",
+]);
 
 const FEATURE_META_ES: Record<UseFeatureId, string> = {
   second_wind: "Recuperá 1d10 + nivel PG",
@@ -49,6 +56,21 @@ const FEATURE_META_ES: Record<UseFeatureId, string> = {
   breath_weapon: "Cono o línea elemental (salv. DES)",
   lay_on_hands: "Curá PG o neutralizá veneno",
   arcane_recovery: "Solo en descanso corto",
+  action_surge: "Recuperá tu Acción en este turno",
+  tactical_mind: "+1d10 a una prueba fallida (gasta Tomar aliento)",
+  steady_aim: "Vel. 0 este turno, ventaja al próximo ataque",
+  uncanny_dodge: "Reacción: mitad de daño recibido",
+  reckless_attack: "Ventaja FUE c/c; ventaja contra vos",
+  channel_divinity: "Chispa divina, Expulsar o rasgo de subclase",
+  monks_focus: "Ráfaga, Defensa paciente, Paso del viento o Aturdir",
+  uncanny_metabolism: "Recuperá Concentración y 1d6 + nivel PG",
+  deflect_attacks: "Reacción: reducí 1d10 + DES + nivel daño",
+  wild_shape: "Adoptá forma de Lobo, Oso, Gato o Halcón",
+  font_of_magic: "Convertí puntos/slots o activá Metamagia",
+  magical_cunning: "Recuperá espacios de Magia de Pacto",
+  lucky: "Ventaja en d20 o desventaja al atacante",
+  cutting_words: "Reacción: penalizá tirada enemiga",
+  lands_aid: "2d6 daño necrótico o curación (gasta Forma salvaje)",
 };
 
 const FEATURE_COMMAND_ES: Record<UseFeatureId, string> = {
@@ -60,6 +82,21 @@ const FEATURE_COMMAND_ES: Record<UseFeatureId, string> = {
   breath_weapon: "Uso mi acción para desatar mi Arma de aliento sobre ",
   lay_on_hands: "Uso mi acción para curar con Imposición de manos a @",
   arcane_recovery: "",
+  action_surge: "Uso Oleada de acción para recuperar mi Acción este turno.",
+  tactical_mind: "Uso Mente táctica (+1d10 en la prueba).",
+  steady_aim: "Uso mi acción adicional para Puntería firme.",
+  uncanny_dodge: "Uso mi reacción para Esquiva asombrosa.",
+  reckless_attack: "Activo Ataque temerario en este turno.",
+  channel_divinity: "Uso mi acción para Canalizar divinidad: ",
+  monks_focus: "Gasto 1 punto de Concentración monástica en ",
+  uncanny_metabolism: "Activo Metabolismo asombroso.",
+  deflect_attacks: "Uso mi reacción para Desviar ataques.",
+  wild_shape: "Uso mi acción adicional para Forma salvaje (",
+  font_of_magic: "Uso Fuente de magia: ",
+  magical_cunning: "Uso Astucia mágica para recuperar espacios de pacto.",
+  lucky: "Gasto 1 punto de Afortunado para tener ventaja en mi próxima tirada.",
+  cutting_words: "Uso mi reacción para Palabras cortantes sobre @",
+  lands_aid: "Uso mi acción para Ayuda de la tierra sobre @",
 };
 
 const POTION_IDS = new Set([

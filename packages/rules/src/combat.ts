@@ -985,8 +985,18 @@ export function startCombat(
   for (const char of pcChars) {
     const dexMod = getAbilityModifier(char.abilities.dex);
     const hasAlert = (char.features ?? []).some((f) => f.id === 'alert');
-    const alertBonus = hasAlert ? getProficiencyBonus(char.level) : 0;
-    const roll = rollD20(ctx.rng, 'normal');
+    const hasJackOfAllTrades =
+      !hasAlert &&
+      (char.features ?? []).some((f) => f.id === 'jack_of_all_trades');
+    const hasRemarkableAthlete = (char.features ?? []).some(
+      (f) => f.id === 'remarkable_athlete',
+    );
+    const alertBonus = hasAlert
+      ? getProficiencyBonus(char.level)
+      : hasJackOfAllTrades
+        ? Math.floor(getProficiencyBonus(char.level) / 2)
+        : 0;
+    const roll = rollD20(ctx.rng, hasRemarkableAthlete ? 'advantage' : 'normal');
     const initiative = roll.chosen + dexMod + alertBonus;
     const pcAttacksPerAction = getCharacterAttacksPerAction(char);
     const combatant: Combatant = {
@@ -1781,12 +1791,19 @@ export function resolveCombatAttack(
     attackRoll = rollD20(ctx.rng, effectiveMode);
   }
 
+  const hasImprovedCritical = Boolean(
+    attackerChar &&
+      (attackerChar.features ?? []).some((f) => f.id === 'improved_critical'),
+  );
+  const isCriticalHitRoll =
+    attackRoll.isNatural20 ||
+    (hasImprovedCritical && attackRoll.chosen === 19);
   const isCriticalMiss = attackRoll.isNatural1;
   const attackTotal = attackRoll.chosen + effectiveAttackBonus;
   const hit =
-    attackRoll.isNatural20 || (!isCriticalMiss && attackTotal >= acRes.effectiveAc);
+    isCriticalHitRoll || (!isCriticalMiss && attackTotal >= acRes.effectiveAc);
   const isCritical =
-    attackRoll.isNatural20 ||
+    isCriticalHitRoll ||
     (!isCriticalMiss && hit && !ranged && targetEffects.autoCritFromMelee);
 
   let damageExpressionUsed: string | null = null;
@@ -2053,6 +2070,17 @@ export function resolveCombatAttack(
         rawDamage = Math.max(0, sum + parsedDmg.modifier + rageDamageBonus);
       } else {
         const dmgResult = rollDice(damageExpressionUsed, ctx.rng);
+        const hasSavageAttacker = Boolean(
+          attackerChar &&
+            !ranged &&
+            (attackerChar.features ?? []).some((f) => f.id === 'savage_attacker'),
+        );
+        const bestResult = hasSavageAttacker
+          ? (() => {
+              const second = rollDice(damageExpressionUsed, ctx.rng);
+              return second.total > dmgResult.total ? second : dmgResult;
+            })()
+          : dmgResult;
         const hasGreatWeaponStyle = Boolean(
           attackerChar &&
             (attackerChar.features ?? []).some(
@@ -2062,12 +2090,12 @@ export function resolveCombatAttack(
         );
         if (hasGreatWeaponStyle) {
           const parsedDmg = parseDiceExpression(damageExpressionUsed);
-          damageRolls = dmgResult.rolls.map((r) => (r <= 2 ? 3 : r));
+          damageRolls = bestResult.rolls.map((r) => (r <= 2 ? 3 : r));
           const sum = damageRolls.reduce((acc, v) => acc + v, 0);
           rawDamage = Math.max(0, sum + parsedDmg.modifier + rageDamageBonus);
         } else {
-          damageRolls = dmgResult.rolls;
-          rawDamage = Math.max(0, dmgResult.total + rageDamageBonus);
+          damageRolls = bestResult.rolls;
+          rawDamage = Math.max(0, bestResult.total + rageDamageBonus);
         }
       }
     } catch (err) {
@@ -2184,6 +2212,54 @@ export function resolveCombatAttack(
           };
         }
       }
+
+      // Berserker Frenzy (Lv. 3): +2d6 damage while raging + reckless_attack active
+      if (
+        attackerChar &&
+        (attackerChar.features ?? []).some((f) => f.id === 'frenzy') &&
+        attackerActiveEffects.some((ef) => ef.slug === 'feature:rage') &&
+        attackerActiveEffects.some((ef) => ef.slug === 'feature:reckless_attack')
+      ) {
+        const frenzyExpr = isCritical ? '4d6' : '2d6';
+        const frenzyRoll = rollDice(frenzyExpr, ctx.rng);
+        damageRolls.push(...frenzyRoll.rolls);
+        rawDamage += frenzyRoll.total;
+        const frenzyRel = resolveDamageRelation(frenzyRoll.total, attack.damageType, {
+          immunities: target.immunities,
+          vulnerabilities: target.vulnerabilities,
+          resistances: combinedTargetResistances,
+        });
+        damageApplied += frenzyRel.damageApplied;
+      }
+
+      // Hunter Colossus Slayer (Lv. 3): +1d8 damage vs wounded target
+      if (
+        attackerChar &&
+        target.hp.current < target.hp.max &&
+        (attackerChar.features ?? []).some(
+          (f) => f.id === 'hunters_prey_colossus_slayer',
+        )
+      ) {
+        const slayerExpr = isCritical ? '2d8' : '1d8';
+        const slayerRoll = rollDice(slayerExpr, ctx.rng);
+        damageRolls.push(...slayerRoll.rolls);
+        rawDamage += slayerRoll.total;
+        const slayerRel = resolveDamageRelation(slayerRoll.total, attack.damageType, {
+          immunities: target.immunities,
+          vulnerabilities: target.vulnerabilities,
+          resistances: combinedTargetResistances,
+        });
+        damageApplied += slayerRel.damageApplied;
+      }
+    }
+
+    // Uncanny Dodge (Rogue Lv. 5): halves incoming damage once if active effect present
+    const uncannyEff = targetActiveEffects.find(
+      (ef) => ef.slug === 'feature:uncanny_dodge',
+    );
+    if (hit && uncannyEff && damageApplied > 0) {
+      damageApplied = Math.floor(damageApplied / 2);
+      attackResolved.consumedEffectIds.push(uncannyEff.id);
     }
 
     // Maestría «Hender» (Cleave): el ataque extra no suma el modificador de habilidad.
@@ -2426,6 +2502,34 @@ export function resolveCombatAttack(
     .filter((c) => c.kind === 'pc')
     .every((c) => c.defeated || c.hp.current <= 0);
 
+  const tempHpChangesOut: Array<{ actorId: string; before: number; after: number }> = [];
+  if (targetChar && absorbedByTemp > 0) {
+    tempHpChangesOut.push({
+      actorId: targetChar.id,
+      before: targetChar.hp.temp,
+      after: Math.max(0, targetChar.hp.temp - absorbedByTemp),
+    });
+  }
+  // Fiend Warlock Dark One's Blessing (Lv. 3): temp HP on killing an enemy
+  if (
+    targetDefeated &&
+    target.kind === 'enemy' &&
+    attackerChar &&
+    (attackerChar.features ?? []).some((f) => f.id === 'dark_ones_blessing')
+  ) {
+    const blessingTemp = Math.max(
+      1,
+      getAbilityModifier(attackerChar.abilities.cha) + attackerChar.level,
+    );
+    if (blessingTemp > attackerChar.hp.temp) {
+      tempHpChangesOut.push({
+        actorId: attackerChar.id,
+        before: attackerChar.hp.temp,
+        after: blessingTemp,
+      });
+    }
+  }
+
   const nextSeq = state.lastSeq + 1;
   const stateDelta: GameStateDelta = {
     combat: nextCombat,
@@ -2438,19 +2542,9 @@ export function resolveCombatAttack(
               after: targetHpAfter,
             },
           ],
-          ...(absorbedByTemp > 0
-            ? {
-                tempHpChanges: [
-                  {
-                    actorId: targetChar.id,
-                    before: targetChar.hp.temp,
-                    after: Math.max(0, targetChar.hp.temp - absorbedByTemp),
-                  },
-                ],
-              }
-            : {}),
         }
       : {}),
+    ...(tempHpChangesOut.length > 0 ? { tempHpChanges: tempHpChangesOut } : {}),
     ...(targetChar && (addUnconscious || masteryConditionAdds.length > 0)
       ? {
           conditionsAdded: [
@@ -2771,6 +2865,9 @@ export function advanceCombatTurn(
   nextCombat.turnIndex = nextIdx;
   nextCombat.round = nextRound;
   delete nextCombat.pendingOpportunityAttacks;
+  if (nextCombat.board?.lastAoeOverlay) {
+    delete nextCombat.board.lastAoeOverlay;
+  }
 
   const activeCombatant = nextCombat.combatants[nextIdx]!;
   const tick = tickCombatEffects(state, {
@@ -3394,6 +3491,16 @@ export type ResolveCombatActionResult =
       messageEs: string;
     };
 
+export function getStandFromProneCostFeet(actor: {
+  speed: number;
+  features?: readonly { id: string }[];
+}): number {
+  if ((actor.features ?? []).some((f) => f.id === 'athlete')) {
+    return 5;
+  }
+  return Math.max(5, Math.floor(actor.speed / 2));
+}
+
 export function resolveCombatAction(
   state: GameState,
   rawInput: unknown,
@@ -3458,6 +3565,25 @@ export function resolveCombatAction(
   }
 
   const actionCost: CombatActionCost = input.actionCost ?? 'action';
+  if (actionCost === 'bonus_action') {
+    const feats = actorChar?.features ?? [];
+    const hasCunning = feats.some((f) => f.id === 'cunning_action');
+    const hasFastHands = feats.some((f) => f.id === 'fast_hands');
+    const isCunningAction =
+      input.action === 'dash' ||
+      input.action === 'disengage' ||
+      input.action === 'hide';
+    const allowedBonus =
+      (isCunningAction && hasCunning) ||
+      (input.action === 'help' && hasFastHands);
+    if (!allowedBonus) {
+      return {
+        ok: false,
+        code: 'INVALID_INPUT',
+        messageEs: `"${input.action}" no puede ejecutarse como Acción Adicional sin Acción astuta (Pícaro Nv. 2) o Manos rápidas (Ladrón Nv. 3).`,
+      };
+    }
+  }
   const replacesAttack =
     (input.action === 'grapple' || input.action === 'shove') &&
     actionCost === 'action';

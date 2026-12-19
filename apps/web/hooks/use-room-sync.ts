@@ -29,10 +29,16 @@ export interface RoomPeerSignal {
 interface RoomSyncResponse<TCampaign> {
   ok?: boolean;
   changed?: boolean;
+  incremental?: boolean;
   stateVersion?: number;
+  logHeadSeq?: number;
   dmBusy?: boolean;
   dmBusyActorId?: string | null;
   campaign?: TCampaign;
+}
+
+export interface RoomSyncMeta {
+  incremental: boolean;
 }
 
 export interface UseRoomSyncResult {
@@ -53,11 +59,20 @@ export function useRoomSync<TCampaign>(params: {
   campaignId: string | null;
   room: RoomState | null;
   isLocalBusy: boolean;
-  onSyncedCampaign: (campaign: TCampaign) => void;
+  logHeadSeq?: number;
+  hasAdventurePack?: boolean;
+  onSyncedCampaign: (campaign: TCampaign, meta?: RoomSyncMeta) => void;
   onRoomRemoved: () => void;
 }): UseRoomSyncResult {
-  const { campaignId, room, isLocalBusy, onSyncedCampaign, onRoomRemoved } =
-    params;
+  const {
+    campaignId,
+    room,
+    isLocalBusy,
+    logHeadSeq = 0,
+    hasAdventurePack = false,
+    onSyncedCampaign,
+    onRoomRemoved,
+  } = params;
 
   const active = Boolean(campaignId && room && isRemoteRoomActive(room));
   const hasMultipleHumans = Boolean(active && (room?.members.length ?? 0) >= 2);
@@ -106,6 +121,8 @@ export function useRoomSync<TCampaign>(params: {
   const pendingSyncRef = React.useRef(false);
   const isLocalBusyRef = React.useRef(isLocalBusy);
   const versionRef = React.useRef(currentVersion);
+  const logHeadSeqRef = React.useRef(logHeadSeq);
+  const hasPackRef = React.useRef(hasAdventurePack);
   const campaignIdRef = React.useRef(campaignId);
   const onSyncedRef = React.useRef(onSyncedCampaign);
   const onRemovedRef = React.useRef(onRoomRemoved);
@@ -113,6 +130,8 @@ export function useRoomSync<TCampaign>(params: {
   React.useEffect(() => {
     isLocalBusyRef.current = isLocalBusy;
     versionRef.current = currentVersion;
+    logHeadSeqRef.current = logHeadSeq;
+    hasPackRef.current = hasAdventurePack;
     campaignIdRef.current = campaignId;
     onSyncedRef.current = onSyncedCampaign;
     onRemovedRef.current = onRoomRemoved;
@@ -125,8 +144,10 @@ export function useRoomSync<TCampaign>(params: {
   }, [
     campaignId,
     currentVersion,
+    hasAdventurePack,
     hasMultipleHumans,
     isLocalBusy,
+    logHeadSeq,
     myActorId,
     myDisplayName,
     myMemberId,
@@ -150,13 +171,19 @@ export function useRoomSync<TCampaign>(params: {
 
       syncingRef.current = true;
       try {
-        const sinceParam = shouldForce
-          ? ""
-          : `&sinceVersion=${versionRef.current}`;
-        const res = await fetch(
-          `/api/game/rooms/sync?campaignId=${encodeURIComponent(cid)}${sinceParam}`,
-          { cache: "no-store" },
-        );
+        const query = new URLSearchParams({ campaignId: cid });
+        if (!shouldForce) {
+          query.set("sinceVersion", String(versionRef.current));
+          if (logHeadSeqRef.current > 0) {
+            query.set("sinceSeq", String(logHeadSeqRef.current));
+            if (!hasPackRef.current) {
+              query.set("includePack", "1");
+            }
+          }
+        }
+        const res = await fetch(`/api/game/rooms/sync?${query.toString()}`, {
+          cache: "no-store",
+        });
 
         if (res.status === 404) {
           if (campaignIdRef.current === cid) {
@@ -182,7 +209,12 @@ export function useRoomSync<TCampaign>(params: {
             if (typeof data.stateVersion === "number") {
               versionRef.current = data.stateVersion;
             }
-            onSyncedRef.current(data.campaign);
+            if (typeof data.logHeadSeq === "number") {
+              logHeadSeqRef.current = data.logHeadSeq;
+            }
+            onSyncedRef.current(data.campaign, {
+              incremental: Boolean(data.incremental),
+            });
           } else {
             pendingSyncRef.current = true;
           }

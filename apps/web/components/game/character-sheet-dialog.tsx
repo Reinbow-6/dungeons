@@ -17,6 +17,7 @@ import {
   resolveEquippedArmorId,
   resolveShieldEquipped,
   SKILL_TO_ABILITY,
+  SUBCLASS_SPECS,
   type Ability,
   type Character,
   type CharacterFeatureSource,
@@ -206,7 +207,11 @@ export function CharacterSheetDialog({
                   )}
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {character.species} · {character.className} Nv. {character.level}
+                {character.species} · {character.className}
+                {character.subclassId && character.subclassId in SUBCLASS_SPECS
+                  ? ` (${SUBCLASS_SPECS[character.subclassId as keyof typeof SUBCLASS_SPECS].nameEs})`
+                  : ""}{" "}
+                Nv. {character.level}
                 {character.backgroundEs ? ` · ${character.backgroundEs}` : ""}
                 {character.playerName ? ` · Jugador: ${character.playerName}` : ""}
               </p>

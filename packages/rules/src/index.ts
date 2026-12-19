@@ -15,6 +15,8 @@ export * from './narrative-engine.js';
 export * from './lorebook.js';
 export * from './party.js';
 export * from './progression.js';
+export * from './subclasses.js';
+export * from './feature-coverage.js';
 export * from './features.js';
 export * from './character-builder.js';
 export * from './economy.js';

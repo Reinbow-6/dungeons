@@ -8,13 +8,16 @@ import {
   SRD_FEATS_521,
   canCharacterLevelUp,
   getAbilityModifier,
+  getDefaultSubclassId,
   getNewSpellsCountOnLevelUp,
   getProficiencyBonus,
+  getSubclassesForClass,
   getXpForNextLevel,
   inferCharacterClassId,
   type Ability,
   type Character,
   type CharacterClassId,
+  type Skill,
   type SrdFeatId,
 } from "@dungeons/rules";
 import { getSpell, listSpells, spellDisplayName } from "@dungeons/srd";
@@ -40,9 +43,48 @@ export interface LevelUpConfirmPayload {
   asiIncreases?: Partial<Record<Ability, number>>;
   featId?: string;
   featAbilityIncrease?: Ability;
+  subclassId?: string;
+  fightingStyleId?: "defense" | "dueling" | "archery" | "great_weapon_fighting";
+  expertiseSkills?: Skill[];
+  bonusSkills?: Skill[];
+  invocations?: string[];
+  metamagic?: string[];
   learnSpells?: string[];
   milestone?: boolean;
 }
+
+const LV2_FIGHTING_STYLES: ReadonlyArray<{
+  id: "defense" | "dueling" | "archery" | "great_weapon_fighting";
+  nameEs: string;
+}> = [
+  { id: "defense", nameEs: "Defensa (+1 CA con armadura)" },
+  { id: "dueling", nameEs: "Duelista (+2 daño a una mano)" },
+  { id: "archery", nameEs: "Tiro con arco (+2 ataque a distancia)" },
+  { id: "great_weapon_fighting", nameEs: "Armas grandes (1–2 cuentan como 3)" },
+];
+
+const EXPERTISE_SKILL_OPTIONS: ReadonlyArray<{ id: Skill; labelEs: string }> = [
+  { id: "perception", labelEs: "Percepción" },
+  { id: "stealth", labelEs: "Sigilo" },
+  { id: "investigation", labelEs: "Investigación" },
+  { id: "arcana", labelEs: "Conocimiento arcano" },
+  { id: "persuasion", labelEs: "Persuasión" },
+  { id: "athletics", labelEs: "Atletismo" },
+  { id: "insight", labelEs: "Perspicacia" },
+  { id: "survival", labelEs: "Supervivencia" },
+];
+
+const INVOCATION_OPTIONS = [
+  { id: "agonizing_blast", labelEs: "Explosión agonizante (+CAR en Descarga)" },
+  { id: "armor_of_shadows", labelEs: "Armadura de sombras" },
+  { id: "devils_sight", labelEs: "Vista del diablo (36 m)" },
+] as const;
+
+const METAMAGIC_OPTIONS = [
+  { id: "quickened_spell", labelEs: "Conjuro acelerado (2 pts)" },
+  { id: "empowered_spell", labelEs: "Conjuro potenciado (1 pt)" },
+  { id: "careful_spell", labelEs: "Conjuro cuidadoso (1 pt)" },
+] as const;
 
 export interface LevelUpDialogProps {
   open: boolean;
@@ -295,8 +337,34 @@ function LevelUpContent({
 
   const [selectedSpells, setSelectedSpells] = React.useState<string[]>([]);
   const [spellSearch, setSpellSearch] = React.useState<string>("");
+  const subclassOptions = React.useMemo(
+    () => (classId ? getSubclassesForClass(classId) : []),
+    [classId],
+  );
+  const [selectedSubclassId, setSelectedSubclassId] = React.useState<string>(
+    () => (classId ? getDefaultSubclassId(classId) : ""),
+  );
+  const [selectedFightingStyle, setSelectedFightingStyle] = React.useState<
+    "defense" | "dueling" | "archery" | "great_weapon_fighting"
+  >("defense");
+  const [selectedExpertise, setSelectedExpertise] = React.useState<Skill[]>([]);
+  const [selectedInvocations, setSelectedInvocations] = React.useState<string[]>(
+    ["agonizing_blast"],
+  );
+  const [selectedMetamagic, setSelectedMetamagic] = React.useState<string[]>([
+    "quickened_spell",
+  ]);
   const [submitting, setSubmitting] = React.useState<boolean>(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+
+  const lv2ExpertiseMax =
+    targetLevel === 2
+      ? classId === "bard"
+        ? 2
+        : classId === "ranger" || classId === "wizard"
+          ? 1
+          : 0
+      : 0;
 
   const selectedFeat = selectedFeatId ? SRD_FEATS_521[selectedFeatId] : null;
 
@@ -512,6 +580,24 @@ function LevelUpContent({
 
       if (selectedSpells.length > 0) {
         payload.learnSpells = selectedSpells;
+      }
+      if (targetLevel === 3 && selectedSubclassId) {
+        payload.subclassId = selectedSubclassId;
+      }
+      if (
+        targetLevel === 2 &&
+        (classId === "paladin" || classId === "ranger")
+      ) {
+        payload.fightingStyleId = selectedFightingStyle;
+      }
+      if (lv2ExpertiseMax > 0 && selectedExpertise.length > 0) {
+        payload.expertiseSkills = selectedExpertise.slice(0, lv2ExpertiseMax);
+      }
+      if (targetLevel === 2 && classId === "warlock" && selectedInvocations.length > 0) {
+        payload.invocations = selectedInvocations;
+      }
+      if (targetLevel === 2 && classId === "sorcerer" && selectedMetamagic.length > 0) {
+        payload.metamagic = selectedMetamagic;
       }
 
       await onConfirm(payload);
@@ -940,6 +1026,203 @@ function LevelUpContent({
                       )}
                     </div>
                   )}
+                </section>
+              )}
+
+              {/* Level 2 class choices */}
+              {targetLevel === 2 &&
+                (classId === "paladin" ||
+                  classId === "ranger" ||
+                  classId === "bard" ||
+                  classId === "wizard" ||
+                  classId === "warlock" ||
+                  classId === "sorcerer") && (
+                  <section className="rounded-none border border-border bg-card/75 p-3.5">
+                    <h3 className="mb-2.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      Elecciones de Nivel 2
+                    </h3>
+                    {(classId === "paladin" || classId === "ranger") && (
+                      <div className="mb-2.5">
+                        <p className="mb-1.5 text-[11px] font-medium text-foreground">
+                          Estilo de combate
+                        </p>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {LV2_FIGHTING_STYLES.map((st) => (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => setSelectedFightingStyle(st.id)}
+                              className={cn(
+                                "rounded-none border px-2.5 py-1.5 text-left text-[11px]",
+                                selectedFightingStyle === st.id
+                                  ? "border-primary bg-primary/[0.08] font-medium text-foreground"
+                                  : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {st.nameEs}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {lv2ExpertiseMax > 0 && (
+                      <div className="mb-2.5">
+                        <p className="mb-1.5 text-[11px] font-medium text-foreground">
+                          Pericia (elegí hasta {lv2ExpertiseMax})
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {EXPERTISE_SKILL_OPTIONS.map((sk) => {
+                            const active = selectedExpertise.includes(sk.id);
+                            return (
+                              <button
+                                key={sk.id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedExpertise((prev) =>
+                                    prev.includes(sk.id)
+                                      ? prev.filter((x) => x !== sk.id)
+                                      : prev.length < lv2ExpertiseMax
+                                        ? [...prev, sk.id]
+                                        : [...prev.slice(1), sk.id],
+                                  )
+                                }
+                                className={cn(
+                                  "rounded-none border px-2 py-1 text-[11px]",
+                                  active
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {sk.labelEs}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {classId === "warlock" && (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-medium text-foreground">
+                          Invocación sobrenatural
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {INVOCATION_OPTIONS.map((inv) => {
+                            const active = selectedInvocations.includes(inv.id);
+                            return (
+                              <button
+                                key={inv.id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedInvocations((prev) =>
+                                    prev.includes(inv.id)
+                                      ? prev.filter((x) => x !== inv.id)
+                                      : [...prev, inv.id],
+                                  )
+                                }
+                                className={cn(
+                                  "rounded-none border px-2 py-1 text-[11px]",
+                                  active
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {inv.labelEs}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {classId === "sorcerer" && (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-medium text-foreground">
+                          Metamagia
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {METAMAGIC_OPTIONS.map((mm) => {
+                            const active = selectedMetamagic.includes(mm.id);
+                            return (
+                              <button
+                                key={mm.id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedMetamagic((prev) =>
+                                    prev.includes(mm.id)
+                                      ? prev.filter((x) => x !== mm.id)
+                                      : [...prev, mm.id],
+                                  )
+                                }
+                                className={cn(
+                                  "rounded-none border px-2 py-1 text-[11px]",
+                                  active
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {mm.labelEs}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                )}
+
+              {/* Level 3 Subclass Selector */}
+              {targetLevel === 3 && subclassOptions.length > 0 && (
+                <section className="rounded-none border border-border bg-card/75 p-3.5">
+                  <div className="mb-2.5 flex items-center gap-1.5">
+                    <SparklesIcon className="size-3.5 text-primary" />
+                    <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      Elegir Subclase (SRD 5.2.1 · Nv. 3)
+                    </h3>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {subclassOptions.map((sub) => {
+                      const active = selectedSubclassId === sub.id;
+                      const lv3Feats = sub.featuresByLevel[3] ?? [];
+                      const lv3Spells = sub.bonusSpellsByLevel?.[3] ?? [];
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setSelectedSubclassId(sub.id)}
+                          className={cn(
+                            "rounded-none border p-3 text-left transition-colors",
+                            active
+                              ? "border-primary border-l-2 border-l-primary bg-primary/[0.08]"
+                              : "border-border bg-background/60 hover:border-foreground/35",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground">
+                              {sub.nameEs}
+                            </span>
+                            {active && (
+                              <span className="rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-primary">
+                                Seleccionada
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-[11px] text-muted-foreground">
+                            {sub.summaryEs}
+                          </p>
+                          {lv3Feats.length > 0 && (
+                            <p className="mt-1.5 font-mono text-[10px] text-foreground/80">
+                              Rasgos: {lv3Feats.map((f) => f.nameEs).join(" · ")}
+                            </p>
+                          )}
+                          {lv3Spells.length > 0 && (
+                            <p className="mt-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                              Conjuros bonus:{" "}
+                              {lv3Spells.map((id) => spellDisplayName(id)).join(", ")}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </section>
               )}
 

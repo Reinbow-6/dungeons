@@ -42,8 +42,11 @@ import {
 import {
   type AdventurePackSummary,
   getBuiltinAdventurePack,
+  getCachedAdventurePack,
   getFallbackAdventurePack,
+  invalidateCachedAdventurePack,
   listBuiltinAdventurePackSummaries,
+  setCachedAdventurePack,
   summarizeAdventurePack,
 } from "@/lib/game/adventure-packs"
 import { buildSeededIntroParts } from "@/lib/game/intro"
@@ -216,6 +219,14 @@ function buildInitialFromRows(params: {
 }
 
 export class SupabaseGameStore implements GameStore {
+  private packCacheKey(
+    slug: string,
+    guestId: string,
+    ownerUserId?: string | null
+  ): string {
+    return `${ownerUserId ? `u:${ownerUserId}` : `g:${guestId}`}:${slug}`
+  }
+
   private packOwnerWhere(guestId: string, ownerUserId?: string | null) {
     return ownerUserId
       ? or(
@@ -268,7 +279,12 @@ export class SupabaseGameStore implements GameStore {
           })
           .where(eq(adventurePacks.id, existingByUser.id))
           .returning({ updatedAt: adventurePacks.updatedAt })
-        return summarizeAdventurePack(pack, {
+        setCachedAdventurePack(this.packCacheKey(pack.id, guestId, normalizedUserId), pack)
+    if (normalizedUserId) {
+      invalidateCachedAdventurePack(this.packCacheKey(pack.id, guestId, null))
+    }
+
+    return summarizeAdventurePack(pack, {
           builtin: false,
           updatedAt: (updated?.updatedAt ?? now).toISOString(),
         })
@@ -297,6 +313,11 @@ export class SupabaseGameStore implements GameStore {
         },
       })
       .returning({ updatedAt: adventurePacks.updatedAt })
+
+    setCachedAdventurePack(this.packCacheKey(pack.id, guestId, normalizedUserId), pack)
+    if (normalizedUserId) {
+      invalidateCachedAdventurePack(this.packCacheKey(pack.id, guestId, null))
+    }
 
     return summarizeAdventurePack(pack, {
       builtin: false,
@@ -342,6 +363,10 @@ export class SupabaseGameStore implements GameStore {
     const builtin = getBuiltinAdventurePack(id)
     if (builtin) return builtin
 
+    const cacheKey = this.packCacheKey(id, guestId, ownerUserId)
+    const cached = getCachedAdventurePack(cacheKey)
+    if (cached) return cached
+
     const db = getDb()
     const [row] = await db
       .select({ pack: adventurePacks.pack })
@@ -355,7 +380,11 @@ export class SupabaseGameStore implements GameStore {
       .orderBy(desc(adventurePacks.updatedAt))
       .limit(1)
 
-    return row?.pack ?? null
+    if (row?.pack) {
+      setCachedAdventurePack(cacheKey, row.pack)
+      return row.pack
+    }
+    return null
   }
 
   async deleteAdventurePack(
@@ -373,6 +402,10 @@ export class SupabaseGameStore implements GameStore {
         )
       )
       .returning({ id: adventurePacks.id })
+    invalidateCachedAdventurePack(this.packCacheKey(slug, guestId, ownerUserId))
+    if (ownerUserId) {
+      invalidateCachedAdventurePack(this.packCacheKey(slug, guestId, null))
+    }
     return deleted.length > 0
   }
 

@@ -564,6 +564,9 @@ export interface CastSpellToolInput {
   spellId: string;
   slotLevel?: number;
   targetId?: string;
+  targetIds?: string[];
+  aoeCoord?: string;
+  aoeDirectionCoord?: string;
   mode?: "normal" | "advantage" | "disadvantage";
 }
 
@@ -580,6 +583,33 @@ export interface CastSpellToolOutput {
   spellSaveDc?: number;
   targetId?: string;
   targetName?: string;
+  targets?: Array<{
+    targetId: string;
+    targetName: string;
+    savingThrow?: {
+      ability: string;
+      dc: number;
+      rolls: number[];
+      naturalRoll: number;
+      modifier: number;
+      total: number;
+      saved: boolean;
+    };
+    attackRoll?: {
+      rolls: number[];
+      naturalRoll: number;
+      total: number;
+      targetAc: number;
+      hit: boolean;
+      isCritical: boolean;
+    };
+    damageApplied?: number;
+    damageRelation?: string;
+    conditionApplied?: string;
+    hpBefore: number;
+    hpAfter: number;
+  }>;
+  aoeCells?: Array<{ x: number; y: number }>;
   attackRoll?: {
     rolls: number[];
     naturalRoll: number;
@@ -732,8 +762,26 @@ export interface UseFeatureToolInput {
     | "breath_weapon"
     | "rage"
     | "lay_on_hands"
-    | "innate_sorcery";
+    | "innate_sorcery"
+    | "action_surge"
+    | "tactical_mind"
+    | "steady_aim"
+    | "uncanny_dodge"
+    | "reckless_attack"
+    | "channel_divinity"
+    | "monks_focus"
+    | "uncanny_metabolism"
+    | "deflect_attacks"
+    | "wild_shape"
+    | "font_of_magic"
+    | "magical_cunning"
+    | "lucky"
+    | "cutting_words"
+    | "lands_aid";
   targetId?: string;
+  mode?: string;
+  beastForm?: "wolf" | "brown_bear" | "cat" | "hawk";
+  slotLevel?: number;
   slotLevels?: number[];
   amount?: number;
   damageType?: string;
@@ -758,6 +806,9 @@ export interface UseFeatureToolOutput {
   hpAfter?: number;
   recoveredSlots?: Record<string, number>;
   appliedEffectLabelEs?: string;
+  damageReduced?: number;
+  tempHpGained?: number;
+  beastForm?: "wolf" | "brown_bear" | "cat" | "hawk";
   breathSave?: {
     dc: number;
     total: number;

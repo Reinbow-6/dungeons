@@ -532,8 +532,20 @@ export function describeGameEvent(
       const spell =
         readString(payload, "spellNameEs", "spellName") ??
         (rawSpellId ? spellDisplayName(rawSpellId) : "Conjuro");
-      const slot = readNumber(payload, "slotLevel");
-      const dmg = readNumber(payload, "damageApplied", "damage");
+      const slot = readNumber(payload, "slotLevel", "slotLevelUsed");
+      const targets = Array.isArray(payload.targets) ? payload.targets : undefined;
+      const targetCount = targets && targets.length > 1 ? targets.length : 0;
+      const dmg =
+        readNumber(payload, "damageApplied", "damage") ??
+        (targets
+          ? targets.reduce((acc, item) => {
+              if (item && typeof item === "object" && "damageApplied" in item) {
+                const v = (item as { damageApplied?: unknown }).damageApplied;
+                return acc + (typeof v === "number" && Number.isFinite(v) ? v : 0);
+              }
+              return acc;
+            }, 0) || readNumber(payload, "rawDamage")
+          : undefined);
       const heal = readNumber(payload, "healingApplied");
       const rollText =
         heal && heal > 0
@@ -543,12 +555,19 @@ export function describeGameEvent(
             : slot && slot > 0
               ? `Nv.${slot}`
               : "Truco";
+      const baseDetail =
+        slot && slot > 0 ? `Espacio nivel ${slot} gastado` : "Truco lanzado";
       return {
         seq: event.seq,
-        text: `${actor} lanzó ${spell}`,
+        text:
+          targetCount > 1
+            ? `${actor} lanzó ${spell} (${targetCount} objetivos)`
+            : `${actor} lanzó ${spell}`,
         title: `Conjuro: ${spell}`,
         detail:
-          slot && slot > 0 ? `Espacio nivel ${slot} gastado` : "Truco lanzado",
+          targetCount > 1
+            ? `${baseDetail} · ${targetCount} objetivos afectados`
+            : baseDetail,
         rollText,
         tone: heal && heal > 0 ? "success" : "roll",
         toastTone: "violet",

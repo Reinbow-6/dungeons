@@ -80,6 +80,8 @@ export const CharacterUpdateDeltaSchema = z.object({
   knownSpells: z.array(z.string().min(1)).optional(),
   hitDice: HitDicePoolSchema.optional(),
   features: z.array(CharacterFeatureSchema).optional(),
+  subclassId: z.string().min(1).optional(),
+  resistances: z.array(z.string().min(1)).optional(),
   equippedArmorId: z.string().min(1).nullable().optional(),
   shieldEquipped: z.boolean().optional(),
   inventory: z.array(InventoryItemSchema).optional(),
@@ -339,6 +341,14 @@ export function cloneCombatState(combat: CombatState): CombatState {
             ...(combat.board.enforceRange !== undefined
               ? { enforceRange: combat.board.enforceRange }
               : {}),
+            ...(combat.board.lastAoeOverlay
+              ? {
+                  lastAoeOverlay: {
+                    ...combat.board.lastAoeOverlay,
+                    cells: combat.board.lastAoeOverlay.cells.map((c) => ({ ...c })),
+                  },
+                }
+              : {}),
           },
         }
       : {}),
@@ -509,6 +519,12 @@ export function applyDelta(
       }
       if (upd.features !== undefined) {
         char.features = upd.features.map((f) => ({ ...f }));
+      }
+      if (upd.subclassId !== undefined) {
+        char.subclassId = upd.subclassId;
+      }
+      if (upd.resistances !== undefined) {
+        char.resistances = [...upd.resistances];
       }
       if (upd.equippedArmorId !== undefined) {
         char.equippedArmorId = upd.equippedArmorId;

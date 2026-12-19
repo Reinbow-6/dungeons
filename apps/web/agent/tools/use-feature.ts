@@ -9,7 +9,7 @@ import type { DmToolRuntime } from "./runtime";
 export function createUseFeatureTool(rt: DmToolRuntime) {
   return tool({
     description:
-      "Activa un rasgo de clase o especie con reserva de usos (`second_wind` Tomar aliento, `bardic_inspiration` Inspiración bárdica, `arcane_recovery` Recuperación arcana, `breath_weapon` Arma de aliento, `rage` Furia, `lay_on_hands` Imposición de manos, `innate_sorcery` Hechicería innata) consumiendo su pool en el event_log.",
+      "Activa un rasgo de clase, subclase, especie o dote (`second_wind`, `action_surge`, `tactical_mind`, `bardic_inspiration`, `cutting_words`, `arcane_recovery`, `breath_weapon`, `rage`, `reckless_attack`, `lay_on_hands`, `channel_divinity`, `monks_focus`, `uncanny_metabolism`, `deflect_attacks`, `steady_aim`, `uncanny_dodge`, `wild_shape`, `lands_aid`, `font_of_magic`, `magical_cunning`, `innate_sorcery`, `lucky`) aplicando su efecto determinista en el event_log.",
     inputSchema: z
       .object({
         sceneId: z.string().min(1),
@@ -22,8 +22,35 @@ export function createUseFeatureTool(rt: DmToolRuntime) {
           "rage",
           "lay_on_hands",
           "innate_sorcery",
+          "action_surge",
+          "tactical_mind",
+          "steady_aim",
+          "uncanny_dodge",
+          "reckless_attack",
+          "channel_divinity",
+          "monks_focus",
+          "uncanny_metabolism",
+          "deflect_attacks",
+          "wild_shape",
+          "font_of_magic",
+          "magical_cunning",
+          "lucky",
+          "cutting_words",
+          "lands_aid",
         ]),
         targetId: z.string().min(1).optional(),
+        mode: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Submodo opcional (p. ej. divine_spark_heal, divine_spark_damage, turn_undead, sacred_weapon, preserve_life, flurry_of_blows, patient_defense, step_of_the_wind, stunning_strike, to_slot, to_points, quickened_spell, empowered_spell, careful_spell, advantage, disadvantage, heal, damage).",
+          ),
+        beastForm: z
+          .enum(["wolf", "brown_bear", "cat", "hawk"])
+          .optional()
+          .describe("Forma táctica de Forma salvaje del Druida."),
+        slotLevel: z.number().int().min(1).max(5).optional(),
         slotLevels: z.array(z.number().int().min(1).max(5)).optional(),
         amount: z.number().int().min(1).optional(),
         damageType: z.string().min(1).optional(),
@@ -85,6 +112,13 @@ export function createUseFeatureTool(rt: DmToolRuntime) {
         ...(res.appliedEffectLabelEs
           ? { appliedEffectLabelEs: res.appliedEffectLabelEs }
           : {}),
+        ...(res.damageReduced !== undefined
+          ? { damageReduced: res.damageReduced }
+          : {}),
+        ...(res.tempHpGained !== undefined
+          ? { tempHpGained: res.tempHpGained }
+          : {}),
+        ...(res.beastForm ? { beastForm: res.beastForm } : {}),
         ...(res.breathSave ? { breathSave: res.breathSave } : {}),
         seq: res.event.seq,
       };

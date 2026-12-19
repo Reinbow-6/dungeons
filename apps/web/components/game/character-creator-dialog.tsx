@@ -18,6 +18,7 @@ import {
   POINT_BUY_COSTS,
   PLAYABLE_SPECIES_SPECS,
   SPECIES_SPECS,
+  SRD_FEATS_521,
   STANDARD_ARMORS,
   STANDARD_ARRAY,
   STANDARD_SHOP_ITEMS,
@@ -598,9 +599,13 @@ function CharacterCreatorContent({
 
   const conMod = getAbilityModifier(finalAbilities.con);
   const hitDieSides = Number(classSpec.hitDie.slice(1));
+  const originFeatSpec = SRD_FEATS_521[backgroundSpec.originFeatId];
   const previewHp = Math.max(
     1,
-    hitDieSides + conMod + speciesSpec.hpBonusPerLevel,
+    hitDieSides +
+      conMod +
+      speciesSpec.hpBonusPerLevel +
+      (originFeatSpec?.id === "tough" ? 2 : 0),
   );
   const previewAc = computeCharacterAc({
     abilities: finalAbilities,
@@ -1966,6 +1971,16 @@ function CharacterCreatorContent({
                   <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
                     {backgroundSpec.feature.descriptionEs}
                   </p>
+                  {originFeatSpec && (
+                    <div className="mt-2 rounded-none border border-primary/30 bg-primary/[0.06] px-2 py-1.5">
+                      <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
+                        Dote de origen: {originFeatSpec.nameEs}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-snug text-foreground/85">
+                        {originFeatSpec.summaryEs}
+                      </p>
+                    </div>
+                  )}
                   <p className="mt-2 font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
                     PG estimados Nv. 1 con CON {finalAbilities.con}: {previewHp}{" "}
                     PG

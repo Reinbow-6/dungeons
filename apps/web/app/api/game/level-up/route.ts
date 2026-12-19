@@ -31,6 +31,27 @@ const AsiRecordSchema = z
   })
   .strict();
 
+const SkillKeySchema = z.enum([
+  "acrobatics",
+  "animal_handling",
+  "arcana",
+  "athletics",
+  "deception",
+  "history",
+  "insight",
+  "intimidation",
+  "investigation",
+  "medicine",
+  "nature",
+  "perception",
+  "performance",
+  "persuasion",
+  "religion",
+  "sleight_of_hand",
+  "stealth",
+  "survival",
+]);
+
 const LevelUpBodySchema = z.object({
   campaignId: z.string().min(1),
   actorId: z.string().min(1),
@@ -40,6 +61,14 @@ const LevelUpBodySchema = z.object({
   asiIncreases: AsiRecordSchema.optional(),
   featId: z.string().trim().min(1).optional(),
   featAbilityIncrease: AbilityScoreKeySchema.optional(),
+  subclassId: z.string().trim().min(1).optional(),
+  fightingStyleId: z
+    .enum(["defense", "dueling", "archery", "great_weapon_fighting"])
+    .optional(),
+  expertiseSkills: z.array(SkillKeySchema).optional(),
+  bonusSkills: z.array(SkillKeySchema).optional(),
+  invocations: z.array(z.string().trim().min(1)).optional(),
+  metamagic: z.array(z.string().trim().min(1)).optional(),
   newSpells: z.array(z.string().min(1)).optional(),
   learnSpells: z.array(z.string().min(1)).optional(),
 });
@@ -156,6 +185,22 @@ export async function POST(req: Request) {
         ...(parsed.data.featAbilityIncrease
           ? { featAbilityIncrease: parsed.data.featAbilityIncrease }
           : {}),
+        ...(parsed.data.subclassId ? { subclassId: parsed.data.subclassId } : {}),
+        ...(parsed.data.fightingStyleId
+          ? { fightingStyleId: parsed.data.fightingStyleId }
+          : {}),
+        ...(parsed.data.expertiseSkills && parsed.data.expertiseSkills.length > 0
+          ? { expertiseSkills: parsed.data.expertiseSkills }
+          : {}),
+        ...(parsed.data.bonusSkills && parsed.data.bonusSkills.length > 0
+          ? { bonusSkills: parsed.data.bonusSkills }
+          : {}),
+        ...(parsed.data.invocations && parsed.data.invocations.length > 0
+          ? { invocations: parsed.data.invocations }
+          : {}),
+        ...(parsed.data.metamagic && parsed.data.metamagic.length > 0
+          ? { metamagic: parsed.data.metamagic }
+          : {}),
         ...(newSpells && newSpells.length > 0 ? { newSpells } : {}),
       },
       {
@@ -233,6 +278,7 @@ export async function POST(req: Request) {
         hpMaxAfter: result.hpMaxAfter,
         gainedFeatures: result.gainedFeatures,
         featApplied: result.featApplied,
+        subclassApplied: result.subclassApplied ?? null,
         asiApplied: result.asiApplied,
         newSpellsLearned: result.newSpellsLearned,
       },

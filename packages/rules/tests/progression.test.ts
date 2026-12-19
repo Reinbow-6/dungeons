@@ -127,7 +127,11 @@ describe('SRD 5.2.1 Progression, XP, Feats & Level-Up', () => {
       'alert',
       'athlete',
       'lucky',
+      'magic_initiate',
+      'musician',
       'observant',
+      'savage_attacker',
+      'skilled',
       'tough',
       'war_caster',
     ]);

@@ -342,6 +342,8 @@ export const CharacterSchema = z.object({
   speciesId: CharacterSpeciesIdSchema.optional(),
   className: z.string().min(1),
   classId: CharacterClassIdSchema.optional(),
+  subclassId: z.string().min(1).optional(),
+  backgroundId: z.string().min(1).optional(),
   backgroundEs: z.string().min(1).optional(),
   level: z.number().int().min(1).max(20),
   xp: z.number().int().min(0).optional(),
@@ -424,6 +426,24 @@ export type GridPosition = z.infer<typeof GridPositionSchema>;
 export const BoardTileKindSchema = z.enum(['obstacle', 'water', 'difficult']);
 export type BoardTileKind = z.infer<typeof BoardTileKindSchema>;
 
+export const AoeShapeSchema = z.enum(['sphere', 'cube', 'cone', 'line']);
+export type AoeShape = z.infer<typeof AoeShapeSchema>;
+
+export const AoeOriginSchema = z.object({
+  origin: GridPositionSchema,
+  direction: GridPositionSchema.optional(),
+});
+export type AoeOrigin = z.infer<typeof AoeOriginSchema>;
+
+export const LastAoeOverlaySchema = z.object({
+  spellId: z.string().min(1),
+  spellNameEs: z.string().min(1),
+  shape: AoeShapeSchema,
+  cells: z.array(GridPositionSchema),
+  round: z.number().int().min(1),
+});
+export type LastAoeOverlay = z.infer<typeof LastAoeOverlaySchema>;
+
 export const CombatBoardSchema = z.object({
   cols: z.number().int().min(4).max(24).default(10),
   rows: z.number().int().min(4).max(24).default(8),
@@ -432,6 +452,8 @@ export const CombatBoardSchema = z.object({
   tiles: z.record(z.string(), BoardTileKindSchema).optional(),
   /** Si es true, ataques y conjuros validan alcance en casillas sobre el tablero. */
   enforceRange: z.boolean().optional(),
+  /** Último conjuro AoE lanzado en el turno actual (se limpia al avanzar turno). */
+  lastAoeOverlay: LastAoeOverlaySchema.optional(),
 });
 export type CombatBoard = z.infer<typeof CombatBoardSchema>;
 

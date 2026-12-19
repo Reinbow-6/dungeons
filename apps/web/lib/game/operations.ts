@@ -47,28 +47,53 @@ export async function performRollback(params: {
   };
 }
 
+export interface SerializeCampaignOptions {
+  /** Cuando es `false`, omite `adventurePack` y `presets` estáticos (sync incremental). */
+  includeStatic?: boolean;
+  /** Cuando se indica y es `<= logHeadSeq`, devuelve solo eventos con `seq > sinceSeq`. */
+  sinceSeq?: number;
+}
+
 /**
  * Serializer único de campaña para endpoints REST (`/campaigns`, `/rooms/join`, `/rooms/sync`),
- * garantizando que `engine`, `ruleset` y `adventurePack` viajen siempre completos.
+ * garantizando que `engine`, `ruleset` y `adventurePack` viajen siempre completos
+ * salvo cuando `/rooms/sync` solicita explícitamente un payload incremental (`sinceSeq`).
  */
-export function serializeCampaignPayload(loaded: LoadedCampaign) {
+export function serializeCampaignPayload(
+  loaded: LoadedCampaign,
+  options?: SerializeCampaignOptions,
+) {
+  const includeStatic = options?.includeStatic !== false;
+  const rawSinceSeq = options?.sinceSeq;
+  const useIncremental =
+    typeof rawSinceSeq === "number" &&
+    Number.isFinite(rawSinceSeq) &&
+    rawSinceSeq >= 0 &&
+    rawSinceSeq <= loaded.logHeadSeq;
+  const events = useIncremental
+    ? loaded.events.filter((e) => e.seq > rawSinceSeq)
+    : loaded.events;
+
   return {
     campaignId: loaded.campaignId,
     sessionId: loaded.sessionId,
     sessionNumber: loaded.sessionNumber,
     title: loaded.title,
     adventureId: loaded.adventureId,
-    adventurePack: loaded.adventurePack ?? getFallbackAdventurePack(),
+    ...(includeStatic
+      ? { adventurePack: loaded.adventurePack ?? getFallbackAdventurePack() }
+      : {}),
     ruleset: loaded.ruleset,
     engine: loaded.engine,
     worldSummary: loaded.worldSummary,
     state: loaded.state,
     logHeadSeq: loaded.logHeadSeq,
-    events: loaded.events,
+    events,
+    ...(useIncremental ? { incremental: true, sinceSeq: rawSinceSeq } : {}),
     messages: loaded.messages,
     sessionSummaries: loaded.sessionSummaries,
     memoryFacts: loaded.memoryFacts,
     room: loaded.room,
-    presets: CHARACTER_PRESETS,
+    ...(includeStatic ? { presets: CHARACTER_PRESETS } : {}),
   };
 }

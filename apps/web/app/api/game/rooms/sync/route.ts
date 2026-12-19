@@ -33,6 +33,18 @@ export async function GET(req: Request) {
   const rawSince = url.searchParams.get("sinceVersion");
   const sinceVersion =
     rawSince !== null ? Number.parseInt(rawSince, 10) : Number.NaN;
+  const rawSinceSeq = url.searchParams.get("sinceSeq");
+  const parsedSinceSeq =
+    rawSinceSeq !== null ? Number.parseInt(rawSinceSeq, 10) : Number.NaN;
+  const sinceSeq =
+    Number.isFinite(parsedSinceSeq) && parsedSinceSeq >= 0
+      ? parsedSinceSeq
+      : undefined;
+  const includePackParam = url.searchParams.get("includePack");
+  const includeStatic =
+    sinceSeq === undefined ||
+    includePackParam === "1" ||
+    includePackParam === "true";
 
   const guestIdHash = hashGuestId(guest.guestId);
   try {
@@ -80,14 +92,23 @@ export async function GET(req: Request) {
       );
     }
 
+    const isIncremental =
+      sinceSeq !== undefined && sinceSeq <= loaded.logHeadSeq;
+    const campaign = serializeCampaignPayload(loaded, {
+      includeStatic,
+      sinceSeq,
+    });
+
     return jsonWithGuestCookie(
       {
         ok: true,
         changed: true,
+        incremental: isIncremental,
         stateVersion: loaded.room.stateVersion,
+        logHeadSeq: loaded.logHeadSeq,
         dmBusy: loaded.room.dmBusy,
         dmBusyActorId: loaded.room.dmBusyActorId,
-        campaign: serializeCampaignPayload(loaded),
+        campaign,
       },
       200,
       guest.setCookieHeader,

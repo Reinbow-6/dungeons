@@ -12,6 +12,12 @@ import type { ResolverContext } from './resolvers.js';
 import { rollDice } from './rng.js';
 import { CORE_SPELLS_521 } from './spells.js';
 import {
+  getDefaultSubclassId,
+  isValidSubclassForClass,
+  SUBCLASS_SPECS,
+  type SubclassSpec,
+} from './subclasses.js';
+import {
   AbilitySchema,
   SkillSchema,
   VisibilitySchema,
@@ -1479,6 +1485,10 @@ export type SrdFeatId =
   | 'alert'
   | 'tough'
   | 'lucky'
+  | 'savage_attacker'
+  | 'skilled'
+  | 'magic_initiate'
+  | 'musician'
   | 'war_caster'
   | 'observant'
   | 'athlete';
@@ -1519,6 +1529,38 @@ export const SRD_FEATS_521: Record<SrdFeatId, SrdFeatSpec> = {
     summaryEs: 'Puntos de suerte iguales a tu bonificador de competencia.',
     descriptionEs:
       'Obtenés puntos de suerte iguales a tu bonificador de competencia (por descanso largo) para ganar ventaja en una prueba de d20 o imponer desventaja a un ataque contra vos.',
+  },
+  savage_attacker: {
+    id: 'savage_attacker',
+    nameEs: 'Atacante salvaje',
+    category: 'origin',
+    summaryEs: 'Una vez por turno tirás dos veces el daño de arma cuerpo a cuerpo y elegís el mejor.',
+    descriptionEs:
+      'Una vez por turno al impactar con un ataque cuerpo a cuerpo con arma, tirás los dados de daño del arma dos veces y usás el resultado más alto.',
+  },
+  skilled: {
+    id: 'skilled',
+    nameEs: 'Hábil',
+    category: 'origin',
+    summaryEs: 'Competencia en hasta 3 habilidades o herramientas adicionales.',
+    descriptionEs:
+      'Obtenés competencia en cualquier combinación de 3 habilidades o herramientas a tu elección.',
+  },
+  magic_initiate: {
+    id: 'magic_initiate',
+    nameEs: 'Iniciado en la magia',
+    category: 'origin',
+    summaryEs: 'Aprendés 2 trucos y 1 conjuro de nivel 1 lanzable una vez por descanso largo.',
+    descriptionEs:
+      'Aprendés 2 trucos y 1 conjuro de nivel 1 de la lista de Clérigo, Druida o Mago; podés lanzar el conjuro de nivel 1 una vez por descanso largo sin gastar espacio.',
+  },
+  musician: {
+    id: 'musician',
+    nameEs: 'Músico',
+    category: 'origin',
+    summaryEs: 'Al terminar un descanso corto o largo inspirás a tus aliados.',
+    descriptionEs:
+      'Al completar un descanso corto o largo, podés tocar una melodía para otorgar Inspiración Heroica a un número de aliados igual a tu bonificador de competencia.',
   },
   war_caster: {
     id: 'war_caster',
@@ -1852,6 +1894,14 @@ export const ResolveLevelUpInputSchema = z
     featId: z.string().min(1).optional(),
     featAbilityIncrease: AbilitySchema.optional(),
     newSpells: z.array(z.string().min(1)).optional(),
+    subclassId: z.string().min(1).optional(),
+    fightingStyleId: z
+      .enum(['defense', 'dueling', 'archery', 'great_weapon_fighting'])
+      .optional(),
+    expertiseSkills: z.array(SkillSchema).optional(),
+    bonusSkills: z.array(SkillSchema).optional(),
+    invocations: z.array(z.string().min(1)).optional(),
+    metamagic: z.array(z.string().min(1)).optional(),
     visibility: VisibilitySchema.optional(),
   })
   .strict();
@@ -1882,6 +1932,7 @@ export type ResolveLevelUpResult =
       hpMaxAfter: number;
       gainedFeatures: CharacterFeature[];
       featApplied: SrdFeatSpec | null;
+      subclassApplied?: SubclassSpec | null;
       asiApplied: Partial<Record<Ability, number>> | null;
       newSpellsLearned: string[];
       event: GameEvent;
@@ -2125,8 +2176,48 @@ export function resolveLevelUp(
     (actor.features ?? []).some((f) => f.id === 'dwarven_toughness');
   const speciesHpBonus = hasDwarvenToughness ? 1 : 0;
 
+  let subclassApplied: SubclassSpec | null = null;
+  let nextSubclassId: string | undefined;
+  if (levelAfter === 3 && classId) {
+    const requestedSub = input.subclassId?.trim().toLowerCase();
+    if (requestedSub && !isValidSubclassForClass(classId, requestedSub)) {
+      return {
+        ok: false,
+        code: 'INVALID_INPUT',
+        messageEs: `La subclase "${input.subclassId}" no corresponde a la clase ${classSpec?.nameEs ?? actor.className}.`,
+      };
+    }
+    const resolvedSubId = requestedSub
+      ? requestedSub
+      : getDefaultSubclassId(classId);
+    if (isValidSubclassForClass(classId, resolvedSubId)) {
+      subclassApplied = SUBCLASS_SPECS[resolvedSubId];
+      nextSubclassId = resolvedSubId;
+    }
+  } else if (input.subclassId !== undefined) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: 'La subclase solo se elige al alcanzar el nivel 3.',
+    };
+  }
+
+  const hadDraconicResilience = (actor.features ?? []).some(
+    (f) => f.id === 'draconic_resilience',
+  );
+  const gainedDraconicNow = subclassApplied?.id === 'draconic';
+  const draconicHpBonus = gainedDraconicNow
+    ? levelAfter
+    : hadDraconicResilience
+      ? 1
+      : 0;
+
   const hpGained =
-    perLevelHpGain + retroactiveConBonus + toughHpBonus + speciesHpBonus;
+    perLevelHpGain +
+    retroactiveConBonus +
+    toughHpBonus +
+    speciesHpBonus +
+    draconicHpBonus;
   const hpMaxBefore = actor.hp.max;
   const hpMaxAfter = hpMaxBefore + hpGained;
   const hpCurrentBefore = actor.hp.current;
@@ -2238,7 +2329,68 @@ export function resolveLevelUp(
   const seenFeatureIds = new Set(existingFeatures.map((f) => f.id));
   const gainedFeatures: CharacterFeature[] = [];
 
+  const FIGHTING_STYLE_INFO: Record<
+    string,
+    { nameEs: string; descriptionEs: string }
+  > = {
+    defense: {
+      nameEs: 'Defensa',
+      descriptionEs: '+1 a la CA mientras llevás armadura.',
+    },
+    dueling: {
+      nameEs: 'Duelista',
+      descriptionEs: '+2 al daño con arma cuerpo a cuerpo a una mano.',
+    },
+    archery: {
+      nameEs: 'Tiro con arco',
+      descriptionEs: '+2 a las tiradas de ataque con armas a distancia.',
+    },
+    great_weapon_fighting: {
+      nameEs: 'Lucha con armas grandes',
+      descriptionEs: 'Los 1 y 2 en dados de daño a dos manos cuentan como 3.',
+    },
+  };
+
   for (const tmpl of classSpec?.featuresByLevel[levelAfter] ?? []) {
+    // Reemplaza el placeholder *_subclass con los rasgos reales de la subclase elegida en Nv. 3
+    if (subclassApplied && tmpl.id.endsWith('_subclass')) {
+      for (const sf of subclassApplied.featuresByLevel[levelAfter] ?? []) {
+        if (!seenFeatureIds.has(sf.id)) {
+          seenFeatureIds.add(sf.id);
+          const subEntry: CharacterFeature = {
+            id: sf.id,
+            nameEs: sf.nameEs,
+            source: 'class',
+            level: levelAfter,
+            descriptionEs: sf.descriptionEs,
+          };
+          existingFeatures.push(subEntry);
+          gainedFeatures.push(subEntry);
+        }
+      }
+      continue;
+    }
+    if (
+      (tmpl.id === 'paladin_fighting_style' ||
+        tmpl.id === 'ranger_fighting_style') &&
+      input.fightingStyleId
+    ) {
+      const styleId = `fighting_style:${input.fightingStyleId}`;
+      const info = FIGHTING_STYLE_INFO[input.fightingStyleId];
+      if (info && !seenFeatureIds.has(styleId)) {
+        seenFeatureIds.add(styleId);
+        const featEntry: CharacterFeature = {
+          id: styleId,
+          nameEs: `Estilo de combate: ${info.nameEs}`,
+          source: 'class',
+          level: levelAfter,
+          descriptionEs: info.descriptionEs,
+        };
+        existingFeatures.push(featEntry);
+        gainedFeatures.push(featEntry);
+      }
+      continue;
+    }
     if (!seenFeatureIds.has(tmpl.id)) {
       seenFeatureIds.add(tmpl.id);
       const featEntry: CharacterFeature = {
@@ -2250,6 +2402,121 @@ export function resolveLevelUp(
       };
       existingFeatures.push(featEntry);
       gainedFeatures.push(featEntry);
+    }
+  }
+
+  // Conjuros bonus por subclase y Castigo del paladín (Nv. 2)
+  const autoBonusSpells: string[] = [];
+  if (classId === 'paladin' && levelAfter === 2) {
+    autoBonusSpells.push('divine-smite');
+  }
+  const activeSubclassId = nextSubclassId ?? actor.subclassId;
+  if (activeSubclassId && activeSubclassId in SUBCLASS_SPECS) {
+    const subSpec = SUBCLASS_SPECS[activeSubclassId as keyof typeof SUBCLASS_SPECS];
+    for (const sp of subSpec.bonusSpellsByLevel?.[levelAfter] ?? []) {
+      autoBonusSpells.push(sp);
+    }
+  }
+  if (autoBonusSpells.length > 0) {
+    const baseList = nextKnownSpells ? [...nextKnownSpells] : [...existingSpells];
+    const knownSet = new Set(baseList.map((s) => s.toLowerCase()));
+    for (const sp of autoBonusSpells) {
+      if (!knownSet.has(sp.toLowerCase())) {
+        knownSet.add(sp.toLowerCase());
+        baseList.push(sp);
+        newSpellsLearned.push(sp);
+      }
+    }
+    nextKnownSpells = baseList;
+  }
+
+  // Invocaciones (Brujo) y Metamagia (Hechicero)
+  const INVOCATION_NAMES_ES: Record<string, { nameEs: string; descEs: string }> = {
+    agonizing_blast: {
+      nameEs: 'Explosión agonizante',
+      descEs: 'Sumás tu modificador de Carisma al daño de cada rayo de Descarga sobrenatural.',
+    },
+    armor_of_shadows: {
+      nameEs: 'Armadura de sombras',
+      descEs: 'Podés lanzar Armadura de mago sobre vos a voluntad.',
+    },
+    devils_sight: {
+      nameEs: 'Vista del diablo',
+      descEs: 'Ves normalmente en oscuridad mágica y normal hasta 36 m.',
+    },
+  };
+  for (const inv of input.invocations ?? []) {
+    const clean = inv.trim().toLowerCase();
+    const id = clean.startsWith('invocation:') ? clean : `invocation:${clean}`;
+    const key = id.replace('invocation:', '');
+    if (!seenFeatureIds.has(id)) {
+      seenFeatureIds.add(id);
+      const info = INVOCATION_NAMES_ES[key];
+      const entry: CharacterFeature = {
+        id,
+        nameEs: info ? `Invocación: ${info.nameEs}` : `Invocación: ${clean}`,
+        source: 'class',
+        level: levelAfter,
+        descriptionEs: info?.descEs ?? 'Invocación sobrenatural elegida.',
+      };
+      existingFeatures.push(entry);
+      gainedFeatures.push(entry);
+    }
+  }
+  const METAMAGIC_NAMES_ES: Record<string, { nameEs: string; descEs: string }> = {
+    quickened_spell: {
+      nameEs: 'Conjuro acelerado',
+      descEs: '2 pts: lanza un conjuro de Acción como Acción Adicional.',
+    },
+    empowered_spell: {
+      nameEs: 'Conjuro potenciado',
+      descEs: '1 pt: potencia el daño de un conjuro.',
+    },
+    careful_spell: {
+      nameEs: 'Conjuro cuidadoso',
+      descEs: '1 pt: aliados superan automáticamente la salvación de un AoE.',
+    },
+  };
+  for (const mm of input.metamagic ?? []) {
+    const clean = mm.trim().toLowerCase();
+    const id = clean.startsWith('metamagic:') ? clean : `metamagic:${clean}`;
+    const key = id.replace('metamagic:', '');
+    if (!seenFeatureIds.has(id)) {
+      seenFeatureIds.add(id);
+      const info = METAMAGIC_NAMES_ES[key];
+      const entry: CharacterFeature = {
+        id,
+        nameEs: info ? `Metamagia: ${info.nameEs}` : `Metamagia: ${clean}`,
+        source: 'class',
+        level: levelAfter,
+        descriptionEs: info?.descEs ?? 'Opción de metamagia elegida.',
+      };
+      existingFeatures.push(entry);
+      gainedFeatures.push(entry);
+    }
+  }
+
+  // Pericias (expertiseSkills) y competencias adicionales (Lore Bard)
+  let nextSkillProficiencies: Character['skillProficiencies'] | undefined;
+  const applySkillProf = (skill: Skill, tier: 'proficient' | 'expertise') => {
+    const base = nextSkillProficiencies ?? { ...actor.skillProficiencies };
+    const current = base[skill];
+    if (tier === 'expertise' || current !== 'expertise') {
+      base[skill] = tier;
+      nextSkillProficiencies = base;
+    }
+  };
+  if (input.expertiseSkills && input.expertiseSkills.length > 0) {
+    for (const sk of input.expertiseSkills) {
+      applySkillProf(sk, 'expertise');
+    }
+  }
+  if (featApplied?.id === 'observant' && !input.expertiseSkills?.length) {
+    applySkillProf('perception', 'expertise');
+  }
+  if (subclassApplied?.id === 'lore' && input.bonusSkills) {
+    for (const sk of input.bonusSkills.slice(0, 3)) {
+      applySkillProf(sk, 'proficient');
     }
   }
 
@@ -2272,9 +2539,11 @@ export function resolveLevelUp(
     actor.shieldEquipped !== undefined ||
     actor.inventory.some((i) => i.equipped === true);
   if (
-    (nextAbilities.dex !== actor.abilities.dex ||
+    (gainedDraconicNow ||
+      nextAbilities.dex !== actor.abilities.dex ||
       nextAbilities.con !== actor.abilities.con ||
-      nextAbilities.wis !== actor.abilities.wis) &&
+      nextAbilities.wis !== actor.abilities.wis ||
+      nextAbilities.cha !== actor.abilities.cha) &&
     hasExplicitEquipmentState
   ) {
     nextAc = computeCharacterAc({
@@ -2293,9 +2562,21 @@ export function resolveLevelUp(
     nextMax: number,
     recharge: 'short' | 'long',
     deltaCurrent = 0,
+    createIfMissing = false,
   ) => {
     const existingPool = actor.featureUses?.[featureId];
-    if (!existingPool) return;
+    if (!existingPool) {
+      if (!createIfMissing) return;
+      featureUseChanges.push({
+        actorId: actor.id,
+        featureId,
+        before: 0,
+        after: nextMax,
+        max: nextMax,
+        recharge,
+      });
+      return;
+    }
     const nextCurrent = Math.min(
       nextMax,
       existingPool.current + Math.max(0, nextMax - existingPool.max) + deltaCurrent,
@@ -2322,6 +2603,9 @@ export function resolveLevelUp(
       levelAfter >= 10 ? 4 : levelAfter >= 4 ? 3 : 2,
       'short',
     );
+    if (levelAfter >= 2) {
+      pushScaledFeature('action_surge', levelAfter >= 17 ? 2 : 1, 'short', 0, true);
+    }
   } else if (classId === 'ranger') {
     pushScaledFeature(
       'favored_enemy',
@@ -2336,12 +2620,58 @@ export function resolveLevelUp(
     );
   } else if (classId === 'paladin') {
     pushScaledFeature('lay_on_hands', 5 * levelAfter, 'long');
+    if (levelAfter >= 2) {
+      pushScaledFeature('paladins_smite', 1, 'long', 0, true);
+    }
+    if (levelAfter >= 3) {
+      pushScaledFeature('channel_divinity', levelAfter >= 11 ? 3 : 2, 'short', 0, true);
+    }
+  } else if (classId === 'cleric') {
+    if (levelAfter >= 2) {
+      pushScaledFeature(
+        'channel_divinity',
+        levelAfter >= 18 ? 4 : levelAfter >= 6 ? 3 : 2,
+        'short',
+        0,
+        true,
+      );
+    }
   } else if (classId === 'bard') {
     pushScaledFeature(
       'bardic_inspiration',
       Math.max(1, getAbilityModifier(nextAbilities.cha)),
       levelAfter >= 5 ? 'short' : 'long',
     );
+  } else if (classId === 'monk') {
+    if (levelAfter >= 2) {
+      pushScaledFeature('monks_focus', levelAfter, 'short', 0, true);
+      pushScaledFeature('uncanny_metabolism', 1, 'long', 0, true);
+    }
+  } else if (classId === 'druid') {
+    if (levelAfter >= 2) {
+      pushScaledFeature(
+        'wild_shape',
+        levelAfter >= 17 ? 4 : levelAfter >= 6 ? 3 : 2,
+        'short',
+        0,
+        true,
+      );
+    }
+  } else if (classId === 'sorcerer') {
+    if (levelAfter >= 2) {
+      pushScaledFeature('font_of_magic', levelAfter, 'long', 0, true);
+    }
+  } else if (classId === 'warlock') {
+    if (levelAfter >= 2) {
+      pushScaledFeature('magical_cunning', 1, 'long', 0, true);
+    }
+  }
+
+  if (
+    featApplied?.id === 'lucky' ||
+    (actor.features ?? []).some((f) => f.id === 'lucky')
+  ) {
+    pushScaledFeature('lucky', getProficiencyBonus(levelAfter), 'long', 0, true);
   }
 
   if (actor.speciesId === 'dragonborn') {
@@ -2354,6 +2684,10 @@ export function resolveLevelUp(
     abilities: nextAbilities,
     hpMax: hpMaxAfter,
     ...(nextAc !== actor.ac ? { ac: nextAc } : {}),
+    ...(nextSubclassId ? { subclassId: nextSubclassId } : {}),
+    ...(nextSkillProficiencies
+      ? { skillProficiencies: nextSkillProficiencies }
+      : {}),
     hitDice: nextHitDice,
     ...(nextSpellSlots ? { spellSlots: nextSpellSlots } : {}),
     ...(nextKnownSpells ? { knownSpells: nextKnownSpells } : {}),
@@ -2405,6 +2739,9 @@ export function resolveLevelUp(
       featApplied: featApplied
         ? { id: featApplied.id, nameEs: featApplied.nameEs }
         : null,
+      subclassApplied: subclassApplied
+        ? { id: subclassApplied.id, nameEs: subclassApplied.nameEs }
+        : null,
       gainedFeatures,
       newSpellsLearned,
     },
@@ -2428,6 +2765,7 @@ export function resolveLevelUp(
     hpMaxAfter,
     gainedFeatures,
     featApplied,
+    subclassApplied,
     asiApplied,
     newSpellsLearned,
     event,

@@ -235,6 +235,25 @@ export function getCheckModifier(
       type: 'untyped',
     });
   }
+  if (
+    tier === 'none' &&
+    isSkill(target) &&
+    (character.features ?? []).some((f) => f.id === 'jack_of_all_trades')
+  ) {
+    const halfPb = Math.floor(getProficiencyBonus(character.level) / 2);
+    if (halfPb > 0) {
+      baseModifiers.push({
+        slug: 'feature:jack_of_all_trades',
+        labelEs: 'Polifacético',
+        target: 'check',
+        value: halfPb,
+        type: 'untyped',
+      });
+    }
+  }
+  const hasRemarkableAthleteAdv =
+    target === 'athletics' &&
+    (character.features ?? []).some((f) => f.id === 'remarkable_athlete');
 
   const tags =
     options?.tags ??
@@ -281,7 +300,7 @@ export function getCheckModifier(
       conditions.imposesDisadvantageOnChecks ||
       resolved.imposesDisadvantage ||
       Boolean(stealthArmor),
-    grantsAdvantage: resolved.grantsAdvantage,
+    grantsAdvantage: resolved.grantsAdvantage || hasRemarkableAthleteAdv,
     breakdown,
     diceBonusRange: resolved.diceBonusRange,
     consumedEffectIds: resolved.consumedEffectIds,
@@ -358,6 +377,11 @@ export function getSavingThrowModifier(
     declaredBonusDieRoll: options?.declaredBonusDieRoll,
   });
 
+  const hasDangerSenseAdv =
+    ability === 'dex' &&
+    !conditions.isIncapacitated &&
+    (character.features ?? []).some((f) => f.id === 'danger_sense');
+
   return {
     ability,
     abilityMod,
@@ -365,7 +389,7 @@ export function getSavingThrowModifier(
     conditionMod,
     totalMod: resolved.totalMod,
     imposesDisadvantage: resolved.imposesDisadvantage,
-    grantsAdvantage: resolved.grantsAdvantage,
+    grantsAdvantage: resolved.grantsAdvantage || hasDangerSenseAdv,
     breakdown: resolved.breakdown,
     diceBonusRange: resolved.diceBonusRange,
     consumedEffectIds: resolved.consumedEffectIds,

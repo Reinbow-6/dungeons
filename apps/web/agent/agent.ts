@@ -17,6 +17,7 @@ import {
   selectActiveNpcMinds,
   selectLorebookEntries,
   selectMentionActivatedMemories,
+  SUBCLASS_SPECS,
   summarizeBoardForPrompt,
   type AdventurePack,
   type GameEvent,
@@ -333,8 +334,12 @@ export function buildDmDynamicTurnContext(
           ? `  - Maestrías con armas: ${char.weaponMasteries.join(", ")}`
           : null;
 
+      const subclassLabel =
+        char.subclassId && char.subclassId in SUBCLASS_SPECS
+          ? ` (${SUBCLASS_SPECS[char.subclassId as keyof typeof SUBCLASS_SPECS].nameEs})`
+          : "";
       return [
-        `- **${safeName}** (actorId: \`${char.id}\`, ${char.species}, ${char.className} Nv.${char.level} · ${xpSummary} · ${goldSummary}${safePlayer})`,
+        `- **${safeName}** (actorId: \`${char.id}\`, ${char.species}, ${char.className}${subclassLabel} Nv.${char.level} · ${xpSummary} · ${goldSummary}${safePlayer})`,
         `  - PG: ${char.hp.current}/${char.hp.max} | CA: ${acLabel} | DG: ${hitDiceText} | Cond: ${cond}${extrasHpStr}`,
         ...(deathSavesLine ? [deathSavesLine] : []),
         ...(spellLine ? [spellLine] : []),
@@ -881,7 +886,16 @@ export function selectActiveDmToolNames(
     excluded.add("transition_scene");
   }
   const hasFeatureUses = chars.some(
-    (c) => Object.keys(c.featureUses ?? {}).length > 0,
+    (c) =>
+      Object.keys(c.featureUses ?? {}).length > 0 ||
+      (c.features ?? []).some((f) =>
+        [
+          "steady_aim",
+          "uncanny_dodge",
+          "reckless_attack",
+          "deflect_attacks",
+        ].includes(f.id),
+      ),
   );
   if (!hasFeatureUses) {
     excluded.add("use_feature");

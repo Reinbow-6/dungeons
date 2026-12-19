@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { formatMetersLabelEs, measureGridDistance } from './board.js';
+import {
+  computeAoeCells,
+  formatMetersLabelEs,
+  measureGridDistance,
+  selectCombatantsInAoe,
+} from './board.js';
 import {
   consumeCombatActionEconomy,
   doubleDiceExpression,
@@ -44,16 +49,20 @@ import {
 } from './rng.js';
 import {
   AbilitySchema,
+  AoeOriginSchema,
   CombatActionCostSchema,
   VisibilitySchema,
   type Ability,
   type ActionEconomyErrorCode,
   type ActiveEffect,
+  type AoeShape,
   type Character,
   type CombatActionCost,
+  type Combatant,
   type CombatState,
   type Condition5e,
   type GameState,
+  type GridPosition,
 } from './types.js';
 
 export type SpellResolutionKind =
@@ -95,6 +104,13 @@ export interface CoreSpellSpec {
   damageType?: string;
   /** Alcance máximo SRD 5.2.1 en pies (0 = Personal, 5 = Toque). */
   rangeFeet?: number;
+  /** Plantilla AoE SRD 5.2.1 (esfera, cubo, cono o línea). */
+  aoe?: {
+    shape: AoeShape;
+    sizeFeet: number;
+    widthFeet?: number;
+    excludeCaster?: boolean;
+  };
   appliedConditionOnFail?: Condition5e;
   cantripScales?: boolean;
   ritual?: boolean;
@@ -166,6 +182,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     baseDice: '1d6',
     damageType: 'acid',
     rangeFeet: 60,
+    aoe: { shape: 'sphere', sizeFeet: 5 },
     cantripScales: true,
     summaryEs: 'Burbuja ácida (salvación de DES o daño ácido).',
   },
@@ -258,6 +275,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     upcastDicePerLevel: '1d6',
     damageType: 'fire',
     rangeFeet: 15,
+    aoe: { shape: 'cone', sizeFeet: 15, excludeCaster: true },
     summaryEs: 'Cono de fuego (salvación de DES para recibir mitad de daño).',
   },
   thunderwave: {
@@ -272,6 +290,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     upcastDicePerLevel: '1d8',
     damageType: 'thunder',
     rangeFeet: 15,
+    aoe: { shape: 'cube', sizeFeet: 15, excludeCaster: true },
     summaryEs: 'Onda de choque (salvación de CON mitad; empuja 3 m si falla).',
   },
   'inflict-wounds': {
@@ -319,6 +338,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     level: 1,
     kind: 'utility',
     concentration: true,
+    maxTargets: 3,
     rangeFeet: 30,
     summaryEs: 'Concentración: hasta 3 aliados suman +1d4 a ataques y salvaciones.',
   },
@@ -330,6 +350,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     saveAbility: 'cha',
     halfOnSave: false,
     concentration: true,
+    maxTargets: 3,
     rangeFeet: 30,
     summaryEs: 'Concentración (salvación de CAR): enemigos restan 1d4 a ataques y salvaciones.',
   },
@@ -362,6 +383,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     halfOnSave: false,
     concentration: true,
     rangeFeet: 60,
+    aoe: { shape: 'sphere', sizeFeet: 5 },
     appliedConditionOnFail: 'incapacitated',
     summaryEs: 'Concentración SRD 5.2.1 (salvación de SAB): incapacita y duerme al objetivo.',
   },
@@ -374,6 +396,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     halfOnSave: false,
     concentration: true,
     rangeFeet: 60,
+    aoe: { shape: 'cube', sizeFeet: 20 },
     summaryEs: 'Concentración (salvación de DES): los objetivos brillan y los ataques contra ellos tienen ventaja.',
   },
   'hunters-mark': {
@@ -398,6 +421,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     halfOnSave: false,
     concentration: true,
     rangeFeet: 90,
+    aoe: { shape: 'cube', sizeFeet: 20 },
     appliedConditionOnFail: 'restrained',
     summaryEs:
       'Concentración (salvación de FUE): raíces y maleza apresan a las criaturas en un cuadrado de 6 m.',
@@ -628,8 +652,10 @@ export const ResolveCastSpellInputSchema = z
     spellId: z.string().min(1),
     slotLevel: z.number().int().min(0).max(9).optional(),
     targetId: z.string().min(1).optional(),
-    /** Varios objetivos elegidos (solo conjuros con `maxTargets > 1`, p. ej. Auxilio: hasta 3). */
-    targetIds: z.array(z.string().min(1)).min(1).max(3).optional(),
+    /** Varios objetivos elegidos (AoE sin grilla, Aid/Bless/Bane o reparto 1:1 de rayos/proyectiles). */
+    targetIds: z.array(z.string().min(1)).min(1).max(12).optional(),
+    /** Origen y dirección opcional en la grilla para conjuros AoE (esfera/cubo/cono/línea). */
+    aoeOrigin: AoeOriginSchema.optional(),
     actionCost: CombatActionCostSchema.optional(),
     asRitual: z.boolean().optional(),
     mode: RollModeSchema.optional(),
@@ -672,6 +698,33 @@ export type CastSpellErrorCode =
   | 'OUT_OF_RANGE'
   | ActionEconomyErrorCode;
 
+export interface SpellTargetOutcome {
+  targetId: string;
+  targetName: string;
+  savingThrow?: {
+    ability: Ability;
+    dc: number;
+    rolls: number[];
+    naturalRoll: number;
+    modifier: number;
+    total: number;
+    saved: boolean;
+  };
+  attackRoll?: {
+    rolls: number[];
+    naturalRoll: number;
+    total: number;
+    targetAc: number;
+    hit: boolean;
+    isCritical: boolean;
+  };
+  damageApplied?: number;
+  damageRelation?: DamageRelation;
+  conditionApplied?: Condition5e;
+  hpBefore: number;
+  hpAfter: number;
+}
+
 export type ResolveCastSpellResult =
   | {
       ok: true;
@@ -686,6 +739,8 @@ export type ResolveCastSpellResult =
       spellSaveDc: number;
       targetId?: string;
       targetName?: string;
+      targets?: SpellTargetOutcome[];
+      aoeCells?: GridPosition[];
       attackRoll?: {
         rolls: number[];
         naturalRoll: number;
@@ -1009,10 +1064,14 @@ export function resolveCastSpell(
     const favoredEnemyPool =
       spec.id === 'hunters-mark' && slotLevelUsed === 1
         ? caster.featureUses?.favored_enemy
-        : undefined;
+        : spec.id === 'divine-smite' && slotLevelUsed === 1
+          ? caster.featureUses?.paladins_smite
+          : undefined;
+    const freePoolId =
+      spec.id === 'divine-smite' ? 'paladins_smite' : 'favored_enemy';
     if (favoredEnemyPool && favoredEnemyPool.current >= 1) {
       freeFeatureUse = {
-        featureId: 'favored_enemy',
+        featureId: freePoolId,
         before: favoredEnemyPool.current,
         after: favoredEnemyPool.current - 1,
         max: favoredEnemyPool.max,
@@ -1045,27 +1104,885 @@ export function resolveCastSpell(
       messageEs: `Indicá targetId o targetIds para ${spec.nameEs}, no ambos.`,
     };
   }
-  if (input.targetIds && (spec.maxTargets ?? 1) < 2) {
+  const extraUpcastPre =
+    spec.level >= 1 ? Math.max(0, slotLevelUsed - spec.level) : 0;
+  const isMultiProjectileSpell = Boolean(
+    spec.beamPerTier || (spec.baseProjectiles ?? 1) > 1,
+  );
+  const projectileCountPre = spec.beamPerTier
+    ? cantripBeamCount(caster.level)
+    : (spec.baseProjectiles ?? 1) +
+      (spec.projectilesPerUpcast ?? 0) * extraUpcastPre;
+  const allowsDuplicateTargets = isMultiProjectileSpell;
+  const isMultiTargetSpell = Boolean(
+    spec.aoe || (spec.maxTargets ?? 1) >= 2 || isMultiProjectileSpell,
+  );
+  if (input.targetIds && !isMultiTargetSpell) {
     return {
       ok: false,
       code: 'INVALID_INPUT',
       messageEs: `${spec.nameEs} admite un solo objetivo: usá targetId en lugar de targetIds.`,
     };
   }
-  if (new Set(requestedTargetIds).size !== requestedTargetIds.length) {
+  if (
+    !allowsDuplicateTargets &&
+    new Set(requestedTargetIds).size !== requestedTargetIds.length
+  ) {
     return {
       ok: false,
       code: 'INVALID_INPUT',
       messageEs: `Los objetivos de ${spec.nameEs} no pueden repetirse.`,
     };
   }
-  if (requestedTargetIds.length > (spec.maxTargets ?? 1)) {
+  if (
+    spec.flatBonusRaisesHpMax &&
+    requestedTargetIds.length > (spec.maxTargets ?? 1)
+  ) {
     return {
       ok: false,
       code: 'INVALID_INPUT',
       messageEs: `${spec.nameEs} admite hasta ${spec.maxTargets} objetivos (recibió ${requestedTargetIds.length}).`,
     };
   }
+  if (
+    !spec.aoe &&
+    !isMultiProjectileSpell &&
+    requestedTargetIds.length > (spec.maxTargets ?? 1)
+  ) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      messageEs: `${spec.nameEs} admite hasta ${spec.maxTargets} objetivos (recibió ${requestedTargetIds.length}).`,
+    };
+  }
+
+  const parseDeclaredDice = (
+    expr: string,
+    declaredRolls: readonly number[],
+    projectiles = 1,
+  ): { ok: true; rolls: number[]; total: number } | { ok: false; messageEs: string } => {
+    const parsedExpr = parseDiceExpression(expr);
+    const expectedCount = parsedExpr.count * projectiles;
+    if (declaredRolls.length !== expectedCount) {
+      return {
+        ok: false,
+        messageEs: `Se esperaban ${expectedCount} dado(s) d${parsedExpr.sides} para ${spec.nameEs}, pero se recibieron ${declaredRolls.length}.`,
+      };
+    }
+    for (const d of declaredRolls) {
+      if (!Number.isInteger(d) || d < 1 || d > parsedExpr.sides) {
+        return {
+          ok: false,
+          messageEs: `Dado fuera de rango (${d}): debe estar entre 1 y ${parsedExpr.sides} para ${spec.nameEs}.`,
+        };
+      }
+    }
+    const sum = declaredRolls.reduce((acc, v) => acc + v, 0) + parsedExpr.modifier * projectiles;
+    return { ok: true, rolls: [...declaredRolls], total: Math.max(0, sum) };
+  };
+
+  // ---------- RUL-03 parte B: AoE geométrico / multi-objetivo save o utility ----------
+  const isGeometricAoe = Boolean(
+    spec.aoe && input.aoeOrigin && activeCombat?.board,
+  );
+  const isMultiSaveOrUtility =
+    !spec.flatBonusRaisesHpMax &&
+    (isGeometricAoe ||
+      (requestedTargetIds.length > 1 &&
+        (spec.kind === 'save' || spec.kind === 'utility')));
+
+  if (isMultiSaveOrUtility) {
+    const aoeCells =
+      isGeometricAoe && spec.aoe && input.aoeOrigin && activeCombat?.board
+        ? computeAoeCells(activeCombat.board, {
+            shape: spec.aoe.shape,
+            sizeFeet: spec.aoe.sizeFeet,
+            ...(spec.aoe.widthFeet !== undefined
+              ? { widthFeet: spec.aoe.widthFeet }
+              : {}),
+            origin: input.aoeOrigin.origin,
+            ...(input.aoeOrigin.direction
+              ? { direction: input.aoeOrigin.direction }
+              : {}),
+          })
+        : undefined;
+
+    type ResolvedMultiTarget = {
+      targetId: string;
+      targetName: string;
+      char?: Character;
+      combatantIdx: number;
+    };
+    const resolvedTargets: ResolvedMultiTarget[] = [];
+
+    if (aoeCells && activeCombat && spec.aoe) {
+      const hasSculptSpells =
+        (caster.features ?? []).some((f) => f.id === 'sculpt_spells') &&
+        (spec.id === 'burning-hands' ||
+          spec.id === 'thunderwave' ||
+          spec.id === 'acid-splash');
+      const hitCombatants = selectCombatantsInAoe(activeCombat, aoeCells, {
+        excludeCasterId: spec.aoe.excludeCaster ? caster.id : undefined,
+      }).filter((comb) => {
+        if (!hasSculptSpells) return true;
+        return comb.kind !== 'pc' && comb.kind !== 'ally';
+      });
+      for (const comb of hitCombatants) {
+        const idx = activeCombat.combatants.findIndex((c) => c.id === comb.id);
+        const ch =
+          comb.actorId && state.characters[comb.actorId]
+            ? state.characters[comb.actorId]
+            : undefined;
+        resolvedTargets.push({
+          targetId: ch?.id ?? comb.id,
+          targetName: ch?.name ?? comb.name,
+          char: ch,
+          combatantIdx: idx,
+        });
+      }
+    } else {
+      for (const tid of requestedTargetIds) {
+        let ch = state.characters[tid];
+        const idx = activeCombat
+          ? activeCombat.combatants.findIndex(
+              (c) => c.id === tid || c.actorId === tid,
+            )
+          : -1;
+        if (!ch && activeCombat && idx >= 0) {
+          const comb = activeCombat.combatants[idx];
+          if (comb?.actorId && state.characters[comb.actorId]) {
+            ch = state.characters[comb.actorId];
+          }
+        }
+        if (!ch && idx < 0) {
+          return {
+            ok: false,
+            code: 'UNKNOWN_TARGET',
+            messageEs: `El objetivo "${tid}" no existe en la escena ni en el combate activo.`,
+          };
+        }
+        const comb = activeCombat && idx >= 0 ? activeCombat.combatants[idx] : undefined;
+        resolvedTargets.push({
+          targetId: ch?.id ?? comb?.id ?? tid,
+          targetName: ch?.name ?? comb?.name ?? tid,
+          char: ch,
+          combatantIdx: idx,
+        });
+      }
+    }
+
+    const computeDiceShared = (): string | undefined => {
+      if (!spec.baseDice) return undefined;
+      if (spec.cantripScales) {
+        const parsed = parseDiceExpression(spec.baseDice);
+        const mult =
+          caster.level >= 17 ? 4 : caster.level >= 11 ? 3 : caster.level >= 5 ? 2 : 1;
+        const count = parsed.count * mult;
+        return parsed.modifier === 0
+          ? `${count}d${parsed.sides}`
+          : `${count}d${parsed.sides}${parsed.modifier > 0 ? `+${parsed.modifier}` : parsed.modifier}`;
+      }
+      if (spec.upcastDicePerLevel && extraUpcastPre > 0) {
+        const baseP = parseDiceExpression(spec.baseDice);
+        const upP = parseDiceExpression(spec.upcastDicePerLevel);
+        if (baseP.sides === upP.sides) {
+          const count = baseP.count + upP.count * extraUpcastPre;
+          return baseP.modifier === 0
+            ? `${count}d${baseP.sides}`
+            : `${count}d${baseP.sides}${baseP.modifier > 0 ? `+${baseP.modifier}` : baseP.modifier}`;
+        }
+      }
+      return spec.baseDice;
+    };
+
+    // Single shared damage roll (SRD 5.2.1)
+    let sharedDamageRolls: number[] | undefined;
+    let sharedRawDamage: number | undefined;
+    const sharedDiceExpr = spec.kind === 'save' ? computeDiceShared() : undefined;
+    if (sharedDiceExpr) {
+      if (input.declared?.effectDieResults) {
+        const res = parseDeclaredDice(sharedDiceExpr, input.declared.effectDieResults);
+        if (!res.ok) {
+          return { ok: false, code: 'DIE_OUT_OF_RANGE', messageEs: res.messageEs };
+        }
+        sharedDamageRolls = res.rolls;
+        sharedRawDamage = res.total;
+      } else {
+        const rolled = rollDice(sharedDiceExpr, ctx.rng);
+        sharedDamageRolls = rolled.rolls;
+        sharedRawDamage = Math.max(0, rolled.total);
+      }
+    }
+
+    const stateDelta: GameStateDelta = {};
+    if (freeFeatureUse) {
+      stateDelta.featureUseChanges = [
+        {
+          actorId: caster.id,
+          featureId: freeFeatureUse.featureId,
+          before: freeFeatureUse.before,
+          after: freeFeatureUse.after,
+          max: freeFeatureUse.max,
+          recharge: freeFeatureUse.recharge,
+        },
+      ];
+    } else if (slotLevelUsed >= 1 && slotPoolBefore && slotPoolAfter) {
+      stateDelta.spellSlotChanges = [
+        {
+          actorId: caster.id,
+          level: String(slotLevelUsed),
+          before: slotPoolBefore.current,
+          after: slotPoolAfter.current,
+        },
+      ];
+    }
+
+    const effectsRemovedAcc: Array<{ targetId: string; effectId: string }> = [];
+    const effectsAddedAcc: Array<{ targetId: string; effect: ActiveEffect }> = [];
+    const condsAddedAcc: Array<{ actorId: string; condition: Condition5e }> = [];
+    const condsRemovedAcc: Array<{ actorId: string; condition: Condition5e }> = [];
+    const hpChangesAcc: Array<{ actorId: string; before: number; after: number }> = [];
+    const tempHpChangesAcc: Array<{ actorId: string; before: number; after: number }> = [];
+    const deathSaveChangesAcc: Array<{
+      actorId: string;
+      before: { successes: number; failures: number; stable: boolean };
+      after: { successes: number; failures: number; stable: boolean };
+    }> = [];
+    const concChangesAcc: Array<{
+      actorId: string;
+      before: string | null;
+      after: string | null;
+    }> = [];
+
+    if (spec.concentration) {
+      if (caster.concentratingOn) {
+        const prevPurge = collectConcentrationPurge(
+          state,
+          caster.id,
+          caster.concentratingOn,
+        );
+        effectsRemovedAcc.push(...prevPurge.effectsRemoved);
+        condsRemovedAcc.push(...prevPurge.conditionsRemoved);
+      }
+      concChangesAcc.push({
+        actorId: caster.id,
+        before: caster.concentratingOn,
+        after: spec.nameEs,
+      });
+    }
+
+    const nextCombat = activeCombat ? cloneCombatLocal(activeCombat) : undefined;
+    if (nextCombat && casterCombatantIdx >= 0) {
+      consumeCombatActionEconomy(
+        nextCombat.combatants[casterCombatantIdx]!,
+        actionCost,
+      );
+      stateDelta.combat = nextCombat;
+    }
+    if (nextCombat?.board && aoeCells && spec.aoe) {
+      nextCombat.board.lastAoeOverlay = {
+        spellId: spec.id,
+        spellNameEs: spec.nameEs,
+        shape: spec.aoe.shape,
+        cells: aoeCells,
+        round: nextCombat.round,
+      };
+      stateDelta.combat = nextCombat;
+    }
+
+    const outcomes: SpellTargetOutcome[] = [];
+    const dieResultsAcc: number[] = [];
+
+    for (const t of resolvedTargets) {
+      const tChar = t.char;
+      const tComb =
+        nextCombat && t.combatantIdx >= 0
+          ? nextCombat.combatants[t.combatantIdx]
+          : undefined;
+      const hpBefore = tChar?.hp.current ?? tComb?.hp.current ?? 0;
+      let hpAfter = hpBefore;
+      let savingThrowOutcome: SpellTargetOutcome['savingThrow'];
+      let damageAppliedOne: number | undefined;
+      let damageRelationOne: DamageRelation | undefined;
+      let conditionAppliedOne: Condition5e | undefined;
+
+      if (spec.kind === 'save' && spec.saveAbility) {
+        const saveAbility = spec.saveAbility;
+        const tEffects = tChar
+          ? getConditionPenalty(tChar, state.ruleset)
+          : getConditionsEffects(tComb?.conditions ?? [], 0);
+        const saveTags = buildRollTags({
+          kind: 'save',
+          ability: saveAbility,
+          conditions: tChar?.conditions ?? tComb?.conditions ?? [],
+          inCombat: Boolean(activeCombat),
+          sceneId: input.sceneId,
+        });
+        const saveRes = tChar
+          ? getSavingThrowModifier(tChar, saveAbility, state.ruleset, {
+              rng: ctx.rng,
+              tags: saveTags,
+            })
+          : resolveModifiers({
+              activeEffects: tComb?.activeEffects,
+              target: 'save',
+              tags: saveTags,
+              rng: ctx.rng,
+            });
+        const npcMod = !tChar && tComb ? evaluateNonPcSaveMod(tComb, saveAbility) : 0;
+        const saveMod = saveRes.totalMod + npcMod;
+        for (const eid of saveRes.consumedEffectIds) {
+          effectsRemovedAcc.push({ targetId: t.targetId, effectId: eid });
+        }
+        const autoFail =
+          tEffects.autoFailStrDexSaves &&
+          (saveAbility === 'str' || saveAbility === 'dex');
+        const effectiveSaveMode = resolveRollMode({
+          requested: input.mode ?? 'normal',
+          hasAdvantage: saveRes.grantsAdvantage,
+          hasDisadvantage:
+            saveRes.imposesDisadvantage ||
+            (saveAbility === 'dex' && tEffects.disadvantageOnDexSaves),
+        });
+        const roll = autoFail
+          ? { rolls: [1], chosen: 1 }
+          : rollD20(ctx.rng, effectiveSaveMode);
+        dieResultsAcc.push(...roll.rolls);
+        const total = autoFail ? 0 : roll.chosen + saveMod;
+        const nonPcImmuneSleep =
+          tComb !== undefined &&
+          ((tComb.creatureType !== undefined &&
+            /^(undead|construct)$/i.test(tComb.creatureType)) ||
+            (tComb.conditionImmunities ?? []).some((c) =>
+              /^(unconscious|exhaustion)$/i.test(c),
+            ));
+        const saved =
+          (spec.id === 'sleep' &&
+            ((tChar !== undefined && isNonSleeperSpecies(tChar)) ||
+              nonPcImmuneSleep)) ||
+          (!autoFail && total >= stats.spellSaveDc);
+
+        savingThrowOutcome = {
+          ability: saveAbility,
+          dc: stats.spellSaveDc,
+          rolls: roll.rolls,
+          naturalRoll: roll.chosen,
+          modifier: saveMod,
+          total,
+          saved,
+        };
+
+        if (sharedRawDamage !== undefined) {
+          const hasPotentCantrip =
+            spec.level === 0 &&
+            (caster.features ?? []).some((f) => f.id === 'potent_cantrip');
+          const baseForTarget = !saved
+            ? sharedRawDamage
+            : spec.halfOnSave || hasPotentCantrip
+              ? Math.floor(sharedRawDamage / 2)
+              : 0;
+          if (baseForTarget > 0) {
+            const rel = resolveDamageRelation(
+              baseForTarget,
+              spec.damageType ?? 'force',
+              {
+                immunities: tComb?.immunities ?? [],
+                vulnerabilities: tComb?.vulnerabilities ?? [],
+                resistances: [
+                  ...(tComb?.resistances ?? []),
+                  ...(tChar?.resistances ?? []),
+                ],
+              },
+            );
+            damageRelationOne = rel.relation;
+            damageAppliedOne = rel.damageApplied;
+            if (damageAppliedOne > 0) {
+              const sleepBreak = collectSleepBreakOnDamage(
+                tChar?.activeEffects ?? tComb?.activeEffects,
+              );
+              for (const eid of sleepBreak.effectIds) {
+                effectsRemovedAcc.push({ targetId: t.targetId, effectId: eid });
+              }
+              for (const cond of sleepBreak.conditions) {
+                condsRemovedAcc.push({ actorId: t.targetId, condition: cond });
+              }
+            }
+            if (tChar) {
+              const absorbed = Math.min(tChar.hp.temp, damageAppliedOne);
+              const rem = damageAppliedOne - absorbed;
+              hpAfter = Math.max(0, hpBefore - rem);
+              hpChangesAcc.push({ actorId: tChar.id, before: hpBefore, after: hpAfter });
+              if (absorbed > 0) {
+                tempHpChangesAcc.push({
+                  actorId: tChar.id,
+                  before: tChar.hp.temp,
+                  after: Math.max(0, tChar.hp.temp - absorbed),
+                });
+              }
+              if (state.ruleset === '5e-full' && hpAfter <= 0) {
+                const prevDs = tChar.deathSaves ?? {
+                  successes: 0,
+                  failures: 0,
+                  stable: false,
+                };
+                if (hpBefore > 0) {
+                  if (!tChar.conditions.includes('unconscious')) {
+                    condsAddedAcc.push({
+                      actorId: tChar.id,
+                      condition: 'unconscious',
+                    });
+                  }
+                  deathSaveChangesAcc.push({
+                    actorId: tChar.id,
+                    before: prevDs,
+                    after: { successes: 0, failures: 0, stable: false },
+                  });
+                } else {
+                  deathSaveChangesAcc.push({
+                    actorId: tChar.id,
+                    before: prevDs,
+                    after: {
+                      successes: prevDs.successes,
+                      failures: Math.min(3, prevDs.failures + 1),
+                      stable: false,
+                    },
+                  });
+                }
+              }
+              if (tComb) {
+                tComb.hp.current = hpAfter;
+                tComb.defeated =
+                  state.ruleset === '5e-full'
+                    ? (tChar.deathSaves?.failures ?? 0) >= 3
+                    : hpAfter <= 0;
+              }
+            } else if (tComb) {
+              hpAfter = Math.max(0, hpBefore - damageAppliedOne);
+              tComb.hp.current = hpAfter;
+              tComb.defeated = hpAfter <= 0;
+            }
+          }
+        }
+
+        if (!saved) {
+          if (spec.appliedConditionOnFail) {
+            conditionAppliedOne = spec.appliedConditionOnFail;
+            if (tChar && !tChar.conditions.includes(conditionAppliedOne)) {
+              condsAddedAcc.push({
+                actorId: tChar.id,
+                condition: conditionAppliedOne,
+              });
+            }
+            if (tComb) {
+              const set = new Set(tComb.conditions ?? []);
+              set.add(conditionAppliedOne);
+              tComb.conditions = Array.from(set);
+            }
+          }
+          const built = buildSpellActiveEffect({
+            spellId: spec.id,
+            effectId: ctx.createId(),
+            sourceActorId: caster.id,
+            targetNameEs: t.targetName,
+            spellSaveDc: stats.spellSaveDc,
+          });
+          if (built) {
+            effectsAddedAcc.push({ targetId: t.targetId, effect: built });
+          }
+        }
+      } else if (spec.kind === 'utility') {
+        const built = buildSpellActiveEffect({
+          spellId: spec.id,
+          effectId: ctx.createId(),
+          sourceActorId: caster.id,
+          targetNameEs: t.targetName,
+          spellSaveDc: stats.spellSaveDc,
+        });
+        if (built) {
+          effectsAddedAcc.push({ targetId: t.targetId, effect: built });
+        }
+      }
+
+      outcomes.push({
+        targetId: t.targetId,
+        targetName: t.targetName,
+        ...(savingThrowOutcome ? { savingThrow: savingThrowOutcome } : {}),
+        ...(damageAppliedOne !== undefined ? { damageApplied: damageAppliedOne } : {}),
+        ...(damageRelationOne ? { damageRelation: damageRelationOne } : {}),
+        ...(conditionAppliedOne ? { conditionApplied: conditionAppliedOne } : {}),
+        hpBefore,
+        hpAfter,
+      });
+    }
+
+    if (hpChangesAcc.length > 0) stateDelta.hpChanges = hpChangesAcc;
+    if (tempHpChangesAcc.length > 0) stateDelta.tempHpChanges = tempHpChangesAcc;
+    if (
+      activeCombat &&
+      (caster.features ?? []).some((f) => f.id === 'dark_ones_blessing') &&
+      outcomes.some((o) => {
+        const comb = activeCombat.combatants.find(
+          (c) => c.id === o.targetId || c.actorId === o.targetId,
+        );
+        return comb?.kind === 'enemy' && o.hpBefore > 0 && o.hpAfter <= 0;
+      })
+    ) {
+      const blessingTemp = Math.max(
+        1,
+        getAbilityModifier(caster.abilities.cha) + caster.level,
+      );
+      if (blessingTemp > caster.hp.temp) {
+        stateDelta.tempHpChanges = [
+          ...(stateDelta.tempHpChanges ?? []),
+          { actorId: caster.id, before: caster.hp.temp, after: blessingTemp },
+        ];
+      }
+    }
+    if (deathSaveChangesAcc.length > 0) {
+      stateDelta.deathSaveChanges = deathSaveChangesAcc;
+    }
+    if (concChangesAcc.length > 0) stateDelta.concentrationChanges = concChangesAcc;
+    if (effectsAddedAcc.length > 0) stateDelta.effectsAdded = effectsAddedAcc;
+    if (effectsRemovedAcc.length > 0) stateDelta.effectsRemoved = effectsRemovedAcc;
+    if (condsAddedAcc.length > 0) stateDelta.conditionsAdded = condsAddedAcc;
+    if (condsRemovedAcc.length > 0) {
+      stateDelta.conditionsRemoved = condsRemovedAcc;
+      if (nextCombat) {
+        for (const rem of condsRemovedAcc) {
+          const comb = nextCombat.combatants.find(
+            (c) => c.actorId === rem.actorId || c.id === rem.actorId,
+          );
+          if (comb?.conditions) {
+            comb.conditions = comb.conditions.filter((c) => c !== rem.condition);
+          }
+        }
+      }
+    }
+
+    const nextSeq = state.lastSeq + 1;
+    const event: GameEvent = {
+      id: ctx.createId(),
+      campaignId: state.campaignId,
+      sessionId: state.sessionId,
+      seq: nextSeq,
+      type: 'SPELL_CAST',
+      source: input.declared ? 'player-declared' : 'engine',
+      visibility: input.visibility ?? 'public',
+      actor: caster.id,
+      checkId: null,
+      declaredTotal: input.declared ? (sharedRawDamage ?? null) : null,
+      dieResults: dieResultsAcc.length > 0 ? dieResultsAcc : null,
+      payload: {
+        sceneId: input.sceneId,
+        casterId: caster.id,
+        casterName: caster.name,
+        spellId: spec.id,
+        spellNameEs: spec.nameEs,
+        spellLevel: spec.level,
+        slotLevelUsed: castAsRitual ? 0 : slotLevelUsed,
+        kind: spec.kind,
+        actionCost,
+        concentration: spec.concentration,
+        spellAttackBonus: stats.spellAttackBonus,
+        spellSaveDc: stats.spellSaveDc,
+        targets: outcomes,
+        ...(aoeCells ? { aoeCells } : {}),
+        ...(sharedDiceExpr ? { damageDiceUsed: sharedDiceExpr, damageType: spec.damageType } : {}),
+        ...(sharedRawDamage !== undefined ? { rawDamage: sharedRawDamage } : {}),
+        ...(slotPoolAfter ? { slotPoolAfter } : {}),
+      },
+      stateDelta,
+      revertedByEventId: null,
+      createdAt: ctx.now(),
+    };
+    const nextState = applyDelta(state, stateDelta, nextSeq);
+    return {
+      ok: true,
+      spellId: spec.id,
+      spellNameEs: spec.nameEs,
+      spellLevel: spec.level,
+      slotLevelUsed: castAsRitual ? 0 : slotLevelUsed,
+      kind: spec.kind,
+      concentration: spec.concentration,
+      spellAttackBonus: stats.spellAttackBonus,
+      spellSaveDc: stats.spellSaveDc,
+      targets: outcomes,
+      ...(aoeCells ? { aoeCells } : {}),
+      ...(sharedDamageRolls ? { damageRolls: sharedDamageRolls } : {}),
+      ...(sharedDiceExpr ? { damageDiceUsed: sharedDiceExpr } : {}),
+      ...(spec.damageType ? { damageType: spec.damageType } : {}),
+      ...(sharedRawDamage !== undefined ? { rawDamage: sharedRawDamage } : {}),
+      ...(slotPoolAfter ? { slotPoolAfter } : {}),
+      summaryEs: spec.summaryEs,
+      event,
+      nextState,
+    };
+  }
+
+  // ---------- RUL-03 parte B: reparto 1:1 de rayos/proyectiles ----------
+  if (isMultiProjectileSpell && requestedTargetIds.length > 1) {
+    if (requestedTargetIds.length !== projectileCountPre) {
+      return {
+        ok: false,
+        code: 'INVALID_INPUT',
+        messageEs: `${spec.nameEs} genera ${projectileCountPre} rayo(s)/proyectil(es): enviá exactamente ${projectileCountPre} targetIds o un único targetId.`,
+      };
+    }
+
+    const baseExpr = spec.baseDice ?? '1d4+1';
+    const nextCombat = activeCombat ? cloneCombatLocal(activeCombat) : undefined;
+    const stateDelta: GameStateDelta = {};
+    if (freeFeatureUse) {
+      stateDelta.featureUseChanges = [
+        {
+          actorId: caster.id,
+          featureId: freeFeatureUse.featureId,
+          before: freeFeatureUse.before,
+          after: freeFeatureUse.after,
+          max: freeFeatureUse.max,
+          recharge: freeFeatureUse.recharge,
+        },
+      ];
+    } else if (slotLevelUsed >= 1 && slotPoolBefore && slotPoolAfter) {
+      stateDelta.spellSlotChanges = [
+        {
+          actorId: caster.id,
+          level: String(slotLevelUsed),
+          before: slotPoolBefore.current,
+          after: slotPoolAfter.current,
+        },
+      ];
+    }
+    if (nextCombat && casterCombatantIdx >= 0) {
+      consumeCombatActionEconomy(
+        nextCombat.combatants[casterCombatantIdx]!,
+        actionCost,
+      );
+      stateDelta.combat = nextCombat;
+    }
+
+    const runningHp = new Map<string, number>();
+    const runningTemp = new Map<string, number>();
+    const beamSummaries: NonNullable<
+      Extract<ResolveCastSpellResult, { ok: true }>['beamAttacks']
+    > = [];
+    const targetOutcomes: SpellTargetOutcome[] = [];
+    const allDamageRolls: number[] = [];
+    const effectsRemovedAcc: Array<{ targetId: string; effectId: string }> = [];
+    const condsRemovedAcc: Array<{ actorId: string; condition: Condition5e }> = [];
+
+    for (let i = 0; i < projectileCountPre; i += 1) {
+      const tid = requestedTargetIds[i]!;
+      let tChar = state.characters[tid];
+      const idx = nextCombat
+        ? nextCombat.combatants.findIndex((c) => c.id === tid || c.actorId === tid)
+        : -1;
+      if (!tChar && nextCombat && idx >= 0) {
+        const comb = nextCombat.combatants[idx];
+        if (comb?.actorId && state.characters[comb.actorId]) {
+          tChar = state.characters[comb.actorId];
+        }
+      }
+      if (!tChar && idx < 0) {
+        return {
+          ok: false,
+          code: 'UNKNOWN_TARGET',
+          messageEs: `El objetivo "${tid}" no existe en la escena ni en el combate activo.`,
+        };
+      }
+      const tComb = nextCombat && idx >= 0 ? nextCombat.combatants[idx] : undefined;
+      const key = tChar?.id ?? tComb?.id ?? tid;
+      const hpBefore = runningHp.get(key) ?? tChar?.hp.current ?? tComb?.hp.current ?? 0;
+      const tempBefore = runningTemp.get(key) ?? tChar?.hp.temp ?? 0;
+      let hit = true;
+      let isCritical = false;
+      let beamAttack: SpellTargetOutcome['attackRoll'];
+      if (spec.kind === 'attack') {
+        const effAc = getEffectiveAc(
+          {
+            ac: tChar?.ac ?? tComb?.ac ?? 12,
+            activeEffects: tChar?.activeEffects ?? tComb?.activeEffects ?? [],
+          },
+          buildRollTags({
+            kind: 'ac',
+            attackKind: spec.attackType,
+            conditions: tChar?.conditions ?? tComb?.conditions ?? [],
+            inCombat: Boolean(activeCombat),
+            sceneId: input.sceneId,
+          }),
+        ).effectiveAc;
+        const r = rollD20(ctx.rng, input.mode ?? 'normal');
+        const total = r.chosen + stats.spellAttackBonus;
+        hit = r.chosen !== 1 && (r.chosen === 20 || total >= effAc);
+        isCritical = hit && r.chosen === 20;
+        beamAttack = {
+          rolls: r.rolls,
+          naturalRoll: r.chosen,
+          total,
+          targetAc: effAc,
+          hit,
+          isCritical,
+        };
+        beamSummaries.push({
+          rolls: r.rolls,
+          naturalRoll: r.chosen,
+          total,
+          hit,
+          isCritical,
+        });
+      }
+
+      let dmgApplied = 0;
+      let dmgRel: DamageRelation = 'normal';
+      if (hit) {
+        const expr = isCritical ? doubleDiceExpression(baseExpr) : baseExpr;
+        const rolled = rollDice(expr, ctx.rng);
+        allDamageRolls.push(...rolled.rolls);
+        const hasAgonizingBlast =
+          spec.id === 'eldritch-blast' &&
+          (caster.features ?? []).some(
+            (f) => f.id === 'invocation:agonizing_blast',
+          );
+        const agonizingBonus = hasAgonizingBlast
+          ? Math.max(0, getAbilityModifier(caster.abilities.cha))
+          : 0;
+        const rel = resolveDamageRelation(
+          Math.max(0, rolled.total + agonizingBonus),
+          spec.damageType ?? 'force',
+          {
+            immunities: tComb?.immunities ?? [],
+            vulnerabilities: tComb?.vulnerabilities ?? [],
+            resistances: [
+              ...(tComb?.resistances ?? []),
+              ...(tChar?.resistances ?? []),
+            ],
+          },
+        );
+        dmgApplied = rel.damageApplied;
+        dmgRel = rel.relation;
+        if (dmgApplied > 0) {
+          const sleepBreak = collectSleepBreakOnDamage(
+            tChar?.activeEffects ?? tComb?.activeEffects,
+          );
+          for (const eid of sleepBreak.effectIds) {
+            effectsRemovedAcc.push({ targetId: key, effectId: eid });
+          }
+          for (const cond of sleepBreak.conditions) {
+            condsRemovedAcc.push({ actorId: key, condition: cond });
+          }
+        }
+      }
+
+      const absorbed = tChar ? Math.min(tempBefore, dmgApplied) : 0;
+      const hpAfter = Math.max(0, hpBefore - (dmgApplied - absorbed));
+      runningHp.set(key, hpAfter);
+      if (tChar) runningTemp.set(key, Math.max(0, tempBefore - absorbed));
+      if (tComb) {
+        tComb.hp.current = hpAfter;
+        tComb.defeated = tChar
+          ? state.ruleset === '5e-full'
+            ? (tChar.deathSaves?.failures ?? 0) >= 3
+            : hpAfter <= 0
+          : hpAfter <= 0;
+      }
+
+      targetOutcomes.push({
+        targetId: key,
+        targetName: tChar?.name ?? tComb?.name ?? tid,
+        ...(beamAttack ? { attackRoll: beamAttack } : {}),
+        damageApplied: dmgApplied,
+        damageRelation: dmgRel,
+        hpBefore,
+        hpAfter,
+      });
+    }
+
+    const hpChangesAcc: Array<{ actorId: string; before: number; after: number }> = [];
+    const tempHpChangesAcc: Array<{ actorId: string; before: number; after: number }> = [];
+    for (const [key, finalHp] of runningHp.entries()) {
+      const ch = state.characters[key];
+      if (ch) {
+        if (finalHp !== ch.hp.current) {
+          hpChangesAcc.push({ actorId: key, before: ch.hp.current, after: finalHp });
+        }
+        const finalTemp = runningTemp.get(key);
+        if (finalTemp !== undefined && finalTemp !== ch.hp.temp) {
+          tempHpChangesAcc.push({
+            actorId: key,
+            before: ch.hp.temp,
+            after: finalTemp,
+          });
+        }
+      }
+    }
+    if (hpChangesAcc.length > 0) stateDelta.hpChanges = hpChangesAcc;
+    if (tempHpChangesAcc.length > 0) stateDelta.tempHpChanges = tempHpChangesAcc;
+    if (effectsRemovedAcc.length > 0) stateDelta.effectsRemoved = effectsRemovedAcc;
+    if (condsRemovedAcc.length > 0) stateDelta.conditionsRemoved = condsRemovedAcc;
+
+    const totalDamageApplied = targetOutcomes.reduce(
+      (sum, o) => sum + (o.damageApplied ?? 0),
+      0,
+    );
+    const nextSeq = state.lastSeq + 1;
+    const event: GameEvent = {
+      id: ctx.createId(),
+      campaignId: state.campaignId,
+      sessionId: state.sessionId,
+      seq: nextSeq,
+      type: 'SPELL_CAST',
+      source: input.declared ? 'player-declared' : 'engine',
+      visibility: input.visibility ?? 'public',
+      actor: caster.id,
+      checkId: null,
+      declaredTotal: null,
+      dieResults: beamSummaries.flatMap((b) => b.rolls),
+      payload: {
+        sceneId: input.sceneId,
+        casterId: caster.id,
+        casterName: caster.name,
+        spellId: spec.id,
+        spellNameEs: spec.nameEs,
+        spellLevel: spec.level,
+        slotLevelUsed: castAsRitual ? 0 : slotLevelUsed,
+        kind: spec.kind,
+        actionCost,
+        concentration: spec.concentration,
+        spellAttackBonus: stats.spellAttackBonus,
+        spellSaveDc: stats.spellSaveDc,
+        targets: targetOutcomes,
+        ...(beamSummaries.length > 0 ? { beamAttacks: beamSummaries } : {}),
+        damageApplied: totalDamageApplied,
+        damageType: spec.damageType,
+        ...(slotPoolAfter ? { slotPoolAfter } : {}),
+      },
+      stateDelta,
+      revertedByEventId: null,
+      createdAt: ctx.now(),
+    };
+    const nextState = applyDelta(state, stateDelta, nextSeq);
+    return {
+      ok: true,
+      spellId: spec.id,
+      spellNameEs: spec.nameEs,
+      spellLevel: spec.level,
+      slotLevelUsed: castAsRitual ? 0 : slotLevelUsed,
+      kind: spec.kind,
+      concentration: spec.concentration,
+      spellAttackBonus: stats.spellAttackBonus,
+      spellSaveDc: stats.spellSaveDc,
+      targets: targetOutcomes,
+      ...(beamSummaries.length > 0 ? { beamAttacks: beamSummaries } : {}),
+      damageRolls: allDamageRolls,
+      damageType: spec.damageType,
+      damageApplied: totalDamageApplied,
+      ...(slotPoolAfter ? { slotPoolAfter } : {}),
+      summaryEs: spec.summaryEs,
+      event,
+      nextState,
+    };
+  }
+
   const resolvedTargetId = spec.flatBonusRaisesHpMax
     ? (requestedTargetIds[0] ?? caster.id)
     : (requestedTargetIds[0] ?? (spec.kind === 'heal' ? caster.id : undefined));
@@ -1331,31 +2248,6 @@ export function resolveCastSpell(
 
   let effectPending = false;
 
-  const parseDeclaredDice = (
-    expr: string,
-    declaredRolls: readonly number[],
-    projectiles = 1,
-  ): { ok: true; rolls: number[]; total: number } | { ok: false; messageEs: string } => {
-    const parsedExpr = parseDiceExpression(expr);
-    const expectedCount = parsedExpr.count * projectiles;
-    if (declaredRolls.length !== expectedCount) {
-      return {
-        ok: false,
-        messageEs: `Se esperaban ${expectedCount} dado(s) d${parsedExpr.sides} para ${spec.nameEs}, pero se recibieron ${declaredRolls.length}.`,
-      };
-    }
-    for (const d of declaredRolls) {
-      if (!Number.isInteger(d) || d < 1 || d > parsedExpr.sides) {
-        return {
-          ok: false,
-          messageEs: `Dado fuera de rango (${d}): debe estar entre 1 y ${parsedExpr.sides} para ${spec.nameEs}.`,
-        };
-      }
-    }
-    const sum = declaredRolls.reduce((acc, v) => acc + v, 0) + parsedExpr.modifier * projectiles;
-    return { ok: true, rolls: [...declaredRolls], total: Math.max(0, sum) };
-  };
-
   if (spec.kind === 'attack') {
     const targetEffects = targetChar
       ? getConditionPenalty(targetChar, state.ruleset)
@@ -1516,6 +2408,14 @@ export function resolveCastSpell(
               };
             }
           }
+          const hasAgonizingBlast =
+            spec.id === 'eldritch-blast' &&
+            (caster.features ?? []).some(
+              (f) => f.id === 'invocation:agonizing_blast',
+            );
+          const agonizingBonus = hasAgonizingBlast
+            ? Math.max(0, getAbilityModifier(caster.abilities.cha))
+            : 0;
           let cursor = 0;
           let sum = 0;
           for (const b of hitBeams) {
@@ -1526,11 +2426,21 @@ export function resolveCastSpell(
             );
             cursor += count;
             sum +=
-              slice.reduce((acc, v) => acc + v, 0) + parsedBase.modifier;
+              slice.reduce((acc, v) => acc + v, 0) +
+              parsedBase.modifier +
+              agonizingBonus;
           }
           damageRolls = [...input.declared.effectDieResults];
           rawDamage = Math.max(0, sum);
         } else {
+          const hasAgonizingBlast =
+            spec.id === 'eldritch-blast' &&
+            (caster.features ?? []).some(
+              (f) => f.id === 'invocation:agonizing_blast',
+            );
+          const agonizingBonus = hasAgonizingBlast
+            ? Math.max(0, getAbilityModifier(caster.abilities.cha))
+            : 0;
           const rollsCollected: number[] = [];
           let sum = 0;
           for (const b of hitBeams) {
@@ -1539,7 +2449,7 @@ export function resolveCastSpell(
               : baseExpr;
             const rolled = rollDice(expr, ctx.rng);
             rollsCollected.push(...rolled.rolls);
-            sum += Math.max(0, rolled.total);
+            sum += Math.max(0, rolled.total + agonizingBonus);
           }
           damageRolls = rollsCollected;
           rawDamage = Math.max(0, sum);
@@ -1717,9 +2627,12 @@ export function resolveCastSpell(
         damageRolls = dmgRes.rolls;
         rolled = Math.max(0, dmgRes.total);
       }
+      const hasPotentCantrip =
+        spec.level === 0 &&
+        (caster.features ?? []).some((f) => f.id === 'potent_cantrip');
       if (!saved) {
         rawDamage = rolled;
-      } else if (spec.halfOnSave) {
+      } else if (spec.halfOnSave || hasPotentCantrip) {
         rawDamage = Math.floor(rolled / 2);
       } else {
         rawDamage = 0;
@@ -1754,6 +2667,14 @@ export function resolveCastSpell(
       if (!healingDiceUsed) {
         healingDiceUsed = `+${totalHeal}`;
       }
+    }
+    // Life Cleric Disciple of Life (Lv. 3): +2 + slotLevelUsed to spell healing
+    if (
+      !spec.flatBonusRaisesHpMax &&
+      slotLevelUsed >= 1 &&
+      (caster.features ?? []).some((f) => f.id === 'disciple_of_life')
+    ) {
+      totalHeal += 2 + slotLevelUsed;
     }
     if (spec.flatBonusRaisesHpMax) {
       // SRD 5.2.1 *Aid*: aumenta PG máximos Y actuales (no es curación con tope).
@@ -2170,6 +3091,28 @@ export function resolveCastSpell(
       conds.add(targetConditionApplied);
       updatedCombatant.conditions = Array.from(conds);
       stateDelta.combat = nextCombat;
+    }
+  }
+
+  // Fiend Warlock Dark One's Blessing (Lv. 3): temp HP when dropping an enemy to 0 HP
+  if (
+    updatedCombatant &&
+    updatedCombatant.kind === 'enemy' &&
+    targetHpBefore !== undefined &&
+    targetHpBefore > 0 &&
+    targetHpAfter !== undefined &&
+    targetHpAfter <= 0 &&
+    (caster.features ?? []).some((f) => f.id === 'dark_ones_blessing')
+  ) {
+    const blessingTemp = Math.max(
+      1,
+      getAbilityModifier(caster.abilities.cha) + caster.level,
+    );
+    if (blessingTemp > caster.hp.temp) {
+      stateDelta.tempHpChanges = [
+        ...(stateDelta.tempHpChanges ?? []),
+        { actorId: caster.id, before: caster.hp.temp, after: blessingTemp },
+      ];
     }
   }
 

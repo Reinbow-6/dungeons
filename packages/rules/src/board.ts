@@ -3,6 +3,7 @@ import { applyDelta, type EventSource, type GameEvent } from './events.js';
 import { getConditionsEffects } from './modifiers.js';
 import type { ResolverContext } from './resolvers.js';
 import type {
+  AoeShape,
   BoardTileKind,
   CombatBoard,
   CombatState,
@@ -187,6 +188,14 @@ export function ensureCombatBoard(combat: CombatState): CombatState {
     ...(existingBoard?.tiles ? { tiles: { ...existingBoard.tiles } } : {}),
     ...(existingBoard?.enforceRange !== undefined
       ? { enforceRange: existingBoard.enforceRange }
+      : {}),
+    ...(existingBoard?.lastAoeOverlay
+      ? {
+          lastAoeOverlay: {
+            ...existingBoard.lastAoeOverlay,
+            cells: existingBoard.lastAoeOverlay.cells.map((c) => ({ ...c })),
+          },
+        }
       : {}),
   };
 
@@ -975,4 +984,120 @@ export function summarizeBoardForPrompt(
     lines.push(`- Referencias visuales de escena: ${tileNotes.join(', ')}`);
   }
   return lines.join('\n');
+}
+
+/**
+ * Computes all in-bounds grid cells covered by an SRD 5e AoE template on a
+ * Chebyshev grid (sphere, cube, cone, or line).
+ */
+export function computeAoeCells(
+  board: Pick<CombatBoard, 'cols' | 'rows'>,
+  spec: {
+    shape: AoeShape;
+    sizeFeet: number;
+    widthFeet?: number;
+    origin: GridPosition;
+    direction?: GridPosition;
+  },
+): GridPosition[] {
+  const { cols, rows } = board;
+  const cells: GridPosition[] = [];
+  const sizeSq = Math.max(0, Math.round(spec.sizeFeet / 5));
+
+  const pushIfInBounds = (x: number, y: number) => {
+    if (x >= 0 && y >= 0 && x < cols && y < rows) {
+      cells.push({ x, y });
+    }
+  };
+
+  if (spec.shape === 'sphere') {
+    for (let y = spec.origin.y - sizeSq; y <= spec.origin.y + sizeSq; y += 1) {
+      for (let x = spec.origin.x - sizeSq; x <= spec.origin.x + sizeSq; x += 1) {
+        if (measureGridDistance(spec.origin, { x, y }).squares <= sizeSq) {
+          pushIfInBounds(x, y);
+        }
+      }
+    }
+    return cells;
+  }
+
+  if (spec.shape === 'cube') {
+    const sideSq = Math.max(1, sizeSq);
+    const halfLow = Math.floor((sideSq - 1) / 2);
+    const startX = spec.origin.x - halfLow;
+    const startY = spec.origin.y - halfLow;
+    for (let dy = 0; dy < sideSq; dy += 1) {
+      for (let dx = 0; dx < sideSq; dx += 1) {
+        pushIfInBounds(startX + dx, startY + dy);
+      }
+    }
+    return cells;
+  }
+
+  // Cone & line require a direction vector (fallback to +x if omitted/equal)
+  const dirVecX = (spec.direction?.x ?? spec.origin.x + 1) - spec.origin.x;
+  const dirVecY = (spec.direction?.y ?? spec.origin.y) - spec.origin.y;
+  const rawLen = Math.hypot(dirVecX, dirVecY);
+  const ux = rawLen > 0 ? dirVecX / rawLen : 1;
+  const uy = rawLen > 0 ? dirVecY / rawLen : 0;
+
+  if (spec.shape === 'cone') {
+    // 90-degree cone: angle <= 45° (cos >= sqrt(2)/2 - epsilon), length <= sizeSq, excludes origin
+    const minCos = Math.SQRT1_2 - 1e-6;
+    for (let y = spec.origin.y - sizeSq; y <= spec.origin.y + sizeSq; y += 1) {
+      for (let x = spec.origin.x - sizeSq; x <= spec.origin.x + sizeSq; x += 1) {
+        if (x === spec.origin.x && y === spec.origin.y) continue;
+        const dx = x - spec.origin.x;
+        const dy = y - spec.origin.y;
+        const cheb = Math.max(Math.abs(dx), Math.abs(dy));
+        if (cheb > sizeSq) continue;
+        const len = Math.hypot(dx, dy);
+        if (len === 0) continue;
+        const dot = (dx * ux + dy * uy) / len;
+        if (dot >= minCos) {
+          pushIfInBounds(x, y);
+        }
+      }
+    }
+    return cells;
+  }
+
+  // line: projection along unit direction in (0, sizeSq], perpendicular distance <= halfWidth
+  const halfWidthSq = Math.max(0.5, (spec.widthFeet ?? 5) / 10);
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      if (x === spec.origin.x && y === spec.origin.y) continue;
+      const dx = x - spec.origin.x;
+      const dy = y - spec.origin.y;
+      const proj = dx * ux + dy * uy;
+      if (proj <= 0 || proj > sizeSq + 0.5) continue;
+      const perp = Math.abs(dx * -uy + dy * ux);
+      if (perp <= halfWidthSq) {
+        pushIfInBounds(x, y);
+      }
+    }
+  }
+  return cells;
+}
+
+/**
+ * Selects all undefeated combatants positioned inside `cells` (friendly fire
+ * included per SRD 5.2.1), optionally excluding the caster.
+ */
+export function selectCombatantsInAoe(
+  combat: CombatState,
+  cells: readonly GridPosition[],
+  options?: { excludeCasterId?: string },
+): Combatant[] {
+  const cellSet = new Set(cells.map((c) => `${c.x},${c.y}`));
+  return combat.combatants.filter((c) => {
+    if (c.defeated || !c.position) return false;
+    if (
+      options?.excludeCasterId &&
+      (c.id === options.excludeCasterId || c.actorId === options.excludeCasterId)
+    ) {
+      return false;
+    }
+    return cellSet.has(`${c.position.x},${c.position.y}`);
+  });
 }
