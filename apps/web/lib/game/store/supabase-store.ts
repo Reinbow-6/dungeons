@@ -515,6 +515,7 @@ export class SupabaseGameStore implements GameStore {
       await tx.insert(campaigns).values({
         id: campaignId,
         ownerGuestId: input.guestId,
+        ownerUserId: input.ownerUserId ?? null,
         title,
         adventureId: pack.id,
         ruleset,
@@ -671,6 +672,7 @@ export class SupabaseGameStore implements GameStore {
       .select({
         id: campaigns.id,
         ownerGuestId: campaigns.ownerGuestId,
+        ownerUserId: campaigns.ownerUserId,
         title: campaigns.title,
         adventureId: campaigns.adventureId,
         ruleset: campaigns.ruleset,
@@ -697,6 +699,13 @@ export class SupabaseGameStore implements GameStore {
       )
     )
     const ownerGuestIds = Array.from(new Set(rows.map((r) => r.ownerGuestId)))
+    const ownerUserIds = Array.from(
+      new Set(
+        rows
+          .map((r) => r.ownerUserId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      )
+    )
     const [snapshots, allMemberRows, customPackRows] = await Promise.all([
       db
         .select({
@@ -718,13 +727,19 @@ export class SupabaseGameStore implements GameStore {
         ? db
             .select({
               ownerGuestId: adventurePacks.ownerGuestId,
+              ownerUserId: adventurePacks.ownerUserId,
               slug: adventurePacks.slug,
               pack: adventurePacks.pack,
             })
             .from(adventurePacks)
             .where(
               and(
-                inArray(adventurePacks.ownerGuestId, ownerGuestIds),
+                ownerUserIds.length > 0
+                  ? or(
+                      inArray(adventurePacks.ownerGuestId, ownerGuestIds),
+                      inArray(adventurePacks.ownerUserId, ownerUserIds)
+                    )
+                  : inArray(adventurePacks.ownerGuestId, ownerGuestIds),
                 inArray(adventurePacks.slug, customSlugs)
               )
             )
@@ -743,8 +758,16 @@ export class SupabaseGameStore implements GameStore {
         roleByCampaign.set(m.campaignId, m.role)
       }
     }
+    // Los packs custom se buscan por la cookie de invitado original y, si rotó,
+    // por el usuario autenticado dueño de la campaña: de lo contrario caerían
+    // al pack built-in de Aguas Quietas y se mezclarían dos aventuras.
     const customPackByOwnerAndSlug = new Map(
       customPackRows.map((p) => [`${p.ownerGuestId}:${p.slug}`, p.pack])
+    )
+    const customPackByUserAndSlug = new Map(
+      customPackRows
+        .filter((p) => p.ownerUserId)
+        .map((p) => [`${p.ownerUserId}:${p.slug}`, p.pack])
     )
 
     return {
@@ -753,6 +776,9 @@ export class SupabaseGameStore implements GameStore {
         const pack =
           getBuiltinAdventurePack(c.adventureId) ??
           customPackByOwnerAndSlug.get(`${c.ownerGuestId}:${c.adventureId}`) ??
+          (c.ownerUserId
+            ? customPackByUserAndSlug.get(`${c.ownerUserId}:${c.adventureId}`)
+            : undefined) ??
           getFallbackAdventurePack()
         const sceneId = snap?.sceneId ?? pack.initialSceneId
         const scene = pack.scenes[sceneId]
@@ -1012,7 +1038,8 @@ export class SupabaseGameStore implements GameStore {
     const pack =
       (await this.getAdventurePack(
         campaign.adventureId,
-        campaign.ownerGuestId
+        campaign.ownerGuestId,
+        campaign.ownerUserId
       )) ?? getFallbackAdventurePack()
     const initialState = buildInitialFromRows({
       campaign,

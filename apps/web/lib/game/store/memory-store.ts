@@ -87,6 +87,7 @@ interface InMemorySavedCharacterRecord extends SavedCharacterItem {
 
 interface InMemoryCampaignRecord {
   ownerGuestId: string
+  ownerUserId: string | null
   members: RawMemberRow[]
   queue: RawQueueRow[]
   joinRequests: RoomJoinRequestRecord[]
@@ -336,6 +337,7 @@ export class InMemoryGameStore implements GameStore {
 
     const record: InMemoryCampaignRecord = {
       ownerGuestId: input.guestId,
+      ownerUserId: input.ownerUserId ?? null,
       members: [
         {
           id: randomUUID(),

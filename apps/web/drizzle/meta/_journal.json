@@ -85,6 +85,13 @@
       "when": 1797400000000,
       "tag": "0011_library_and_room_join_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797653800925,
+      "tag": "0012_campaign_owner_user_id",
+      "breakpoints": true
     }
   ]
 }

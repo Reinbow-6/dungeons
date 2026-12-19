@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { createRng, resolveCheck } from "@dungeons/rules";
+import { AGUAS_QUIETAS_PACK, createRng, resolveCheck } from "@dungeons/rules";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -444,5 +444,70 @@ describe.skipIf(!PG_URL)(
         }
       }
     }, 90_000);
+  },
+);
+
+describe.skipIf(!PG_URL)(
+  "Regresión: campaña con pack custom y cookie de invitado rotada",
+  () => {
+    afterAll(async () => {
+      await closeDbForTests();
+    });
+
+    it("loadCampaign y listCampaignsForGuest resuelven el pack por ownerUserId y no caen en Aguas Quietas", async () => {
+      const prevEnvUrl = process.env.DATABASE_URL;
+      process.env.DATABASE_URL = PG_URL!;
+
+      const store = new SupabaseGameStore();
+      const oldGuestId = randomUUID();
+      const newGuestId = randomUUID();
+      const ownerUserId = `user-${randomUUID()}`;
+      const slug = `reg-cookie-${randomUUID().slice(0, 8)}`;
+      let campaignId: string | null = null;
+
+      try {
+        const pack = {
+          ...AGUAS_QUIETAS_PACK,
+          id: slug,
+          titleEs: "Pack Regresión Cookie",
+        };
+        // El pack se sube con el usuario autenticado y una cookie vieja.
+        await store.upsertAdventurePack(oldGuestId, pack, ownerUserId);
+
+        // La campaña se crea con otra cookie pero el mismo usuario.
+        const created = await store.createCampaign({
+          guestId: newGuestId,
+          ownerUserId,
+          adventureId: slug,
+          presetId: "pc_kael",
+        });
+        campaignId = created.campaignId;
+        expect(created.adventureId).toBe(slug);
+
+        const loaded = await store.loadCampaign(created.campaignId, newGuestId);
+        expect(loaded?.adventurePack?.id).toBe(slug);
+        expect(loaded?.adventurePack?.titleEs).toBe("Pack Regresión Cookie");
+
+        const listed = await store.listCampaignsForGuest(newGuestId, {
+          limit: 10,
+        });
+        const item = listed.items.find(
+          (i) => i.campaignId === created.campaignId,
+        );
+        expect(item?.adventureId).toBe(slug);
+        expect(item?.sceneTitleEs).toBeTruthy();
+      } finally {
+        if (campaignId) {
+          await store.deleteCampaign(campaignId, newGuestId);
+        }
+        await store.deleteAdventurePack(slug, oldGuestId, ownerUserId);
+        await closeDbForTests();
+        if (prevEnvUrl === undefined) {
+          delete process.env.DATABASE_URL;
+        } else {
+          process.env.DATABASE_URL = prevEnvUrl;
+        }
+      }
+    }, 60_000);
   },
 );

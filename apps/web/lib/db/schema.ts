@@ -47,6 +47,7 @@ export const campaigns = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     ownerGuestId: text("owner_guest_id").notNull(),
+    ownerUserId: text("owner_user_id"),
     title: text("title").notNull(),
     adventureId: text("adventure_id").notNull().default("aguas-quietas"),
     ruleset: rulesetProfileEnum("ruleset").notNull().default("5e-lite"),
