@@ -536,6 +536,8 @@ export type ResolveSaveResult =
         | 'INCOHERENT_TOTAL';
       messageEs: string;
       expectedRange?: { min: number; max: number };
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 export function resolveSave(
@@ -798,6 +800,8 @@ export function resolveSave(
         code: 'IMPOSSIBLE_DIE',
         messageEs: `Se esperaban ${expectedDieCount} dado(s) para el modo "${effectiveMode}", pero se recibieron ${input.declared.dieResults.length}. Corregí la tirada.`,
         expectedRange: { min: 1, max: 20 },
+        expectedMode: effectiveMode,
+        expectedDieCount,
       };
     }
     for (const die of input.declared.dieResults) {
@@ -999,6 +1003,8 @@ export type DeclareCheckResult =
         | 'DC_REQUIRED';
       messageEs: string;
       expectedRange: { min: number; max: number };
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 function pickNaturalRoll(dieResults: readonly number[], mode: RollMode): number {
@@ -1129,6 +1135,8 @@ export function declareCheck(
       code: 'IMPOSSIBLE_DIE',
       messageEs: `Se esperaban ${expectedDieCount} dado(s) para el modo "${effectiveMode}", pero se recibieron ${input.dieResults.length}. Corregí la tirada.`,
       expectedRange: { min: 1, max: 20 },
+      expectedMode: effectiveMode,
+      expectedDieCount,
     };
   }
 
@@ -1309,6 +1317,8 @@ export type ResolveInvestigateResult =
         | 'DC_REQUIRED';
       messageEs: string;
       expectedRange?: { min: number; max: number };
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 export function resolveInvestigate(
@@ -1434,6 +1444,12 @@ export function resolveInvestigate(
         code: declResult.code,
         messageEs: declResult.messageEs,
         expectedRange: declResult.expectedRange,
+        ...(declResult.expectedMode !== undefined
+          ? { expectedMode: declResult.expectedMode }
+          : {}),
+        ...(declResult.expectedDieCount !== undefined
+          ? { expectedDieCount: declResult.expectedDieCount }
+          : {}),
       };
     }
 

@@ -476,3 +476,87 @@ export function selectMentionActivatedMemories<T extends FilterableMemoryFact>(
 
   return [...pinned, ...triggered].slice(0, maxTotal);
 }
+
+// ---------- 6. Deterministic Micro-Director (anti-spam & fail-forward) ----------
+
+export interface PacingMetrics {
+  eventsSinceLastTransition: number;
+  checksInCurrentScene: number;
+  recentChecksCount: number;
+  repeatedSkill: string | null;
+  allSceneCluesDiscovered: boolean;
+  directiveEs: string | null;
+}
+
+/**
+ * Pure heuristic director inspired by FSM + Director AI-DM architectures.
+ * Detects exhausted clue scenes, repeated checks on the same skill, and stalled
+ * exploration loops so Pass 1 stops spamming dice and Pass 2 fails forward.
+ */
+export function computePacingMetrics(
+  state: GameState,
+  events: readonly GameEvent[],
+): PacingMetrics {
+  const currentScene = state.scenes[state.sceneId];
+  const unlockedSet = new Set(state.unlockedClues[state.sceneId] ?? []);
+  const allSceneCluesDiscovered =
+    Boolean(currentScene && currentScene.clues.length > 0) &&
+    currentScene!.clues.every((c) => unlockedSet.has(c.id));
+
+  const active = events.filter(
+    (e) => e.revertedByEventId === null && e.type !== 'ROLLBACK',
+  );
+
+  let eventsSinceLastTransition = 0;
+  let checksInCurrentScene = 0;
+  const sceneSkills: string[] = [];
+
+  for (let i = active.length - 1; i >= 0; i -= 1) {
+    const ev = active[i]!;
+    if (ev.type === 'SCENE_TRANSITION') break;
+    eventsSinceLastTransition += 1;
+    if (ev.type === 'CHECK_RESOLVED' || ev.type === 'CLUES_UNLOCKED') {
+      checksInCurrentScene += 1;
+      const skill =
+        typeof (ev.payload as { skill?: unknown } | null)?.skill === 'string'
+          ? ((ev.payload as { skill: string }).skill)
+          : null;
+      if (skill) sceneSkills.push(skill);
+    }
+  }
+
+  let recentChecksCount = 0;
+  for (const ev of active.slice(-4)) {
+    if (ev.type === 'CHECK_RESOLVED' || ev.type === 'CLUES_UNLOCKED') {
+      recentChecksCount += 1;
+    }
+  }
+
+  const repeatedSkill =
+    sceneSkills.length >= 2 && sceneSkills[0] === sceneSkills[1]
+      ? sceneSkills[0]!
+      : null;
+
+  let directiveEs: string | null = null;
+  if (!state.combat?.active) {
+    if (allSceneCluesDiscovered && checksInCurrentScene >= 2) {
+      directiveEs =
+        'PISTAS COMPLETAS en esta escena: NO pidas más tiradas de investigar/percepción. Resolvé sin dados (OK) y orientá al grupo hacia las salidas válidas o un evento nuevo.';
+    } else if (repeatedSkill) {
+      directiveEs = `Ya se tiró "${repeatedSkill}" dos veces seguidas sin cambiar de escena: aplicá FAIL FORWARD (resolvé el obstáculo con éxito parcial o complicación, prohibido pedir la misma tirada otra vez).`;
+    } else if (checksInCurrentScene >= 4 || eventsSinceLastTransition >= 6) {
+      directiveEs =
+        'La escena lleva demasiadas tiradas/eventos sin avanzar: aplicá FAIL FORWARD y empujá la acción hacia una salida permitida o consecuencia inmediata.';
+    }
+  }
+
+  return {
+    eventsSinceLastTransition,
+    checksInCurrentScene,
+    recentChecksCount,
+    repeatedSkill,
+    allSceneCluesDiscovered,
+    directiveEs,
+  };
+}
+

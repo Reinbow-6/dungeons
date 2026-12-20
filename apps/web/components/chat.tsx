@@ -1805,9 +1805,21 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           const data = (await res.json()) as {
             ok?: boolean
             result?: typeof output
+            stateVersion?: number
           }
           if (data.ok && data.result) {
             output = data.result
+          }
+          if (typeof data.stateVersion === "number") {
+            const nextVer = data.stateVersion
+            setRoomState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    stateVersion: Math.max(prev.stateVersion, nextVer),
+                  }
+                : prev
+            )
           }
         } catch {
           // Close locally even if network fails so the player is never deadlocked
@@ -2411,9 +2423,12 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                           idx === firstAssistantIndex &&
                           currentScene
                         ) {
+                          const startSceneTitle =
+                            activePack.scenes[activePack.initialSceneId]
+                              ?.titleEs ?? currentScene.titleEs
                           sceneHeader = {
                             microLabel: `${activePack.titleEs.toUpperCase()} · ${settings.showDevEventLog ? (gameState?.ruleset.toUpperCase() ?? "5E-FULL") : "INICIO"}`,
-                            title: currentScene.titleEs,
+                            title: startSceneTitle,
                           }
                         }
                       }
@@ -2628,6 +2643,8 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                             actorId={pendingDeclareCheck.input.actorId}
                             actor={pendingDeclareActor}
                             actorName={pendingDeclareActor?.name}
+                            ruleset={gameState?.ruleset}
+                            inCombat={Boolean(gameState?.combat?.active)}
                             playerName={
                               getActorOwnerMember(
                                 roomState,

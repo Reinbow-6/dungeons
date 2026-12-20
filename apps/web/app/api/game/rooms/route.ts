@@ -138,6 +138,21 @@ export async function POST(req: Request) {
     let room = null;
     if (parsed.data.action === "open") {
       room = await store.openRoom(loaded.campaignId, guest.guestId);
+      if (room) {
+        const expectedRollMode = Object.values(loaded.state.characters).some(
+          (c) => c.rollAuthority === "player-declared",
+        )
+          ? "hybrid"
+          : "digital";
+        if (room.settings?.rollMode !== expectedRollMode) {
+          const syncedRoom = await store.setRoomSettings(
+            loaded.campaignId,
+            guest.guestId,
+            { rollMode: expectedRollMode },
+          );
+          if (syncedRoom) room = syncedRoom;
+        }
+      }
     } else if (parsed.data.action === "regenerate") {
       room = await store.regenerateRoomCode(loaded.campaignId, guest.guestId);
     } else if (parsed.data.action === "close") {

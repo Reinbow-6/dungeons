@@ -30,21 +30,27 @@ function slugifyAttackId(nameEs: string): string {
  * into integer feet, defaulting to 30 ft when unrecognized.
  */
 export function parseSpeedFeet(speedTextEs: string): number {
-  const meterMatch = /\b(\d+(?:[.,]\d+)?)\s*m\b/i.exec(speedTextEs);
-  if (meterMatch) {
+  let maxFeet = -1;
+  const meterRegex = /\b(\d+(?:[.,]\d+)?)\s*m\b/gi;
+  let meterMatch: RegExpExecArray | null;
+  while ((meterMatch = meterRegex.exec(speedTextEs)) !== null) {
     const meters = Number(meterMatch[1]!.replace(",", "."));
     if (Number.isFinite(meters) && meters >= 0) {
-      return Math.round(meters / 1.5) * 5;
+      maxFeet = Math.max(maxFeet, Math.round(meters / 1.5) * 5);
     }
   }
-  const feetMatch = /\b(\d+)\s*(?:ft|pies)\b/i.exec(speedTextEs);
-  if (feetMatch) {
+  if (maxFeet >= 0) {
+    return maxFeet;
+  }
+  const feetRegex = /\b(\d+)\s*(?:ft|pies)\b/gi;
+  let feetMatch: RegExpExecArray | null;
+  while ((feetMatch = feetRegex.exec(speedTextEs)) !== null) {
     const feet = Number(feetMatch[1]);
     if (Number.isFinite(feet) && feet >= 0) {
-      return Math.trunc(feet);
+      maxFeet = Math.max(maxFeet, Math.trunc(feet));
     }
   }
-  return 30;
+  return maxFeet >= 0 ? maxFeet : 30;
 }
 
 /**

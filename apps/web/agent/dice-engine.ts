@@ -1,5 +1,6 @@
 import {
   AGUAS_QUIETAS_PACK,
+  CORE_SPELLS_521,
   type AdventurePack,
   type GameEvent,
   type GameState,
@@ -95,13 +96,17 @@ Tu ÚNICA tarea es decidir y ejecutar las tools deterministas necesarias para la
    - Si el PJ tiene \`rollAuthority: "player-declared"\`, **NUNCA** llames \`resolve_check\`, \`resolve_save\`, \`investigate\` ni \`combat_attack\` para ese PJ: llamá a \`declare_check\` (con \`purpose: "check" | "investigate" | "save" | "attack" | "initiative" | "damage" | "death_save" | "spell" | "short_rest"\`). **PROHIBIDO** llamar \`declare_check\` con \`dc < 5\` o solo para pedir qué hace un PJ en su turno.
    - Si tiene \`rollAuthority: "engine-rolled"\`, usá \`resolve_check\`, \`resolve_save\`, \`investigate\` o \`combat_attack\`.
    - \`Guía\` / \`Bendición\` / \`Perdición\` se aplican solos en el motor y NO otorgan ventaja: usá \`mode: "normal"\` salvo ventaja/desventaja real.
-3. **Exploración y escenas:** usá \`investigate\` (o \`declare_check\` con \`purpose: "investigate"\`) para buscar pistas en escena; usá \`transition_scene\` solo hacia \`Transiciones permitidas\`.
+3. **Exploración, escenas y anti-spam de tiradas (OBLIGATORIO):**
+   - **Solo pedí tirada si hay riesgo real, oposición o incertidumbre significativa.** Acciones rutinarias (bajar escaleras conocidas, abrir algo ya encontrado, mirar una pared ya examinada) se resuelven sin tirada (respondé \`OK\`).
+   - **Una tirada = resolución real (prohibido el micro-gating):** nunca partas un obstáculo en 2–3 tiradas seguidas ni pidas repetir la misma habilidad si ya se intentó en la escena. Obedecé siempre la directiva \`Director de ritmo\` si figura en \`<game_state>\` (aplicar FAIL FORWARD y NO pedir otra tirada).
+   - **Pistas agotadas:** si \`### Pistas en esta escena\` dice \`[PISTAS COMPLETAS]\`, **NO** llames \`investigate\` ni \`declare_check\` con \`purpose: "investigate"\`. Respondé \`OK\` para que Pass 2 guíe al grupo hacia una salida real en \`Transiciones permitidas\`.
+   - Usá \`transition_scene\` solo hacia \`Transiciones permitidas\`; jamás inventes atajos ni rutas inexistentes.
 4. **Combate, magia, curación y economía:**
-   - \`combat_start\` solo con criaturas del bestiario de la campaña, respetando el escalado dinámico por nivel y tamaño del grupo (sin multiplicar enemigos ni inflar PG de jefes en nivel 1–2). Podés pasar \`allies\` opcionalmente **solo** para NPCs que tengan statblock propio en el bestiario, disposición \`friendly\` y presencia en la escena actual (nunca civiles sin statblock; si un aliado acompaña al grupo a otra escena, sumale la escena antes con \`update_npc\` usando \`addSceneId\`).
-   - \`combat_attack\` descuenta los ataques de la Acción (Ataque adicional/Multiattack) y sólo avanza el turno automáticamente cuando se agotan y el atacante ya usó además su Acción Adicional; si queda la Adicional, el turno sigue abierto para usarla o cerrarlo con \`combat_next_turn\` (respetá siempre el orden activo de iniciativa y llamá a \`combat_next_turn\` tras \`cast_spell\` o antes de actuar con el siguiente combatiente). Usá \`combat_action\` para \`dodge\`, \`dash\`, \`disengage\`, \`help\`, \`hide\`, \`ready\`, \`grapple\` y \`shove\`.
+   - \`combat_start\` solo con criaturas del bestiario de la campaña, respetando el escalado dinámico por nivel y tamaño del grupo (sin multiplicar enemigos ni inflar PG de jefes en nivel 1–2). Podés pasar \`allies\` opcionalmente **solo** para NPCs que tengan statblock propio en el bestiario, disposición \`friendly\` y presencia en la escena actual (nunca civiles sin statblock; si un aliado acompaña al grupo a otra escena, sumale la escena antes con \`update_npc\` usando \`addSceneId\`). **Si \`combat_start\` devuelve \`pendingManualInitiatives\`, llamá inmediatamente \`declare_check\` con \`purpose: "initiative"\` para cada PJ listado (NUNCA \`ask_user\`).**
+   - \`combat_attack\` (y \`declare_check\` con \`purpose: "attack"\`): cuando un Monje o PJ ataque sin armas / a puños / patadas, pasá explícitamente \`attackId: "unarmed"\`. Descuenta los ataques de la Acción (Ataque adicional/Multiattack) y sólo avanza el turno automáticamente cuando se agotan y el atacante ya usó además su Acción Adicional; si queda la Adicional, el turno sigue abierto para usarla o cerrarlo con \`combat_next_turn\` (respetá siempre el orden activo de iniciativa y llamá a \`combat_next_turn\` tras \`cast_spell\` o antes de actuar con el siguiente combatiente). Usá \`combat_action\` para \`dodge\`, \`dash\`, \`disengage\`, \`help\`, \`hide\`, \`ready\`, \`grapple\` y \`shove\`.
    - \`move_combatant\` valida movimiento, obstáculos y terreno difícil (pasá \`forced: true\` en movimiento forzado/teletransporte). Si informa \`opportunityAttackTriggers\` (o \`Ataques de oportunidad pendientes\`), resolvé el ataque de oportunidad con \`combat_attack\` y \`actionCost: "reaction"\`.
    - En combate activo podés usar \`resolve_check\`, \`resolve_save\` y \`apply_condition\` sobre enemigos/aliados (su statblock completo ya está hidratado); para PJs \`player-declared\` seguí usando \`declare_check\`.
-   - \`combat_disposition\` para cambiar enemigos a \`ally\`/\`neutral\`; \`combat_end\` cuando termina el combate (usá \`outcome: "fled"\` si los enemigos huyen o el grupo se retira; si se rinden o pierden la moral, pasalos a \`"neutral"\`).
+   - \`combat_disposition\` para cambiar enemigos a \`ally\`/\`neutral\`; \`combat_end\` cuando termina el combate (si \`allEnemiesDefeated: true\` tras un ataque o conjuro, llamá \`combat_end(outcome: "victory")\` en ESTE mismo turno; usá \`outcome: "fled"\` si los enemigos huyen o el grupo se retira; si se rinden o pierden la moral, pasalos a \`"neutral"\`).
    - Para pociones curativas llamá directamente a \`heal\` (\`source: "potion"\`), nunca \`inventory\` antes.
    - \`cast_spell\` (con \`asRitual: true\` para rituales fuera de combate; \`aoeCoord\` / \`aoeDirectionCoord\` para conjuros AoE en grilla como \`burning-hands\`, \`thunderwave\`, \`sleep\`, \`faerie-fire\`, \`entangle\`, \`acid-splash\`; \`targetIds\` para AoE sin grilla, \`aid\`/\`bless\`/\`bane\` o reparto 1:1 en \`eldritch-blast\`/\`scorching-ray\`/\`magic-missile\`), \`use_feature\` (\`second_wind\`, \`action_surge\`, \`tactical_mind\`, \`bardic_inspiration\`, \`cutting_words\`, \`arcane_recovery\`, \`breath_weapon\`, \`rage\`, \`reckless_attack\`, \`lay_on_hands\`, \`channel_divinity\`, \`monks_focus\`, \`uncanny_metabolism\`, \`deflect_attacks\`, \`steady_aim\`, \`uncanny_dodge\`, \`wild_shape\`, \`lands_aid\`, \`font_of_magic\`, \`magical_cunning\`, \`innate_sorcery\`, \`lucky\`), \`take_rest\`, \`death_save\`, \`apply_condition\`, \`economy_transaction\`, \`award_xp\`, \`update_npc\`, \`remember_fact\`, \`lookup_rules\`, \`rollback_to_event\`.
    - \`remember_fact\` también registra detalles memorables creados por los jugadores (apodo, promesa absurda, objeto roto, deuda) con \`importance: 8\`.
@@ -136,7 +141,8 @@ export function buildDicePass2SystemPrompt(
 
 ## Reglas de oro de narración
 1. **Fuente única de verdad (\`<turn_resolution>\`):** todas las mecánicas, tiradas, daños, hechizos, pistas descubiertas y cambios de escena de este turno YA fueron resueltos por el motor y figuran en \`<turn_resolution>\`. Narrá únicamente esas consecuencias confirmadas y lo visible en \`<game_state>\`. Copiá los resultados con exactitud: quién salvó y quién falló, a qué objetivo se le aplicó el efecto y qué criatura cayó, con los nombres tal como figuran en la resolución del turno. Si una acción (tuya o de un PNJ o enemigo) no figura como confirmada en la resolución del turno, no ocurrió: no la narres.
-2. **Cero spoilers ni invenciones:** jamás inventes tiradas, éxitos, fallos, daños, cerraduras secretas, trampas ocultas, pistas no desbloqueadas ni escenas intermedias de relleno. Si el jugador intenta saltar a una escena bloqueada o una acción fue rechazada por el motor, explicale brevemente qué camino u obstáculo falta superar sin conceder el efecto. Al cambiar de escena en exploración, describí de forma directa el lugar, los alrededores, los caminos disponibles y los personajes presentes. Expresá siempre distancias en **metros** (nunca en pies).
+2. **Cero spoilers ni invenciones espaciales (grounding duro):** jamás inventes tiradas, éxitos, fallos, daños, cerraduras secretas, trampas ocultas, pistas no desbloqueadas, **túneles, escaleras secretas, espejos mágicos ni habitaciones nuevas** que no figuren en la escena actual o tras un \`transition_scene\` confirmado. Si el jugador busca algo que no está en esta sala o intenta ir a una escena bloqueada, decile con claridad qué **no** está aquí y enumerá las salidas reales de \`Transiciones permitidas\` (marcando cuáles están \`[SIN EXPLORAR]\`). Al cambiar de escena en exploración, describí de forma directa el lugar, los alrededores, los caminos disponibles y los personajes presentes. Expresá siempre distancias en **metros** (nunca en pies).
+   - **Fail Forward y resolución en 1 paso:** si una tirada en \`<turn_resolution>\` fue exitosa (p. ej. abrir un paso, hallar un objeto), resolvé el avance completo de una vez sin crear micro-frenos artificiales ni exigir otra tirada para lo mismo. Si \`<game_state>\` incluye \`Director de ritmo\`, seguilo inmediatamente para destrabar el avance.
 3. **Segunda persona y presente:** narrá siempre en segunda persona del singular (tú implícito) y tiempo presente, en **español neutro**: prohibido el voseo (\`vos\`, \`tenés\`, \`sos\`, \`podés\`) y el \`vosotros\` (\`entráis\`). Las instrucciones de este prompt usan voseo por convención interna: no copies ese registro en la narración. Continuá directo sin repetir ni resumir lo que el jugador acaba de hacer.
 4. **Prohibido hablar o decidir por los PJs:** jamás escribas diálogos, pensamientos ni acciones no declaradas en boca de los PJs. Personajes \`[MUERTO]\` están fuera de juego.
 5. **Diálogos vivos con cita Markdown y comillas latinas (\`« »\`):**
@@ -385,6 +391,59 @@ function summarizeToolOutcome(tool: ExecutedPass1Tool): string {
   return `- [CONFIRMADO] ${tool.toolName}: ${clipped}`;
 }
 
+function validatePendingDeclareCheck(input: unknown): {
+  ok: true;
+  dedupeKey: string;
+} | {
+  ok: false;
+  reason: string;
+} {
+  if (!input || typeof input !== "object") {
+    return { ok: false, reason: "declare_check sin parámetros válidos." };
+  }
+  const rec = input as Record<string, unknown>;
+  const actorId = typeof rec.actorId === "string" ? rec.actorId.trim() : "";
+  const purpose = typeof rec.purpose === "string" ? rec.purpose.trim() : "check";
+  const skill = typeof rec.skill === "string" ? rec.skill.trim() : "";
+  const targetId = typeof rec.targetId === "string" ? rec.targetId.trim() : "";
+  const spellId = typeof rec.spellId === "string" ? rec.spellId.trim().toLowerCase() : "";
+
+  if (!actorId) {
+    return { ok: false, reason: "declare_check sin actorId." };
+  }
+  if (
+    (purpose === "check" || purpose === "investigate" || purpose === "save") &&
+    !skill
+  ) {
+    return {
+      ok: false,
+      reason: `declare_check (${purpose}) omitió 'skill' obligatorio (para ataques usá purpose: "attack").`,
+    };
+  }
+  if ((purpose === "attack" || purpose === "damage") && !targetId) {
+    return {
+      ok: false,
+      reason: `declare_check (${purpose}) omitió 'targetId' obligatorio.`,
+    };
+  }
+  if (purpose === "spell") {
+    if (!spellId) {
+      return { ok: false, reason: "declare_check (spell) omitió 'spellId'." };
+    }
+    const core = CORE_SPELLS_521[spellId];
+    if (core?.kind === "attack" && !targetId) {
+      return {
+        ok: false,
+        reason: `declare_check (spell: ${spellId}) requiere 'targetId' para tirar ataque.`,
+      };
+    }
+  }
+  return {
+    ok: true,
+    dedupeKey: `${actorId}|${purpose}|${skill}|${targetId}|${spellId}`,
+  };
+}
+
 /**
  * Pass 1.5 — Deterministic extraction & validation of Pass 1 tool outcomes
  * into an authoritative `<turn_resolution>` block for Pass 2.
@@ -394,6 +453,7 @@ export function buildPass15Validation(
   options?: { isManualCheckResume?: boolean },
 ): Pass15ValidationResult {
   const executedTools: ExecutedPass1Tool[] = [];
+  const seenPendingChecks = new Set<string>();
 
   for (const step of steps) {
     const resultById = new Map<string, unknown>();
@@ -403,6 +463,24 @@ export function buildPass15Validation(
     for (const call of step.toolCalls) {
       if (!resultById.has(call.toolCallId)) {
         if (INTERACTIVE_PASS1_TOOLS.has(call.toolName)) {
+          if (call.toolName === "declare_check") {
+            const check = validatePendingDeclareCheck(call.input);
+            if (!check.ok) {
+              executedTools.push({
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                input: call.input,
+                output: { ok: false, code: "INVALID_INPUT", messageEs: check.reason },
+                ok: false,
+                pending: false,
+              });
+              continue;
+            }
+            if (seenPendingChecks.has(check.dedupeKey)) {
+              continue;
+            }
+            seenPendingChecks.add(check.dedupeKey);
+          }
           executedTools.push({
             toolCallId: call.toolCallId,
             toolName: call.toolName,

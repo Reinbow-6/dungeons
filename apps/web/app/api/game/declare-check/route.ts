@@ -307,8 +307,23 @@ export async function POST(req: Request) {
         { fallbackTextIfEmpty },
       );
 
+      let stateVersion: number | undefined;
+      try {
+        const sync = await store.getRoomSyncState(
+          loaded.campaignId,
+          guest.guestId,
+        );
+        stateVersion = sync?.stateVersion;
+      } catch {
+        // Non-fatal: client falls back to normal room sync
+      }
+
       return Response.json(
-        { ok: true, result: cancelledPayload },
+        {
+          ok: true,
+          result: cancelledPayload,
+          ...(stateVersion !== undefined ? { stateVersion } : {}),
+        },
         { status: 200, headers },
       );
     } catch (err) {
@@ -997,7 +1012,27 @@ export async function POST(req: Request) {
           ? { healingApplied: spellRes.healingApplied }
           : {}),
         targetHpAfter: spellRes.targetHpAfter,
-        messageEs: spellRes.summaryEs,
+        ...(spellRes.nextState.combat?.active
+          ? (() => {
+              const allEnemiesDown = spellRes.nextState.combat.combatants
+                .filter((c) => c.kind === "enemy")
+                .every((c) => c.defeated || c.hp.current <= 0);
+              return allEnemiesDown
+                ? {
+                    allEnemiesDefeated: true,
+                    allEnemiesDefeatedHintEs:
+                      "Todos los enemigos han caído: llamá inmediatamente a combat_end(outcome: \"victory\") en este turno.",
+                  }
+                : {};
+            })()
+          : {}),
+        messageEs:
+          spellRes.nextState.combat?.active &&
+          spellRes.nextState.combat.combatants
+            .filter((c) => c.kind === "enemy")
+            .every((c) => c.defeated || c.hp.current <= 0)
+            ? `${spellRes.summaryEs} · Todos los enemigos han caído: llamá a combat_end(outcome: "victory").`
+            : spellRes.summaryEs,
       };
       return finishDeclaredResponse({
         store,
@@ -1062,6 +1097,12 @@ export async function POST(req: Request) {
             ok: false,
             code: atkRes.code,
             messageEs: atkRes.messageEs,
+            ...(atkRes.expectedMode !== undefined
+              ? { expectedMode: atkRes.expectedMode }
+              : {}),
+            ...(atkRes.expectedDieCount !== undefined
+              ? { expectedDieCount: atkRes.expectedDieCount }
+              : {}),
           },
           { status: 422 },
         );
@@ -1186,6 +1227,13 @@ export async function POST(req: Request) {
           : {}),
         targetHpAfter: atkRes.targetHpAfter,
         targetDefeated: atkRes.targetDefeated,
+        ...(atkRes.allEnemiesDefeated
+          ? {
+              allEnemiesDefeated: true,
+              allEnemiesDefeatedHintEs:
+                "Todos los enemigos han caído: llamá inmediatamente a combat_end(outcome: \"victory\") en este turno.",
+            }
+          : {}),
         ...(nextActiveCombatantName ? { nextActiveCombatantName } : {}),
       };
       return finishDeclaredResponse({
@@ -1243,6 +1291,12 @@ export async function POST(req: Request) {
             code: saveRes.code,
             messageEs: saveRes.messageEs,
             expectedRange: saveRes.expectedRange,
+            ...(saveRes.expectedMode !== undefined
+              ? { expectedMode: saveRes.expectedMode }
+              : {}),
+            ...(saveRes.expectedDieCount !== undefined
+              ? { expectedDieCount: saveRes.expectedDieCount }
+              : {}),
           },
           { status: 422 },
         );
@@ -1325,6 +1379,12 @@ export async function POST(req: Request) {
             code: invRes.code,
             messageEs: invRes.messageEs,
             expectedRange: invRes.expectedRange,
+            ...(invRes.expectedMode !== undefined
+              ? { expectedMode: invRes.expectedMode }
+              : {}),
+            ...(invRes.expectedDieCount !== undefined
+              ? { expectedDieCount: invRes.expectedDieCount }
+              : {}),
           },
           { status: 422 },
         );
@@ -1443,6 +1503,12 @@ export async function POST(req: Request) {
           messageEs: result.messageEs,
           ...("expectedRange" in result && result.expectedRange !== undefined
             ? { expectedRange: result.expectedRange }
+            : {}),
+          ...("expectedMode" in result && result.expectedMode !== undefined
+            ? { expectedMode: result.expectedMode }
+            : {}),
+          ...("expectedDieCount" in result && result.expectedDieCount !== undefined
+            ? { expectedDieCount: result.expectedDieCount }
             : {}),
         },
         { status: 422 },

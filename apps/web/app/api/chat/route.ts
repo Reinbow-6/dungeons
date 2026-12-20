@@ -684,25 +684,12 @@ export async function POST(req: Request) {
         );
       }
 
-      if (currentState.combat?.active) {
-        const actorForPerm =
-          requestedActiveActorId ?? loaded.room.myActorId ?? undefined;
-        const perm = canActInCombat(currentState, loaded.room, actorForPerm, {
-          allowHostOverride: hostOverride,
-        });
-        if (!perm.allowed) {
-          return jsonWithGuestCookie(
-            {
-              error:
-                perm.messageEs ??
-                "No tenés permiso para actuar con este personaje en este turno.",
-              code: perm.code ?? "ACTOR_NOT_OWNED",
-            },
-            403,
-            guest.setCookieHeader,
-          );
-        }
-      }
+      // Las continuaciones (continueNarration o mensajes assistant con el output
+      // verificado de declare_check/ask_user) no traen una acción nueva del jugador:
+      // el estado autoritativo se relee de la DB y las tools ya se validaron server-side.
+      // Tampoco bloqueamos por turno de combate aquí: tras resolver la última tirada de
+      // Iniciativa manual, el turno activo suele pasar a otro PJ y el auto-resume del
+      // resultado recién validado devolvía 403.
     } else if (lastIncoming?.role === "user") {
       if (loaded.room.paused) {
         return jsonWithGuestCookie(
@@ -780,28 +767,9 @@ export async function POST(req: Request) {
         );
       }
 
-      if (
-        currentState.combat?.active ||
-        (!isCampaignHost(loaded.room) && requestedActiveActorId)
-      ) {
-        const actorForPerm =
-          requestedActiveActorId ?? loaded.room.myActorId ?? undefined;
-        const perm = canActInCombat(currentState, loaded.room, actorForPerm, {
-          allowHostOverride: hostOverride,
-        });
-        if (!perm.allowed) {
-          return jsonWithGuestCookie(
-            {
-              error:
-                perm.messageEs ??
-                "No tenés permiso para actuar con este personaje en este turno.",
-              code: perm.code ?? "ACTOR_NOT_OWNED",
-            },
-            403,
-            guest.setCookieHeader,
-          );
-        }
-      }
+      // Continuación de una tirada física/pregunta ya validada server-side: no se
+      // bloquea por `canActInCombat` porque el turno activo pudo cambiar al resolverse
+      // Iniciativa o el último ataque del turno.
     }
 
     const lock = await store.acquireTurnLock(
@@ -1237,10 +1205,26 @@ export async function POST(req: Request) {
                 "<turn_resolution>\n- [CONTINUACIÓN] El jugador pidió continuar la narración de la escena sin nueva acción mecánica.\n</turn_resolution>",
             };
           } else {
+            // Working Context trimming for Pass 1 (Mechanics Arbiter): keep only the
+            // most recent user-aligned slice (max ~8 messages) so referee latency & token
+            // cost stay bounded even in multi-hour sessions.
+            const maxPass1Messages = 8;
+            let pass1Start = Math.max(0, modelMessages.length - maxPass1Messages);
+            if (pass1Start > 0) {
+              const alignedUserIdx = modelMessages.findIndex(
+                (m, idx) => idx >= pass1Start && idx < modelMessages.length - 1 && m.role === "user",
+              );
+              if (alignedUserIdx >= pass1Start) {
+                pass1Start = alignedUserIdx;
+              }
+            }
+            const pass1Messages =
+              pass1Start > 0 ? modelMessages.slice(pass1Start) : modelMessages;
+
             const pass1Result = await generateText({
               model: diceModels.pass1.model,
               system: dicePass1EffectiveSystem,
-              messages: modelMessages,
+              messages: pass1Messages,
               tools: dicePass1AllTools,
               // Las tools commitean eventos con expectedSeq optimista: si el SDK las
               // ejecuta en paralelo dentro del mismo step (use_feature + cast_spell,

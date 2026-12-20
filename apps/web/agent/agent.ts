@@ -4,6 +4,7 @@ import {
   AGUAS_QUIETAS_PACK,
   canCharacterLevelUp,
   computeMacroStoryArc,
+  computePacingMetrics,
   computeTensionMeter,
   deriveTurnContext,
   getAdventureProgress,
@@ -186,25 +187,41 @@ export function buildDmDynamicTurnContext(
   const unlockedIds = state.unlockedClues[state.sceneId] ?? [];
   const unlockedSet = new Set(unlockedIds);
 
+  const visitedSceneIds = new Set<string>([state.sceneId]);
+  for (const ev of events) {
+    if (ev.revertedByEventId !== null || ev.type !== "SCENE_TRANSITION") continue;
+    const payload = ev.payload as { fromSceneId?: unknown; toSceneId?: unknown } | null;
+    if (typeof payload?.fromSceneId === "string") visitedSceneIds.add(payload.fromSceneId);
+    if (typeof payload?.toSceneId === "string") visitedSceneIds.add(payload.toSceneId);
+  }
+
   const allowedTransitionsText =
     currentScene && currentScene.allowedTransitions.length > 0
       ? currentScene.allowedTransitions
           .map((id) => {
             const target = state.scenes[id];
-            return `- \`${id}\`: ${target?.titleEs ?? id}`;
+            const visitedTag = visitedSceneIds.has(id)
+              ? " [YA VISITADA]"
+              : " [SIN EXPLORAR]";
+            return `- \`${id}\`: ${target?.titleEs ?? id}${visitedTag}`;
           })
           .join("\n")
       : "- (Sin transiciones salientes: fin de acto)";
 
+  const pacing = computePacingMetrics(state, events);
+  const cluesHeaderNote = pacing.allSceneCluesDiscovered
+    ? "\n- **[PISTAS COMPLETAS EN ESTA ESCENA — NO PEDIR MÁS INVESTIGATE/PERCEPCIÓN]**"
+    : "";
+
   const cluesText =
     currentScene && currentScene.clues.length > 0
-      ? currentScene.clues
+      ? `${currentScene.clues
           .map((clue) =>
             unlockedSet.has(clue.id)
               ? `- [DESBLOQUEADA CD ${clue.dc}] ${clue.titleEs}: ${clue.descriptionEs}`
               : `- [OCULTA CD ${clue.dc}]`,
           )
-          .join("\n")
+          .join("\n")}${cluesHeaderNote}`
       : "- Ninguna en esta escena.";
 
   const charactersText = Object.values(state.characters)
@@ -357,6 +374,12 @@ export function buildDmDynamicTurnContext(
   const activeCombat = state.combat?.active ? state.combat : null;
   const combatText = activeCombat
     ? (() => {
+        const hasManualPc = Object.values(state.characters).some(
+          (ch) => ch.rollAuthority === "player-declared",
+        );
+        const manualNpcRuleNote = hasManualPc
+          ? " | Para PJs `player-declared` usá SIEMPRE `declare_check`; `resolve_check`/`resolve_save` son SOLO para IDs de enemigos/aliados."
+          : "";
         const currentTurn = activeCombat.combatants[activeCombat.turnIndex];
         const rows = activeCombat.combatants
           .map((c, idx) => {
@@ -466,7 +489,7 @@ export function buildDmDynamicTurnContext(
         const boardSummary = summarizeBoardForPrompt(activeCombat);
         return `\n### Combate activo (Ronda ${activeCombat.round})
 - **Turno actual:** ${currentTurn ? `${sanitizeUntrustedText(currentTurn.name, 80)} (\`${currentTurn.id}\`)${npcTurnHint}` : "ninguno"}${econLine}${pendingOaLine}
-- **Regla de ritmo y táctica:** narrá este turno en **1 a 2 oraciones breves**; los enemigos priorizan PJs de pie y amenazantes antes que PJs inconscientes a 0 PG (salvo crueldad explícita y telegrafiada).
+- **Regla de ritmo y táctica:** narrá este turno en **1 a 2 oraciones breves**; los enemigos priorizan PJs de pie y amenazantes antes que PJs inconscientes a 0 PG (salvo crueldad explícita y telegrafiada).${manualNpcRuleNote}
 ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
 `;
       })()
@@ -653,7 +676,7 @@ ${rows}${boardSummary ? `\n\n${boardSummary}` : ""}
 - **Ruleset:** \`${state.ruleset}\` | **Sesión actual:** #${memoryContext?.sessionNumber ?? 1} | **Última secuencia (\`lastSeq\`):** ${state.lastSeq} | **Fase de turno (\`turnPhase\`):** \`${turnCtx.phase}\`${turnCtx.activeActorName ? ` (${turnCtx.activeActorName})` : ""}
 - **Misión principal (${progress.quest.titleEs}):** ${progress.quest.objectiveEs}
 - **Escalado actual:** ${liveScalingLine}
-- **Arco narrativo macro:** ${storyArc.summaryLineEs}${storyArc.stagnationWarningEs ? ` | AVISO DE RITMO: ${storyArc.stagnationWarningEs}` : ""}
+- **Arco narrativo macro:** ${storyArc.summaryLineEs}${storyArc.stagnationWarningEs ? ` | AVISO DE RITMO: ${storyArc.stagnationWarningEs}` : ""}${pacing.directiveEs ? `\n- **Director de ritmo:** ${pacing.directiveEs}` : ""}
 - **Termómetro de tensión:** ${tension.score}/100 (${tension.labelEs}) — ${tension.pacingDirectiveEs}
 - **Progreso de pistas:** ${progress.discoveredCount}/${progress.totalClues} totales | **Finales alternativos desbloqueados:** ${unlockedEndingsStr}
 - **Escena actual (\`sceneId\`):** \`${state.sceneId}\` — **${currentScene?.titleEs ?? state.sceneId}**

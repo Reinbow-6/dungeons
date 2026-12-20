@@ -500,3 +500,200 @@ export function evaluateConcentrationCheck(params: {
   };
 }
 
+export interface EffectiveRollModePreview {
+  mode: RollMode;
+  hasAdvantage: boolean;
+  hasDisadvantage: boolean;
+  reasonsEs: string[];
+}
+
+const DISADV_CHECK_COND_LABELS: Partial<Record<Condition5e, string>> = {
+  poisoned: 'envenenado',
+  frightened: 'asustado',
+};
+
+const DISADV_ATTACK_COND_LABELS: Partial<Record<Condition5e, string>> = {
+  blinded: 'cegado',
+  frightened: 'asustado',
+  poisoned: 'envenenado',
+  prone: 'derribado',
+  restrained: 'apresado',
+};
+
+const ABILITY_SET = new Set<string>(['str', 'dex', 'con', 'int', 'wis', 'cha']);
+
+function isCheckTargetValue(raw: string): raw is CheckTarget {
+  return (
+    ABILITY_SET.has(raw) ||
+    Object.prototype.hasOwnProperty.call(SKILL_TO_ABILITY, raw)
+  );
+}
+
+/**
+ * Pure preview of the effective d20 roll mode (normal / advantage / disadvantage)
+ * for a character, reusing the exact same armor, condition, feature, and active-effect
+ * logic as the resolvers so UI cards match server validation without drift.
+ */
+export function computeEffectiveRollModeForActor(params: {
+  actor: Character;
+  ruleset: RulesetProfile;
+  purpose:
+    | 'check'
+    | 'investigate'
+    | 'save'
+    | 'attack'
+    | 'initiative'
+    | 'death_save'
+    | 'spell';
+  skill?: string;
+  requestedMode?: RollMode;
+  inCombat?: boolean;
+  sceneId?: string;
+}): EffectiveRollModePreview {
+  const { actor, ruleset, purpose } = params;
+  const requested = params.requestedMode ?? 'normal';
+  const condEffects = getConditionPenalty(actor, ruleset);
+  const reasonsEs: string[] = [];
+
+  let hasAdvantage = requested === 'advantage';
+  let hasDisadvantage = requested === 'disadvantage';
+
+  if (purpose === 'check' || purpose === 'investigate') {
+    const rawSkill =
+      params.skill ?? (purpose === 'investigate' ? 'investigation' : '');
+    const target: CheckTarget = isCheckTargetValue(rawSkill) ? rawSkill : 'int';
+    const ability: Ability = isSkill(target) ? SKILL_TO_ABILITY[target] : target;
+    const tags = buildRollTags({
+      kind: 'check',
+      ...(isSkill(target) ? { skill: target } : {}),
+      ability,
+      conditions: actor.conditions,
+      inCombat: params.inCombat,
+      sceneId: params.sceneId,
+    });
+    const modBreakdown = getCheckModifier(actor, target, ruleset, { tags });
+    if (modBreakdown.grantsAdvantage) {
+      hasAdvantage = true;
+      if (
+        target === 'athletics' &&
+        (actor.features ?? []).some((f) => f.id === 'remarkable_athlete')
+      ) {
+        reasonsEs.push('Ventaja por Atleta extraordinario');
+      } else {
+        reasonsEs.push('Ventaja por efecto activo');
+      }
+    }
+    if (modBreakdown.imposesDisadvantage) {
+      hasDisadvantage = true;
+      const stealthArmor =
+        target === 'stealth' &&
+        actor.equippedArmorId &&
+        isStandardArmorId(actor.equippedArmorId) &&
+        STANDARD_ARMORS[actor.equippedArmorId].stealthDisadvantage
+          ? STANDARD_ARMORS[actor.equippedArmorId]
+          : undefined;
+      if (stealthArmor) {
+        reasonsEs.push(`Desventaja por armadura (${stealthArmor.nameEs})`);
+      }
+      const condMatches = actor.conditions
+        .map((c) => DISADV_CHECK_COND_LABELS[c])
+        .filter((v): v is string => Boolean(v));
+      if (condMatches.length > 0) {
+        reasonsEs.push(`Desventaja por condición (${condMatches.join(', ')})`);
+      }
+      if (!stealthArmor && condMatches.length === 0) {
+        reasonsEs.push('Desventaja por efecto activo');
+      }
+    }
+  } else if (purpose === 'save') {
+    const rawAbility = (params.skill ?? 'dex').toLowerCase();
+    const ability: Ability = ABILITY_SET.has(rawAbility)
+      ? (rawAbility as Ability)
+      : 'dex';
+    const tags = buildRollTags({
+      kind: 'save',
+      ability,
+      conditions: actor.conditions,
+      inCombat: params.inCombat,
+      sceneId: params.sceneId,
+    });
+    const saveBreakdown = getSavingThrowModifier(actor, ability, ruleset, {
+      tags,
+    });
+    if (saveBreakdown.grantsAdvantage) {
+      hasAdvantage = true;
+      if (
+        ability === 'dex' &&
+        !condEffects.isIncapacitated &&
+        (actor.features ?? []).some((f) => f.id === 'danger_sense')
+      ) {
+        reasonsEs.push('Ventaja por Sentido del peligro');
+      } else {
+        reasonsEs.push('Ventaja por efecto activo');
+      }
+    }
+    if (saveBreakdown.imposesDisadvantage) {
+      hasDisadvantage = true;
+      reasonsEs.push('Desventaja por efecto activo');
+    }
+    if (condEffects.disadvantageOnDexSaves && ability === 'dex') {
+      hasDisadvantage = true;
+      reasonsEs.push('Desventaja por condición (apresado)');
+    }
+  } else if (purpose === 'attack') {
+    const tags = buildRollTags({
+      kind: 'attack',
+      conditions: actor.conditions,
+      inCombat: params.inCombat ?? true,
+      sceneId: params.sceneId,
+    });
+    const resolved = resolveModifiers({
+      baseModifiers: [],
+      activeEffects: actor.activeEffects,
+      target: 'attack',
+      tags,
+    });
+    if (condEffects.grantsAdvantageOnAttacks) {
+      hasAdvantage = true;
+      reasonsEs.push('Ventaja por condición (invisible)');
+    }
+    if (resolved.grantsAdvantage) {
+      hasAdvantage = true;
+      reasonsEs.push('Ventaja por efecto activo');
+    }
+    if (condEffects.imposesDisadvantageOnAttacks) {
+      hasDisadvantage = true;
+      const condMatches = actor.conditions
+        .map((c) => DISADV_ATTACK_COND_LABELS[c])
+        .filter((v): v is string => Boolean(v));
+      reasonsEs.push(
+        condMatches.length > 0
+          ? `Desventaja por condición (${condMatches.join(', ')})`
+          : 'Desventaja por condición',
+      );
+    }
+    if (resolved.imposesDisadvantage) {
+      hasDisadvantage = true;
+      reasonsEs.push('Desventaja por efecto activo');
+    }
+  }
+
+  const mode = resolveRollMode({
+    requested,
+    hasAdvantage,
+    hasDisadvantage,
+  });
+
+  if (hasAdvantage && hasDisadvantage) {
+    reasonsEs.push('Ventaja y desventaja se anulan');
+  }
+
+  return {
+    mode,
+    hasAdvantage,
+    hasDisadvantage,
+    reasonsEs,
+  };
+}
+
+

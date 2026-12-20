@@ -2,10 +2,12 @@
 
 import {
   CORE_SPELLS_521,
+  computeEffectiveRollModeForActor,
   type Character,
   type CoreSpellSpec,
   type GameEvent,
   type GameState,
+  type RulesetProfile,
 } from "@dungeons/rules"
 import {
   getSpell,
@@ -41,6 +43,8 @@ export interface HybridCheckCardProps {
   actorId: string
   actor?: Character | null
   actorName?: string
+  ruleset?: RulesetProfile
+  inCombat?: boolean
   playerName?: string
   queuePosition?: { current: number; total: number }
   purpose?:
@@ -248,12 +252,24 @@ export function findActiveBonusDie(
   return null
 }
 
+function rollDie(sides: number): number {
+  const safeSides = Math.max(2, Math.trunc(sides))
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const buf = new Uint32Array(1)
+    crypto.getRandomValues(buf)
+    return (buf[0]! % safeSides) + 1
+  }
+  return Math.floor(Math.random() * safeSides) + 1
+}
+
 export function HybridCheckCard({
   campaignId,
   sceneId,
   actorId,
   actor,
   actorName,
+  ruleset = "5e-full",
+  inCombat,
   playerName,
   queuePosition,
   purpose,
@@ -286,9 +302,13 @@ export function HybridCheckCard({
 }: HybridCheckCardProps) {
   const { playSound } = useSensoryUI()
   const [hostOverrideUnlocked, setHostOverrideUnlocked] = React.useState(false)
-  const needsTwoDice = mode !== "normal"
+  const [serverOverrideMode, setServerOverrideMode] = React.useState<
+    "normal" | "advantage" | "disadvantage" | null
+  >(null)
   const [die1, setDie1] = React.useState("")
   const [die2, setDie2] = React.useState("")
+  const [multiDiceValues, setMultiDiceValues] = React.useState<string[]>([])
+  const multiInputRefs = React.useRef<Array<HTMLInputElement | null>>([])
   const [bonusDieInput, setBonusDieInput] = React.useState("")
   const [pendingSecondStep, setPendingSecondStep] = React.useState<{
     kind: "attack_damage" | "spell_damage"
@@ -377,6 +397,32 @@ export function HybridCheckCard({
     () => findActiveBonusDie(actor, purpose, spellId, skill),
     [actor, purpose, skill, spellId],
   )
+  const effectiveModePreview = React.useMemo(() => {
+    if (
+      !actor ||
+      purpose === "damage" ||
+      purpose === "short_rest" ||
+      (purpose === "spell" && !isSpellAttack)
+    ) {
+      return {
+        mode,
+        hasAdvantage: mode === "advantage",
+        hasDisadvantage: mode === "disadvantage",
+        reasonsEs: [] as string[],
+      }
+    }
+    return computeEffectiveRollModeForActor({
+      actor,
+      ruleset,
+      purpose: isSpellAttack ? "attack" : (purpose ?? "check"),
+      skill,
+      requestedMode: mode,
+      inCombat,
+      sceneId,
+    })
+  }, [actor, inCombat, isSpellAttack, mode, purpose, ruleset, sceneId, skill])
+  const effectiveMode = serverOverrideMode ?? effectiveModePreview.mode
+  const needsTwoDice = effectiveMode !== "normal"
   const cancelTriggeredRef = React.useRef(false)
   const submittingRef = React.useRef(false)
   const onCancelRef = React.useRef(onCancel)
@@ -430,16 +476,6 @@ export function HybridCheckCard({
     const secs = remainingSeconds % 60
     return `${mins}:${String(secs).padStart(2, "0")}`
   }, [remainingSeconds])
-
-  function rollDie(sides: number): number {
-    const safeSides = Math.max(2, Math.trunc(sides))
-    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-      const buf = new Uint32Array(1)
-      crypto.getRandomValues(buf)
-      return (buf[0]! % safeSides) + 1
-    }
-    return Math.floor(Math.random() * safeSides) + 1
-  }
 
   function resolveAutoRollSpec(): { count: number; sides: number; label: string } {
     if (pendingSecondStep) {
@@ -539,6 +575,8 @@ export function HybridCheckCard({
         code?: string
         messageEs?: string
         expectedRange?: { min: number; max: number }
+        expectedMode?: "normal" | "advantage" | "disadvantage"
+        expectedDieCount?: number
         damagePending?: boolean
         effectPending?: boolean
         isCritical?: boolean
@@ -576,6 +614,7 @@ export function HybridCheckCard({
         })
         setDie1("")
         setDie2("")
+        setMultiDiceValues([])
         return
       }
 
@@ -594,12 +633,47 @@ export function HybridCheckCard({
         })
         setDie1("")
         setDie2("")
+        setMultiDiceValues([])
         return
       }
 
       if (!res.ok || !data.ok || !data.result || !data.state || !data.event) {
         const message =
           data.messageEs ?? "El motor rechazó la tirada declarada."
+        if (data.code === "IMPOSSIBLE_DIE" && !isMultiDiceStep) {
+          const regexMatch =
+            /Se esperaban (\d+) dado\(s\).*?"?(advantage|disadvantage|normal)"?/i.exec(
+              message,
+            )
+          const serverMode =
+            data.expectedMode ??
+            (regexMatch?.[2]?.toLowerCase() as
+              | "normal"
+              | "advantage"
+              | "disadvantage"
+              | undefined)
+          const serverCount =
+            data.expectedDieCount ??
+            (regexMatch?.[1] ? Number(regexMatch[1]) : undefined)
+          if (serverCount === 2 && serverMode && serverMode !== "normal") {
+            setServerOverrideMode(serverMode)
+            playSound("notification.warning")
+            const modeLabel =
+              serverMode === "advantage" ? "ventaja" : "desventaja"
+            setErrorMsg(
+              `El motor requiere 2d20 por ${modeLabel}. Se conservó tu primer dado; ingresá el segundo y validá de nuevo.`,
+            )
+            return
+          }
+          if (serverCount === 1 && serverMode === "normal" && needsTwoDice) {
+            setServerOverrideMode("normal")
+            playSound("notification.warning")
+            setErrorMsg(
+              "El motor espera solo 1d20 para esta tirada (tirada normal). Confirmá el valor y validá de nuevo.",
+            )
+            return
+          }
+        }
         playSound("notification.error")
         setErrorMsg(message)
         setExpectedRange(data.expectedRange ?? null)
@@ -645,29 +719,63 @@ export function HybridCheckCard({
     }
   }
 
+  const isMultiDiceStep =
+    Boolean(pendingSecondStep) ||
+    purpose === "damage" ||
+    purpose === "short_rest" ||
+    isSingleStepSpellEffect
+  const autoRollSpec = resolveAutoRollSpec()
+  const multiDiceSlots = Array.from({ length: autoRollSpec.count }, (_, idx) =>
+    multiDiceValues[idx] ?? "",
+  )
+  const parsedMultiPreview = isMultiDiceStep
+    ? multiDiceSlots
+        .map((v) => (v.trim() === "" ? Number.NaN : Number(v)))
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= autoRollSpec.sides)
+    : []
+  const multiDiceRawSum = parsedMultiPreview.reduce((acc, n) => acc + n, 0)
+
+  function updateMultiDieSlot(index: number, rawValue: string) {
+    setMultiDiceValues((prev) => {
+      const next = Array.from({ length: autoRollSpec.count }, (_, i) =>
+        prev[i] ?? "",
+      )
+      next[index] = rawValue
+      return next
+    })
+    setErrorMsg(null)
+    setExpectedRange(null)
+    const trimmed = rawValue.trim()
+    if (trimmed !== "" && index < autoRollSpec.count - 1) {
+      const num = Number(trimmed)
+      if (
+        Number.isInteger(num) &&
+        num >= 1 &&
+        num <= autoRollSpec.sides &&
+        num * 10 > autoRollSpec.sides
+      ) {
+        multiInputRefs.current[index + 1]?.focus()
+      }
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (submitting || verifiedCheck) return
 
-    if (
-      pendingSecondStep ||
-      purpose === "damage" ||
-      purpose === "short_rest" ||
-      isSingleStepSpellEffect
-    ) {
-      const tokens = die1
-        .trim()
-        .split(/[\s,;+]+/)
-        .filter(Boolean)
-      const parsedNums = tokens.map((t) => Number(t))
-      if (
-        parsedNums.length === 0 ||
-        parsedNums.some((n) => !Number.isInteger(n) || n < 1 || n > 100)
-      ) {
+    if (isMultiDiceStep) {
+      const parsedNums = multiDiceSlots.map((raw) =>
+        raw.trim() === "" ? Number.NaN : Number(raw.trim()),
+      )
+      const invalidIdx = parsedNums.findIndex(
+        (n) => !Number.isInteger(n) || n < 1 || n > autoRollSpec.sides,
+      )
+      if (invalidIdx >= 0) {
         playSound("notification.warning")
         setErrorMsg(
-          "Ingresá los resultados brutos de los dados separados por coma (ej. 6 o 4, 3)."
+          `Ingresá un valor entero entre 1 y ${autoRollSpec.sides} en el dado #${invalidIdx + 1}.`,
         )
+        multiInputRefs.current[invalidIdx]?.focus()
         return
       }
       await submitDieResults(parsedNums)
@@ -701,14 +809,9 @@ export function HybridCheckCard({
     if (submitting || verifiedCheck) return
     playSound("interaction.tap")
     const spec = resolveAutoRollSpec()
-    const isMultiDiceStep =
-      Boolean(pendingSecondStep) ||
-      purpose === "damage" ||
-      purpose === "short_rest" ||
-      isSingleStepSpellEffect
     if (isMultiDiceStep) {
       const rolled = Array.from({ length: spec.count }, () => rollDie(spec.sides))
-      setDie1(rolled.join(", "))
+      setMultiDiceValues(rolled.map(String))
       await submitDieResults(rolled)
       return
     }
@@ -750,7 +853,6 @@ export function HybridCheckCard({
   const spellLabel = effectiveSpellSlug
     ? spellDisplayName(effectiveSpellSlug)
     : "Conjuro"
-  const autoRollSpec = resolveAutoRollSpec()
 
   const headerTitle =
     purpose === "attack"
@@ -1150,12 +1252,12 @@ export function HybridCheckCard({
 
           {needsTwoDice && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>{mode === "advantage" ? "Ventaja" : "Desventaja"}:</span>
+              <span>{effectiveMode === "advantage" ? "Ventaja" : "Desventaja"}:</span>
               {verifiedCheck.result.dieResults.map((roll, index) => {
                 const keptIndex = verifiedCheck.result.dieResults.reduce(
                   (bestIndex, value, candidateIndex, rolls) => {
                     const isBetter =
-                      mode === "advantage"
+                      effectiveMode === "advantage"
                         ? value > rolls[bestIndex]
                         : value < rolls[bestIndex]
                     return isBetter ? candidateIndex : bestIndex
@@ -1247,24 +1349,36 @@ export function HybridCheckCard({
                           ? `Tirá ${autoRollSpec.label} de curación en tu mesa e ingresá cada dado.`
                           : `Tirá ${autoRollSpec.label} en tu mesa e ingresá los resultados brutos de cada dado.`
                         : needsTwoDice
-                          ? mode === "advantage"
+                          ? effectiveMode === "advantage"
                             ? "Tirá 2d20 y el motor conservará el resultado mayor."
                             : "Tirá 2d20 y el motor conservará el resultado menor."
                           : "Tirá 1d20 en tu mesa e ingresá el resultado."}
               </p>
+              {!isMultiDiceStep &&
+                effectiveModePreview.reasonsEs.length > 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    {effectiveModePreview.reasonsEs.join(" · ")}
+                  </p>
+                )}
             </div>
-            {!pendingSecondStep &&
-              !isSingleStepSpellEffect &&
-              purpose !== "damage" &&
-              purpose !== "short_rest" && (
-                <span className="rounded-none border border-border bg-background px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
-                  {mode === "normal"
-                    ? "Tirada normal"
-                    : mode === "advantage"
-                      ? "Con ventaja"
-                      : "Con desventaja"}
-                </span>
-              )}
+            {!isMultiDiceStep && (
+              <span
+                className={cn(
+                  "rounded-none border px-2.5 py-1 text-[10px] font-medium",
+                  effectiveMode === "normal"
+                    ? "border-border bg-background text-muted-foreground"
+                    : effectiveMode === "advantage"
+                      ? "border-success/40 bg-success/10 text-success"
+                      : "border-destructive/40 bg-destructive/10 text-destructive",
+                )}
+              >
+                {effectiveMode === "normal"
+                  ? "Tirada normal"
+                  : effectiveMode === "advantage"
+                    ? "Con ventaja"
+                    : "Con desventaja"}
+              </span>
+            )}
           </div>
 
           {pendingSecondStep && (
@@ -1285,12 +1399,9 @@ export function HybridCheckCard({
             </div>
           )}
 
-          {pendingSecondStep ||
-          purpose === "damage" ||
-          purpose === "short_rest" ||
-          isSingleStepSpellEffect ? (
-            <label className="group flex min-w-0 flex-col gap-2 rounded-none border border-border bg-background/60 p-3 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]">
-              <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+          {isMultiDiceStep ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                 <span>
                   {pendingSecondStep
                     ? `Dados de daño (${pendingSecondStep.damageExpression})`
@@ -1302,29 +1413,67 @@ export function HybridCheckCard({
                           : `Dados de efecto (${spellEffectExpression ?? autoRollSpec.label})`
                         : `Dados de daño (${diceExpression ?? "físicos"})`}
                 </span>
-                <span className="font-mono text-[10px]">
-                  Solo resultados de dados (ej. 6 o 4, 3)
+                <span className="font-mono text-[10px] tabular-nums">
+                  {autoRollSpec.count} dado{autoRollSpec.count === 1 ? "" : "s"} · d
+                  {autoRollSpec.sides}
                 </span>
-              </span>
-              <Input
-                type="text"
-                placeholder="Ej: 6 o 4, 3"
-                aria-label="Resultados de los dados físicos"
-                aria-invalid={Boolean(errorMsg)}
-                aria-describedby={
-                  errorMsg ? "hybrid-check-error" : undefined
-                }
-                autoComplete="off"
-                className="h-14 rounded-none border-0 bg-transparent text-center font-mono text-2xl font-bold tabular-nums shadow-none placeholder:text-muted-foreground/30 focus-visible:ring-0"
-                value={die1}
-                onChange={(event) => {
-                  setDie1(event.target.value)
-                  setErrorMsg(null)
-                  setExpectedRange(null)
-                }}
-                disabled={submitting}
-              />
-            </label>
+              </div>
+              <div
+                className={cn(
+                  "grid gap-2",
+                  autoRollSpec.count === 1
+                    ? "grid-cols-1"
+                    : autoRollSpec.count === 2
+                      ? "grid-cols-2"
+                      : autoRollSpec.count === 3
+                        ? "grid-cols-3"
+                        : "grid-cols-2 sm:grid-cols-4",
+                )}
+              >
+                {multiDiceSlots.map((slotValue, index) => (
+                  <label
+                    key={`${autoRollSpec.count}-${autoRollSpec.sides}-${index}`}
+                    className="flex min-w-0 flex-col gap-1.5 rounded-none border border-border bg-background/60 p-2.5 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]"
+                  >
+                    <span className="flex items-center justify-between gap-1 text-[10px] font-medium text-muted-foreground">
+                      <span>Dado #{index + 1}</span>
+                      <span className="font-mono tabular-nums">
+                        1–{autoRollSpec.sides}
+                      </span>
+                    </span>
+                    <Input
+                      ref={(el) => {
+                        multiInputRefs.current[index] = el
+                      }}
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={autoRollSpec.sides}
+                      step={1}
+                      placeholder="—"
+                      aria-label={`Resultado del dado ${index + 1} (d${autoRollSpec.sides})`}
+                      aria-invalid={Boolean(errorMsg)}
+                      aria-describedby={
+                        errorMsg ? "hybrid-check-error" : undefined
+                      }
+                      autoComplete="off"
+                      className="h-12 rounded-none border-0 bg-transparent text-center font-mono text-2xl font-bold tabular-nums shadow-none placeholder:text-muted-foreground/25 focus-visible:ring-0"
+                      value={slotValue}
+                      onChange={(event) =>
+                        updateMultiDieSlot(index, event.target.value)
+                      }
+                      disabled={submitting}
+                    />
+                  </label>
+                ))}
+              </div>
+              {parsedMultiPreview.length > 0 && (
+                <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  Suma bruta: {multiDiceRawSum} ({parsedMultiPreview.length}/
+                  {autoRollSpec.count} dados)
+                </p>
+              )}
+            </div>
           ) : (
             <div
               className={`grid gap-3 ${needsTwoDice ? "grid-cols-2" : "grid-cols-1"}`}

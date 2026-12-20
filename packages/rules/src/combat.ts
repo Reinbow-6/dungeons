@@ -573,7 +573,10 @@ export function deriveCharacterAttacks(character: Character): CombatantAttack[] 
     }
   }
 
-  if (derived.length === 0) {
+  const isMonk =
+    character.classId === 'monk' ||
+    (character.features ?? []).some((f) => f.id === 'martial_arts');
+  if (derived.length === 0 || (isMonk && !seen.has('unarmed'))) {
     derived.push(buildWeaponAttack(character, 'unarmed'));
   }
 
@@ -905,6 +908,8 @@ export type StartCombatResult =
       ok: false;
       code: 'INVALID_INPUT' | 'INVALID_SCENE' | 'COMBAT_ALREADY_ACTIVE';
       messageEs: string;
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 export function startCombat(
@@ -1366,6 +1371,8 @@ export type ResolveCombatAttackResult =
         | 'OPPORTUNITY_ATTACK_PREVENTED'
         | ActionEconomyErrorCode;
       messageEs: string;
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 function isRangedAttack(attack: CombatantAttack): boolean {
@@ -1762,6 +1769,8 @@ export function resolveCombatAttack(
         ok: false,
         code: 'IMPOSSIBLE_DIE',
         messageEs: `Se esperaban ${expectedDice} dado(s) d20 para el ataque (${effectiveMode}), pero se recibieron ${input.declared.attackDieResults.length}.`,
+        expectedMode: effectiveMode,
+        expectedDieCount: expectedDice,
       };
     }
     for (const d of input.declared.attackDieResults) {
@@ -2778,6 +2787,8 @@ export type AdvanceCombatTurnResult =
         | 'NO_ACTIVE_COMBATANTS'
         | 'ALL_PCS_DEFEATED';
       messageEs: string;
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 export function advanceCombatTurn(
@@ -3123,6 +3134,8 @@ export type ResolveCombatDispositionResult =
         | 'INVALID_TARGET'
         | 'COMBATANT_DEFEATED';
       messageEs: string;
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 export function resolveCombatDisposition(
@@ -3290,6 +3303,8 @@ export type EndCombatResult =
       ok: false;
       code: 'INVALID_INPUT' | 'INVALID_SCENE' | 'NO_ACTIVE_COMBAT';
       messageEs: string;
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 export function endCombat(
@@ -3489,6 +3504,8 @@ export type ResolveCombatActionResult =
       ok: false;
       code: CombatActionErrorCode;
       messageEs: string;
+      expectedMode?: RollMode;
+      expectedDieCount?: number;
     };
 
 export function getStandFromProneCostFeet(actor: {

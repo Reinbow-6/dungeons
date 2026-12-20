@@ -158,7 +158,7 @@ export function EpilogueCard({
         ))}
       </div>
 
-      {standardEnding && (
+      {standardEnding && altEndings.length === 0 && (
         <div className="rounded-none border border-border border-l-2 border-l-border bg-background/60 p-3">
           <p className="text-xs font-semibold text-foreground">
             Final: {standardEnding.titleEs}

@@ -637,4 +637,52 @@ describe("Bloque A UI regressions", () => {
     expect(CHANGELOG_ENTRIES[4]?.tag).toBe("Nuevo");
     expect(CHANGELOG_ENTRIES[3]?.summary).toContain("DeepSeek V4.1 Flash (1214)");
   });
+
+  it("9. HybridCheckCard: shows 2d20 for armor stealth disadvantage and renders one input per die on multi-die rolls", () => {
+    const armoredVoyage: Character = {
+      ...createPresetCharacter("pc_seraphina", "hybrid"),
+      id: "pc_voyage",
+      name: "Voyage",
+      equippedArmorId: "chain-mail",
+      activeEffects: [],
+    };
+    const stealthHtml = renderWithProviders(
+      React.createElement(HybridCheckCard, {
+        campaignId: "camp-ui",
+        sceneId: "scene-1",
+        actorId: armoredVoyage.id,
+        actor: armoredVoyage,
+        actorName: armoredVoyage.name,
+        ruleset: "5e-full",
+        purpose: "check",
+        skill: "stealth",
+        dc: 12,
+        mode: "normal",
+        onVerified: () => {},
+      }),
+    );
+    expect(stealthHtml).toContain("Con desventaja");
+    expect(stealthHtml).toContain("Tirá 2d20");
+    expect(stealthHtml).toContain("Desventaja por armadura");
+    expect(stealthHtml).toContain("Dado físico #1");
+    expect(stealthHtml).toContain("Dado físico #2");
+
+    const magicMissileHtml = renderWithProviders(
+      React.createElement(HybridCheckCard, {
+        campaignId: "camp-ui",
+        sceneId: "scene-1",
+        actorId: armoredVoyage.id,
+        actor: armoredVoyage,
+        actorName: armoredVoyage.name,
+        purpose: "spell",
+        spellId: "magic-missile",
+        onVerified: () => {},
+      }),
+    );
+    expect(magicMissileHtml).toContain("Dado #1");
+    expect(magicMissileHtml).toContain("Dado #2");
+    expect(magicMissileHtml).toContain("Dado #3");
+    expect(magicMissileHtml).not.toContain("separados por coma");
+    expect(magicMissileHtml).not.toContain("Ej: 6 o 4, 3");
+  });
 });

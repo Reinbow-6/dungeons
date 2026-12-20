@@ -46,13 +46,11 @@ export function createSuggestActionsTool() {
                   .describe(
                     "Acción concreta y directa en primera persona o infinitivo que se enviará al DM si el jugador hace clic.",
                   ),
-              })
-              .strict(),
+              }),
           )
           .min(2)
           .max(4),
-      })
-      .strict(),
+      }),
     execute: async (input): Promise<SuggestActionsToolOutput> => {
       return {
         ok: true,
