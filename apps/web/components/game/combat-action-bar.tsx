@@ -411,7 +411,7 @@ export function CombatActionBar({
         command:
           "Si un enemigo sale de mi alcance, uso mi reacción para un Ataque de oportunidad.",
         icon: (
-          <ElderberryIcon name="reaction" className="size-3.5 text-sky-500" />
+          <ElderberryIcon name="reaction" className="size-3.5 text-dice" />
         ),
         disabled: reactionUsed,
       },
@@ -538,7 +538,7 @@ export function CombatActionBar({
   return (
     <div
       aria-label="Barra de recursos y acciones en combate"
-      className="flex flex-wrap items-center gap-0.5"
+      className="flex flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap"
     >
       {/* Acción */}
       <Popover.Root
@@ -659,11 +659,11 @@ export function CombatActionBar({
           <span
             aria-hidden="true"
             className={cn(
-              "size-1.5 shrink-0 border border-sky-500",
-              !reactionUsed && "bg-sky-500",
+              "size-1.5 shrink-0 border border-dice",
+              !reactionUsed && "bg-dice",
             )}
           />
-          <ElderberryIcon name="reaction" className="size-3.5 text-sky-500" />
+          <ElderberryIcon name="reaction" className="size-3.5 text-dice" />
           <span
             className={cn(reactionUsed && "line-through text-muted-foreground")}
           >

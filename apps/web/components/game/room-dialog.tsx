@@ -241,8 +241,8 @@ export function RoomManageDialog({
                       "size-1.5 rounded-full",
                       roomCode
                         ? realtimeConnected
-                          ? "bg-emerald-500"
-                          : "bg-amber-500"
+                          ? "bg-success"
+                          : "bg-primary"
                         : "bg-muted-foreground/40"
                     )}
                   />
@@ -469,7 +469,7 @@ export function RoomManageDialog({
                         onClick={() => void copyText("code")}
                       >
                         {copiedKind === "code" ? (
-                          <CheckIcon className="size-3 text-emerald-500" />
+                          <CheckIcon className="size-3 text-success" />
                         ) : (
                           <CopyIcon className="size-3" />
                         )}
@@ -485,7 +485,7 @@ export function RoomManageDialog({
                         onClick={() => void copyText("link")}
                       >
                         {copiedKind === "link" ? (
-                          <CheckIcon className="size-3 text-emerald-500" />
+                          <CheckIcon className="size-3 text-success" />
                         ) : (
                           <Link2Icon className="size-3" />
                         )}
@@ -582,7 +582,7 @@ export function RoomManageDialog({
                               {levelMismatch && (
                                 <span
                                   title={`El nivel promedio de la mesa es ${avgPartyLevel}`}
-                                  className="inline-flex items-center gap-1 rounded-none border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-300"
+                                  className="inline-flex items-center gap-1 rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary"
                                 >
                                   <AlertTriangleIcon className="size-2.5" />
                                   Mesa Nv. {avgPartyLevel}
@@ -801,7 +801,7 @@ export function RoomManageDialog({
                   Personajes en la mesa ({partyList.length})
                 </span>
                 {!room?.myActorId && !isHost && (
-                  <span className="text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+                  <span className="text-[11px] font-medium text-primary">
                     Reclamá un PJ libre para actuar
                   </span>
                 )}
@@ -834,7 +834,7 @@ export function RoomManageDialog({
                               "size-1.5 shrink-0 rounded-full",
                               holder
                                 ? isOnline
-                                  ? "bg-emerald-500"
+                                  ? "bg-success"
                                   : "bg-muted-foreground/45"
                                 : "bg-border"
                             )}
@@ -848,7 +848,7 @@ export function RoomManageDialog({
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-3 text-[10.5px] text-muted-foreground">
                           {holder?.role === "owner" && (
-                            <CrownIcon className="size-2.5 text-amber-500" />
+                            <CrownIcon className="size-2.5 text-primary" />
                           )}
                           <span>
                             {holderLabel}
@@ -957,7 +957,7 @@ export function RoomManageDialog({
                     className={cn(
                       "text-[10.5px] font-medium",
                       room.paused
-                        ? "text-amber-600 dark:text-amber-400"
+                        ? "text-primary"
                         : "text-muted-foreground"
                     )}
                   >
@@ -1048,7 +1048,7 @@ export function RoomManageDialog({
                             className={cn(
                               "size-1.5 rounded-full",
                               isOnline
-                                ? "bg-emerald-500"
+                                ? "bg-success"
                                 : "bg-muted-foreground/40"
                             )}
                           />

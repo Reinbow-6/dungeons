@@ -8,7 +8,6 @@ import {
   CLASS_STARTING_KITS,
   computeCharacterAc,
   CORE_CLASS_SPECS,
-  CORE_SPELLS_521,
   DIVINE_ORDER_SPECS,
   FIGHTING_STYLE_SPECS,
   getAbilityModifier,
@@ -22,7 +21,6 @@ import {
   STANDARD_ARMORS,
   STANDARD_ARRAY,
   STANDARD_SHOP_ITEMS,
-  StandardWeaponIdSchema,
   UPCOMING_CLASSES_ES,
   validateBackgroundBonuses,
   validatePointBuy,
@@ -34,7 +32,6 @@ import {
   type AbilityGenerationMethod,
   type CharacterClassId,
   type CharacterSpeciesId,
-  type ClassComplexity,
   type CustomCharacterInput,
   type DivineOrderId,
   type FightingStyleId,
@@ -42,7 +39,6 @@ import {
   type Skill,
   type StandardWeaponId,
 } from "@dungeons/rules";
-import { listSpells, spellDisplayName } from "@dungeons/srd";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -60,311 +56,39 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
+import {
+  ABILITY_META,
+  ABILITY_ORDER,
+  assignValuesByClassPriority,
+  buildRecommendedBonuses,
+  buildRecommendedStandardArray,
+  COMPLEXITY_SORT_ORDER,
+  formatMod,
+  getDefaultWeaponMasteries,
+  getMaxWeaponMasteriesForClass,
+  getStarterSpellOptions,
+  HIGH_ELF_CANTRIP_OPTIONS,
+  inferBonusPattern,
+  pickInitialSkills,
+  roll4d6DropLowestSet,
+  SKILL_NAMES_ES,
+  WEAPON_MASTERY_MAX_BY_CLASS,
+  WEAPON_OPTIONS,
+  type BonusPattern,
+  type ComplexityFilter,
+  type EquipmentChoice,
+  type RolledPool,
+  type SpellOption,
+  type WizardStep,
+} from "@/components/game/character-creator-helpers";
 import { DieIcon } from "@/components/game/die-icon";
+
+export { getMaxWeaponMasteriesForClass, WEAPON_MASTERY_MAX_BY_CLASS };
 import { ElderberryIcon } from "@/components/game/elderberry-icon";
 import { SpellCard } from "@/components/game/spell-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn, formatFeetAsMeters } from "@/lib/utils";
-
-type WizardStep = 1 | 2 | 3;
-type BonusPattern = "two-one" | "one-one-one";
-type EquipmentChoice = "kit" | "light-gold";
-type ComplexityFilter = "all" | ClassComplexity;
-
-const COMPLEXITY_SORT_ORDER: Record<ClassComplexity, number> = {
-  low: 0,
-  medium: 1,
-  high: 2,
-};
-
-const ABILITY_ORDER: readonly Ability[] = [
-  "str",
-  "dex",
-  "con",
-  "int",
-  "wis",
-  "cha",
-];
-
-const ABILITY_META: Record<Ability, { shortEs: string; nameEs: string }> = {
-  str: { shortEs: "FUE", nameEs: "Fuerza" },
-  dex: { shortEs: "DES", nameEs: "Destreza" },
-  con: { shortEs: "CON", nameEs: "Constitución" },
-  int: { shortEs: "INT", nameEs: "Inteligencia" },
-  wis: { shortEs: "SAB", nameEs: "Sabiduría" },
-  cha: { shortEs: "CAR", nameEs: "Carisma" },
-};
-
-const SKILL_NAMES_ES: Record<Skill, string> = {
-  acrobatics: "Acrobacias",
-  animal_handling: "Trato con Animales",
-  arcana: "Arcano",
-  athletics: "Atletismo",
-  deception: "Engaño",
-  history: "Historia",
-  insight: "Perspicacia",
-  intimidation: "Intimidación",
-  investigation: "Investigación",
-  medicine: "Medicina",
-  nature: "Naturaleza",
-  perception: "Percepción",
-  performance: "Interpretación",
-  persuasion: "Persuasión",
-  religion: "Religión",
-  sleight_of_hand: "Juego de Manos",
-  stealth: "Sigilo",
-  survival: "Supervivencia",
-};
-
-const HIGH_ELF_CANTRIP_OPTIONS: ReadonlyArray<{
-  id: HighElfCantripId;
-  label: string;
-}> = [
-  { id: "fire-bolt", label: "Descarga de fuego" },
-  { id: "ray-of-frost", label: "Rayo de escarcha" },
-  { id: "prestidigitation", label: "Prestidigitación" },
-  { id: "chill-touch", label: "Toque helado" },
-];
-
-export const WEAPON_MASTERY_MAX_BY_CLASS: Partial<
-  Record<CharacterClassId, number>
-> = {
-  fighter: 3,
-  barbarian: 2,
-  paladin: 2,
-  rogue: 2,
-  ranger: 2,
-};
-
-export function getMaxWeaponMasteriesForClass(
-  classId: CharacterClassId,
-): number {
-  return WEAPON_MASTERY_MAX_BY_CLASS[classId] ?? 0;
-}
-
-function getDefaultWeaponMasteries(
-  classId: CharacterClassId,
-): StandardWeaponId[] {
-  const max = getMaxWeaponMasteriesForClass(classId);
-  if (max === 0) return [];
-  const kitWeapon = CLASS_STARTING_KITS[classId].weaponId;
-  const fallbacks: readonly StandardWeaponId[] =
-    classId === "fighter"
-      ? ["handaxe", "shortbow", "longsword"]
-      : classId === "barbarian"
-        ? ["handaxe", "greataxe"]
-        : classId === "rogue"
-          ? ["shortsword", "dagger"]
-          : classId === "ranger"
-            ? ["shortbow", "shortsword"]
-            : ["shortsword", "mace"];
-  return Array.from(new Set<StandardWeaponId>([kitWeapon, ...fallbacks])).slice(
-    0,
-    max,
-  );
-}
-
-const WEAPON_OPTIONS: readonly StandardWeaponId[] =
-  StandardWeaponIdSchema.options.filter(
-    (id) => id !== "torch" && id !== "unarmed",
-  );
-
-interface RolledPool {
-  dice: [number, number, number, number];
-  droppedIndex: number;
-  total: number;
-}
-
-interface SpellOption {
-  id: string;
-  nameEs: string;
-  level: number;
-  isCoreEngine: boolean;
-}
-
-function formatMod(mod: number): string {
-  return mod >= 0 ? `+${mod}` : `${mod}`;
-}
-
-function buildRecommendedStandardArray(
-  classId: CharacterClassId,
-): AbilitiesBlock {
-  const spec = CLASS_PROGRESSION_SPECS[classId];
-  const priority: Ability[] = [];
-  for (const ab of spec.primaryAbilities) {
-    if (!priority.includes(ab)) priority.push(ab);
-  }
-  if (!priority.includes("con")) priority.push("con");
-  for (const ab of ABILITY_ORDER) {
-    if (!priority.includes(ab)) priority.push(ab);
-  }
-  const result: AbilitiesBlock = {
-    str: 10,
-    dex: 10,
-    con: 10,
-    int: 10,
-    wis: 10,
-    cha: 10,
-  };
-  priority.forEach((ab, idx) => {
-    result[ab] = STANDARD_ARRAY[idx] ?? 8;
-  });
-  return result;
-}
-
-function pickInitialSkills(
-  classId: CharacterClassId,
-  backgroundId: string,
-  speciesId: CharacterSpeciesId,
-): Skill[] {
-  const classSpec = CLASS_PROGRESSION_SPECS[classId];
-  const bgSkills = new Set<Skill>(BACKGROUND_SPECS[backgroundId]?.skills ?? []);
-  const spSkills = new Set<Skill>(SPECIES_SPECS[speciesId].bonusSkills);
-
-  const nonOverlapping = classSpec.allowedSkills.filter(
-    (skill) => !bgSkills.has(skill) && !spSkills.has(skill),
-  );
-  const picked: Skill[] = [];
-  for (const skill of [...nonOverlapping, ...classSpec.allowedSkills]) {
-    if (!picked.includes(skill)) {
-      picked.push(skill);
-    }
-    if (picked.length >= classSpec.skillChoicesCount) break;
-  }
-  return picked;
-}
-
-function buildRecommendedBonuses(
-  backgroundId: string,
-  pattern: BonusPattern,
-): Partial<Record<Ability, number>> {
-  const rec = BACKGROUND_SPECS[backgroundId]?.recommendedAbilities ?? [
-    "str",
-    "dex",
-    "con",
-  ];
-  if (pattern === "one-one-one") {
-    return { [rec[0]]: 1, [rec[1]]: 1, [rec[2]]: 1 };
-  }
-  return { [rec[0]]: 2, [rec[1]]: 1 };
-}
-
-function inferBonusPattern(
-  bonuses: Partial<Record<Ability, number>> | undefined,
-): BonusPattern {
-  if (!bonuses) return "two-one";
-  const values = Object.values(bonuses).filter(
-    (v): v is number => typeof v === "number" && v > 0,
-  );
-  if (values.length === 3 && values.every((v) => v === 1)) {
-    return "one-one-one";
-  }
-  return "two-one";
-}
-
-function roll4d6DropLowestSet(): RolledPool[] {
-  const pools: RolledPool[] = [];
-  for (let i = 0; i < 6; i += 1) {
-    const dice: [number, number, number, number] = [
-      Math.floor(Math.random() * 6) + 1,
-      Math.floor(Math.random() * 6) + 1,
-      Math.floor(Math.random() * 6) + 1,
-      Math.floor(Math.random() * 6) + 1,
-    ];
-    let minIdx = 0;
-    for (let d = 1; d < 4; d += 1) {
-      if ((dice[d] ?? 6) < (dice[minIdx] ?? 6)) {
-        minIdx = d;
-      }
-    }
-    const total =
-      dice[0] + dice[1] + dice[2] + dice[3] - (dice[minIdx] ?? 0);
-    pools.push({ dice, droppedIndex: minIdx, total });
-  }
-  return pools.sort((a, b) => b.total - a.total);
-}
-
-function assignValuesByClassPriority(
-  valuesDesc: readonly number[],
-  classId: CharacterClassId,
-): AbilitiesBlock {
-  const spec = CLASS_PROGRESSION_SPECS[classId];
-  const priority: Ability[] = [];
-  for (const ab of spec.primaryAbilities) {
-    if (!priority.includes(ab)) priority.push(ab);
-  }
-  if (!priority.includes("con")) priority.push("con");
-  for (const ab of ABILITY_ORDER) {
-    if (!priority.includes(ab)) priority.push(ab);
-  }
-  const sorted = [...valuesDesc].sort((a, b) => b - a);
-  const block: AbilitiesBlock = {
-    str: 10,
-    dex: 10,
-    con: 10,
-    int: 10,
-    wis: 10,
-    cha: 10,
-  };
-  priority.forEach((ab, idx) => {
-    block[ab] = sorted[idx] ?? 10;
-  });
-  return block;
-}
-
-function getStarterSpellOptions(classId: CharacterClassId): {
-  cantrips: SpellOption[];
-  level1: SpellOption[];
-  byId: Map<string, SpellOption>;
-} {
-  const spec = CLASS_PROGRESSION_SPECS[classId];
-  if (!spec.spellcastingAbility) {
-    return { cantrips: [], level1: [], byId: new Map() };
-  }
-
-  const byId = new Map<string, SpellOption>();
-  const srdSpells = listSpells();
-
-  for (const sp of srdSpells) {
-    if (sp.level > 1) continue;
-    if (!sp.classes.includes(classId)) continue;
-    const core = CORE_SPELLS_521[sp.index];
-    byId.set(sp.index, {
-      id: sp.index,
-      nameEs: spellDisplayName(sp.index),
-      level: sp.level,
-      isCoreEngine: Boolean(core),
-    });
-  }
-
-  for (const defaultSlug of CLASS_STARTING_KITS[classId].defaultSpells) {
-    if (byId.has(defaultSlug)) continue;
-    const core = CORE_SPELLS_521[defaultSlug];
-    if (core && core.level <= 1) {
-      byId.set(defaultSlug, {
-        id: core.id,
-        nameEs: spellDisplayName(core.id),
-        level: core.level,
-        isCoreEngine: true,
-      });
-    }
-  }
-
-  const sortFn = (a: SpellOption, b: SpellOption) => {
-    if (a.isCoreEngine !== b.isCoreEngine) return a.isCoreEngine ? -1 : 1;
-    return a.nameEs.localeCompare(b.nameEs, "es");
-  };
-
-  const cantrips = Array.from(byId.values())
-    .filter((s) => s.level === 0)
-    .sort(sortFn);
-  const level1 = Array.from(byId.values())
-    .filter((s) => s.level === 1)
-    .sort(sortFn);
-
-  return { cantrips, level1, byId };
-}
 
 export interface CharacterCreatorDialogProps {
   open: boolean;
@@ -1223,7 +947,7 @@ function CharacterCreatorContent({
                   </label>
                 </div>
                 {!step1Valid && (
-                  <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">
+                  <p className="mt-2 text-[11px] text-primary">
                     Ingresá un nombre para tu personaje antes de continuar al
                     Paso 2.
                   </p>
@@ -1402,15 +1126,15 @@ function CharacterCreatorContent({
 
                 {/* Clear bordered notice card: NUEVAS CLASES PRÓXIMAMENTE (only if any) */}
                 {UPCOMING_CLASSES_ES.length > 0 && (
-                <div className="mt-3 rounded-none border border-amber-500/45 border-l-2 border-l-amber-500 bg-amber-500/[0.06] p-3">
+                <div className="mt-3 rounded-none border border-primary/45 border-l-2 border-l-primary bg-primary/[0.06] p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <SparklesIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
-                      <h4 className="font-mono text-[11px] font-bold tracking-wider text-amber-800 uppercase dark:text-amber-300">
+                      <SparklesIcon className="size-3.5 text-primary" />
+                      <h4 className="font-mono text-[11px] font-bold tracking-[0.12em] text-primary uppercase">
                         NUEVAS CLASES PRÓXIMAMENTE
                       </h4>
                     </div>
-                    <span className="rounded-none border border-amber-500/35 bg-background/60 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
+                    <span className="rounded-none border border-primary/35 bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-primary">
                       {UPCOMING_CLASSES_ES.length} clases en desarrollo
                     </span>
                   </div>
@@ -1632,8 +1356,8 @@ function CharacterCreatorContent({
                     className={cn(
                       "mb-3 flex flex-wrap items-center justify-between gap-2 rounded-none border px-3 py-2",
                       pointBuyCheck.valid
-                        ? "border-emerald-500/40 bg-emerald-500/10"
-                        : "border-amber-500/40 bg-amber-500/10",
+                        ? "border-success/40 bg-success/10"
+                        : "border-primary/40 bg-primary/10",
                     )}
                   >
                     <span className="font-mono text-[11px] font-medium">
@@ -1908,7 +1632,7 @@ function CharacterCreatorContent({
                 </div>
 
                 {(!abilitiesValid || !bonusValidation.valid) && (
-                  <div className="mt-2.5 rounded-none border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                  <div className="mt-2.5 rounded-none border border-primary/45 bg-primary/10 px-3 py-2 text-[11px] text-primary">
                     {!abilitiesValid
                       ? abilityMethod === "point-buy"
                         ? pointBuyCheck.errorEs
@@ -1981,7 +1705,7 @@ function CharacterCreatorContent({
                       </p>
                     </div>
                   )}
-                  <p className="mt-2 font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
+                  <p className="mt-2 font-mono text-[11px] text-success">
                     PG estimados Nv. 1 con CON {finalAbilities.con}: {previewHp}{" "}
                     PG
                   </p>
@@ -2004,8 +1728,8 @@ function CharacterCreatorContent({
                     className={cn(
                       "rounded-none border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
                       skillsValid
-                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                        : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                        ? "border-success/40 bg-success/10 text-success"
+                        : "border-primary/40 bg-primary/10 text-primary",
                     )}
                   >
                     {chosenSkills.length} / {classSpec.skillChoicesCount}{" "}
@@ -2065,7 +1789,7 @@ function CharacterCreatorContent({
                 {classId === "rogue" && (
                   <div className="mt-3 border-t border-border pt-3">
                     <div className="mb-2 flex items-center justify-between">
-                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                      <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">
                         Pericia de Pícaro (doble competencia · máx. 2)
                       </span>
                       <span className="font-mono text-[10px] text-muted-foreground">
@@ -2085,7 +1809,7 @@ function CharacterCreatorContent({
                             className={cn(
                               "rounded-none border px-2 py-1 text-[11px] transition-colors disabled:opacity-45",
                               isExp
-                                ? "border-amber-500/60 bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300"
+                                ? "border-primary/60 bg-primary/15 font-semibold text-primary"
                                 : "border-border bg-background text-muted-foreground hover:text-foreground",
                             )}
                           >
@@ -2210,7 +1934,7 @@ function CharacterCreatorContent({
                 {/* Elf Racial Cantrip */}
                 {(speciesId === "elf" || speciesId === "high_elf") && (
                   <div className="mt-3 border-t border-border pt-3">
-                    <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    <span className="mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-dice">
                       Magia élfica · Truco racial (INT)
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -2224,7 +1948,7 @@ function CharacterCreatorContent({
                             className={cn(
                               "rounded-none border px-2.5 py-1 text-[11px] transition-colors",
                               active
-                                ? "border-indigo-500/60 bg-indigo-500/15 font-semibold text-indigo-700 dark:text-indigo-300"
+                                ? "border-dice/60 bg-dice/15 font-semibold text-dice"
                                 : "border-border bg-background text-muted-foreground hover:text-foreground",
                             )}
                           >
@@ -2242,7 +1966,7 @@ function CharacterCreatorContent({
                 <section className="rounded-none border border-border bg-card/70 p-3.5">
                   <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <BookOpenIcon className="size-3.5 text-indigo-500" />
+                      <BookOpenIcon className="size-3.5 text-dice" />
                       <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                         Trucos y conjuros iniciales
                       </h3>
@@ -2401,7 +2125,7 @@ function CharacterCreatorContent({
                     )}
                   >
                     <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                      <CoinsIcon className="size-3.5 text-amber-500" />
+                      <CoinsIcon className="size-3.5 text-primary" />
                       <span>Ligero + {lightGoldPo} po</span>
                     </div>
                     <span className="text-[10.5px] text-muted-foreground">
@@ -2445,7 +2169,7 @@ function CharacterCreatorContent({
                         classId === "cleric" ? divineOrder : null,
                         startingWeaponId,
                       ) && (
-                        <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                        <span className="text-[10px] text-primary">
                           Sin competencia con esta arma: no sumás el bonificador
                           de competencia al ataque (Orden divina Protector suma
                           las marciales).
@@ -2476,7 +2200,7 @@ function CharacterCreatorContent({
                     {canUseShield && (
                       <label className="flex cursor-pointer items-center justify-between rounded-none border border-border bg-background/60 px-2.5 py-2">
                         <span className="flex items-center gap-2 text-[11px] font-medium">
-                          <ShieldIcon className="size-3.5 text-sky-500" />
+                          <ShieldIcon className="size-3.5 text-dice" />
                           Equipar Escudo (+2 CA)
                         </span>
                         <input
@@ -2501,7 +2225,7 @@ function CharacterCreatorContent({
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-none border border-amber-500/35 bg-amber-500/[0.06] p-2.5 text-[11px] text-muted-foreground">
+                  <div className="rounded-none border border-primary/35 bg-primary/[0.06] p-2.5 text-[11px] text-muted-foreground">
                     <p className="font-semibold text-foreground">
                       Bolsa inicial: {startingGoldPo} po (piezas de oro)
                     </p>
@@ -2528,7 +2252,7 @@ function CharacterCreatorContent({
                     <span className="text-[10px] uppercase text-muted-foreground">
                       PG Máx
                     </span>
-                    <p className="font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                    <p className="font-mono text-sm font-bold text-success">
                       {previewHp}
                     </p>
                   </div>
@@ -2536,7 +2260,7 @@ function CharacterCreatorContent({
                     <span className="text-[10px] uppercase text-muted-foreground">
                       CA
                     </span>
-                    <p className="font-mono text-sm font-bold text-sky-600 dark:text-sky-400">
+                    <p className="font-mono text-sm font-bold text-dice">
                       {previewAc}
                     </p>
                   </div>
@@ -2544,7 +2268,7 @@ function CharacterCreatorContent({
                     <span className="text-[10px] uppercase text-muted-foreground">
                       Oro
                     </span>
-                    <p className="font-mono text-sm font-bold text-amber-600 dark:text-amber-400">
+                    <p className="font-mono text-sm font-bold text-primary">
                       {startingGoldPo} po
                     </p>
                   </div>
@@ -2554,7 +2278,7 @@ function CharacterCreatorContent({
                   {classSpec.nameEs} Nv. 1 · {backgroundSpec.nameEs}
                 </p>
                 {!dryRunResult.ok && (
-                  <div className="mt-2 flex items-start gap-1.5 rounded-none border border-rose-500/40 bg-rose-500/10 p-2 text-[11px] text-rose-700 dark:text-rose-300">
+                  <div className="mt-2 flex items-start gap-1.5 rounded-none border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive">
                     <InfoIcon className="mt-0.5 size-3.5 shrink-0" />
                     <span>{dryRunResult.messageEs}</span>
                   </div>
@@ -2565,7 +2289,7 @@ function CharacterCreatorContent({
         )}
 
         {submitError && (
-          <div className="mt-3 rounded-none border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-300">
+          <div className="mt-3 rounded-none border border-destructive/45 bg-destructive/10 px-3 py-2 text-[11px] text-destructive">
             {submitError}
           </div>
         )}

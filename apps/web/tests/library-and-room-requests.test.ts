@@ -317,7 +317,7 @@ describe("Online room join requests with own character", () => {
 
     // 2. Player A saves a level-3 character and joins room with it
     const heroA = {
-      ...createPresetCharacter("pc_orfeo", "digital"),
+      ...createPresetCharacter("pc_malakor", "digital"),
       name: "Orfeo Viajero",
       level: 3,
     };
@@ -365,7 +365,7 @@ describe("Online room join requests with own character", () => {
     expect(joinBRes.status).toBe(200);
 
     const heroB = {
-      ...createPresetCharacter("pc_lira"),
+      ...createPresetCharacter("pc_lilly"),
       name: "Lira Invitada",
     };
     const createBReqRes = await roomRequestsRoute(

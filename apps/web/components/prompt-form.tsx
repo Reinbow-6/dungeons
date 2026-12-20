@@ -412,21 +412,21 @@ export function PromptForm({
           aria-label="Autocompletado de comandos y menciones"
           className="absolute bottom-full left-0 right-0 z-40 mb-1.5 overflow-hidden rounded-none border border-border bg-popover/95 p-1.5 shadow-xl backdrop-blur-md"
         >
-          <div className="mb-1 flex items-center justify-between border-b border-border/60 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <div className="mb-1 flex items-center justify-between border-b border-border/60 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             <span className="inline-flex items-center gap-1">
               {autocompleteOptions[0]?.kind === "mention" ? (
                 <>
-                  <AtSignIcon className="size-3 text-amber-500" />
+                  <AtSignIcon className="size-3 text-primary" />
                   Mencionar PJ o NPC
                 </>
               ) : (
                 <>
-                  <TerminalIcon className="size-3 text-emerald-500" />
+                  <TerminalIcon className="size-3 text-success" />
                   Guía de comando (/)
                 </>
               )}
             </span>
-            <span className="font-mono text-[9.5px] normal-case opacity-80">
+            <span className="font-mono text-[10px] normal-case opacity-80">
               Tab / Enter para insertar
             </span>
           </div>
@@ -468,7 +468,7 @@ export function PromptForm({
                     </div>
                   </div>
                   {opt.badge && (
-                    <span className="shrink-0 rounded-none border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
+                    <span className="shrink-0 rounded-none border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                       {opt.badge}
                     </span>
                   )}
@@ -482,14 +482,14 @@ export function PromptForm({
       {errorMsg && (
         <div
           role="alert"
-          className="mb-1.5 flex items-center justify-between gap-2 rounded-none border border-rose-500/35 border-l-2 border-l-rose-500 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-700 dark:text-rose-300"
+          className="mb-1.5 flex items-center justify-between gap-2 rounded-none border border-destructive/35 border-l-2 border-l-destructive bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
         >
           <span className="truncate">{errorMsg}</span>
           <button
             type="button"
             onClick={clearError}
             aria-label="Cerrar aviso de voz"
-            className="shrink-0 rounded-none p-0.5 hover:bg-rose-500/15"
+            className="shrink-0 rounded-none p-0.5 hover:bg-destructive/15"
           >
             <XIcon className="size-3.5" />
           </button>
@@ -510,7 +510,7 @@ export function PromptForm({
                   playSound("interaction.toggle");
                   onToggleHostOverride();
                 }}
-                className="shrink-0 rounded-none border border-primary/45 bg-background px-2 py-0.5 text-[10.5px] font-medium text-primary transition-colors hover:bg-primary/10"
+                className="shrink-0 rounded-none border border-primary/45 bg-background px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
               >
                 {hostOverrideActive ? "Volver a normal" : "Actuar como anfitrión"}
               </button>
@@ -518,9 +518,9 @@ export function PromptForm({
           </div>
         )}
         {showPausedStrip && (
-          <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-border/60 border-l-2 border-l-amber-500 bg-amber-500/[0.06] px-3 py-1.5 text-[11px]">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-border/60 border-l-2 border-l-primary bg-primary/[0.06] px-3 py-1.5 text-[11px] dark:bg-primary/[0.14]">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">
                 <PauseIcon className="size-3 shrink-0" />
                 {pausedMode ? "DM en pausa" : "Cola en pausa"}
               </span>
@@ -539,7 +539,7 @@ export function PromptForm({
                     playSound("interaction.tap");
                     onClearPaused();
                   }}
-                  className="inline-flex h-6 items-center gap-1 rounded-none border border-border bg-background px-2 text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-45"
+                  className="inline-flex h-6 items-center gap-1 rounded-none border border-border bg-background px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-45"
                 >
                   <Trash2Icon className="size-3" />
                   Limpiar
@@ -553,14 +553,14 @@ export function PromptForm({
                     playSound("interaction.confirm");
                     onFlushPaused();
                   }}
-                  className="inline-flex h-6 items-center gap-1 rounded-none bg-amber-500 px-2.5 text-[10.5px] font-semibold text-amber-950 transition-colors hover:bg-amber-400 disabled:opacity-45"
+                  className="inline-flex h-6 items-center gap-1 rounded-none bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-45"
                 >
                   <SendIcon className="size-3" />
                   Enviar al DM ({pausedCount})
                 </button>
               )}
               {!canFlushPaused && (
-                <span className="font-mono text-[10px] text-amber-700/80 dark:text-amber-300/80">
+                <span className="font-mono text-[10px] text-primary/85">
                   El anfitrión envía la ronda
                 </span>
               )}
@@ -572,7 +572,7 @@ export function PromptForm({
           ref={textareaRef}
           aria-label="Acción, comando directo o diálogo para el Dungeon Master"
           placeholder={disabledReasonEs ?? textareaPlaceholder}
-          className="rounded-none p-3.5 text-sm"
+          className="rounded-none p-3.5 text-base sm:text-sm"
           value={input}
           disabled={phase !== "idle" || Boolean(disabledReasonEs)}
           onChange={(event) => {
@@ -696,7 +696,7 @@ export function PromptForm({
                 className={cn(
                   "inline-flex h-7 shrink-0 items-center gap-1 rounded-none border px-2 text-[11px] font-medium transition-colors disabled:opacity-45",
                   pausedMode
-                    ? "border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                    ? "border-primary/60 bg-primary/15 text-primary"
                     : "border-transparent bg-transparent text-muted-foreground hover:border-border/70 hover:bg-muted/60 hover:text-foreground",
                 )}
               >
@@ -707,8 +707,8 @@ export function PromptForm({
           </div>
 
           {phase === "recording" ? (
-            <div className="ml-auto flex items-center gap-2 rounded-none border border-rose-500/35 bg-rose-500/10 px-2.5 py-1">
-              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-rose-500" />
+            <div className="ml-auto flex items-center gap-2 rounded-none border border-destructive/35 bg-destructive/10 px-2.5 py-1">
+              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" />
               <div
                 aria-hidden="true"
                 className="flex h-3.5 items-center gap-0.5"
@@ -721,13 +721,13 @@ export function PromptForm({
                   return (
                     <span
                       key={idx}
-                      className="w-0.5 rounded-none bg-rose-500/85 transition-[height] duration-75"
+                      className="w-0.5 rounded-none bg-destructive/85 transition-[height] duration-75"
                       style={{ height: `${pct}%` }}
                     />
                   );
                 })}
               </div>
-              <span className="font-mono text-[11px] font-medium tabular-nums text-rose-700 dark:text-rose-300">
+              <span className="font-mono text-[11px] font-medium tabular-nums text-destructive">
                 {formatElapsed(elapsedSec)}
               </span>
               <InputGroupButton
@@ -750,7 +750,7 @@ export function PromptForm({
                 variant="default"
                 aria-label="Transcribir audio"
                 title="Detener y transcribir (Alt+M)"
-                className="rounded-none bg-rose-600 text-white hover:bg-rose-500"
+                className="rounded-none bg-destructive text-primary-foreground hover:bg-destructive/90"
                 onClick={() => {
                   playSound("interaction.tap");
                   stopAndTranscribe();
@@ -761,7 +761,7 @@ export function PromptForm({
               </InputGroupButton>
             </div>
           ) : phase === "transcribing" ? (
-            <div className="ml-auto flex items-center gap-1.5 rounded-none border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-800 dark:text-amber-300">
+            <div className="ml-auto flex items-center gap-1.5 rounded-none border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs text-primary">
               <Loader2Icon className="size-3.5 animate-spin" />
               <span>Transcribiendo con Whisper…</span>
             </div>

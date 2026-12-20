@@ -14,6 +14,26 @@
   --typeset-flow: 1.22em;
 }
 
+.typeset-narrative {
+  --typeset-font-body: var(--font-serif);
+  --typeset-font-heading: var(--font-serif);
+  --typeset-font-mono: var(--font-mono);
+  --typeset-size: 16px;
+  --typeset-leading: 1.75;
+  --typeset-flow: 1.2em;
+}
+
+.narrative-dropcap > p:first-of-type::first-letter {
+  font-family: var(--font-serif);
+  float: left;
+  font-size: 3.1em;
+  line-height: 0.82;
+  padding-right: 0.1em;
+  padding-top: 0.06em;
+  font-weight: 600;
+  color: var(--primary);
+}
+
 @theme inline {
   --font-heading: var(--font-serif);
   --font-serif: var(--font-serif);
@@ -176,50 +196,62 @@
   }
 
   .tavern-backdrop {
-    background-image: radial-gradient(
-      ellipse 70% 40% at 50% 0%,
-      oklch(0.65 0.12 55 / 0.05),
-      transparent 70%
-    );
+    background-image:
+      radial-gradient(
+        ellipse 70% 40% at 50% 0%,
+        oklch(0.65 0.12 55 / 0.06),
+        transparent 72%
+      ),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+    background-size: 100% 100%, 160px 160px;
+    background-blend-mode: normal, overlay;
   }
 
   .dark .tavern-backdrop {
     background-image:
       radial-gradient(
-        1px 1px at 14% 22%,
-        oklch(0.92 0.02 75 / 0.22) 50%,
-        transparent 100%
-      ),
-      radial-gradient(
-        1px 1px at 82% 16%,
-        oklch(0.88 0.04 265 / 0.24) 50%,
-        transparent 100%
-      ),
-      radial-gradient(
-        1.25px 1.25px at 26% 68%,
-        oklch(0.85 0.06 55 / 0.18) 50%,
-        transparent 100%
-      ),
-      radial-gradient(
-        1px 1px at 74% 62%,
-        oklch(0.9 0.02 260 / 0.2) 50%,
-        transparent 100%
-      ),
-      radial-gradient(
-        1px 1px at 91% 81%,
-        oklch(0.86 0.04 60 / 0.16) 50%,
-        transparent 100%
-      ),
-      radial-gradient(
-        1px 1px at 8% 84%,
-        oklch(0.88 0.04 275 / 0.18) 50%,
-        transparent 100%
-      ),
-      radial-gradient(
-        ellipse 65% 38% at 50% 0%,
-        oklch(0.55 0.11 55 / 0.07),
+        ellipse 70% 42% at 50% 0%,
+        oklch(0.62 0.11 58 / 0.09),
         transparent 72%
-      );
+      ),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
+    background-size: 100% 100%, 160px 160px;
+    background-blend-mode: normal, overlay;
+  }
+
+  .editorial-slot {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(
+      160deg,
+      var(--muted) 0%,
+      var(--card) 58%,
+      color-mix(in oklch, var(--primary) 10%, var(--card)) 100%
+    );
+  }
+
+  .editorial-slot::before,
+  .editorial-slot::after {
+    content: "";
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .editorial-slot::before {
+    top: 6px;
+    left: 6px;
+    border-top: 1px solid color-mix(in oklch, var(--primary) 38%, transparent);
+    border-left: 1px solid color-mix(in oklch, var(--primary) 38%, transparent);
+  }
+
+  .editorial-slot::after {
+    bottom: 6px;
+    right: 6px;
+    border-bottom: 1px solid color-mix(in oklch, var(--primary) 38%, transparent);
+    border-right: 1px solid color-mix(in oklch, var(--primary) 38%, transparent);
   }
 }
 
@@ -256,6 +288,7 @@
 [data-slot="message-scroller-viewport"],
 .overflow-y-auto,
 .overflow-auto {
+  overscroll-behavior: contain;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   scrollbar-width: thin;
 }

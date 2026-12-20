@@ -77,6 +77,7 @@ export interface AppSidebarProps {
   activeSurface: WorkspaceSurface;
   onSelectSurface: (surface: WorkspaceSurface) => void;
   combatActive?: boolean;
+  showDevEventLog?: boolean;
 }
 
 export function AppSidebar({
@@ -104,6 +105,7 @@ export function AppSidebar({
   activeSurface,
   onSelectSurface,
   combatActive = false,
+  showDevEventLog = false,
 }: AppSidebarProps) {
   const { playSound } = useSensoryUI();
   const { tier, authenticated, email } = useAuthAccess();
@@ -751,13 +753,17 @@ export function AppSidebar({
                   icon: Grid3x3Icon,
                   dot: combatActive,
                 },
-                {
-                  id: "registro" as const,
-                  label: "Registro",
-                  shortcut: "Alt+4",
-                  icon: ListOrderedIcon,
-                  dot: false,
-                },
+                ...(showDevEventLog
+                  ? [
+                      {
+                        id: "registro" as const,
+                        label: "Registro",
+                        shortcut: "Alt+4",
+                        icon: ListOrderedIcon,
+                        dot: false,
+                      },
+                    ]
+                  : []),
               ] as const
             ).map((item) => {
               const Icon = item.icon;

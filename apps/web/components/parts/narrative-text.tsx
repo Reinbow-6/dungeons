@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import { MarkdownPre } from "@/components/markdown-code";
 import { useSmoothText } from "@/hooks/use-smooth-text";
 import type { StreamSpeed } from "@/lib/settings/app-settings";
+import { cn } from "@/lib/utils";
 
 const DEFAULT_NPC_ENTITIES = [
   "Comandante Mireia",
@@ -86,13 +87,13 @@ function highlightEntitiesInString(
   segments = applyRegex(
     segments,
     pcRegex,
-    "font-medium text-amber-700 dark:text-amber-400",
+    "font-medium text-foreground underline decoration-primary/45 underline-offset-4",
     "pc",
   );
   segments = applyRegex(
     segments,
     npcRegex,
-    "font-medium text-violet-700 dark:text-violet-300",
+    "font-medium text-foreground/95",
     "npc",
   );
   return segments;
@@ -283,12 +284,14 @@ export function NarrativeText({
   streamSpeed = "normal",
   pcNames = [],
   npcNames = [],
+  dropCap = false,
 }: {
   text: string;
   isStreaming?: boolean;
   streamSpeed?: StreamSpeed;
   pcNames?: readonly string[];
   npcNames?: readonly string[];
+  dropCap?: boolean;
 }) {
   const displayedText = useSmoothText(text, isStreaming, streamSpeed);
 
@@ -315,7 +318,7 @@ export function NarrativeText({
     () => ({
       pre: MarkdownPre,
       p: ({ children }) => (
-        <p className="max-w-[68ch] text-foreground">
+        <p className="max-w-[65ch] text-foreground">
           {transformChildren(children, pcRegex, npcRegex, "p")}
         </p>
       ),
@@ -326,19 +329,19 @@ export function NarrativeText({
         const parsed = parseDialogueBlockquote(children);
         if (!parsed) {
           return (
-            <blockquote className="my-3.5 border-l-2 border-primary/80 pl-4 py-0.5 font-serif text-[16.5px] leading-[1.65] text-foreground/95">
+            <blockquote className="my-3.5 border-l-2 border-primary/80 py-0.5 pl-4 font-serif text-base leading-[1.68] text-foreground/95">
               {transformChildren(children, pcRegex, npcRegex, "bq")}
             </blockquote>
           );
         }
         return (
-          <blockquote className="my-3.5 border-l-2 border-primary/80 pl-4 py-0.5 not-italic">
+          <blockquote className="my-3.5 border-l-2 border-primary/80 py-0.5 pl-4 not-italic">
             {parsed.speaker && (
-              <div className="mb-1 font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
+              <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">
                 {parsed.speaker}
               </div>
             )}
-            <div className="whitespace-pre-line font-serif text-[16.5px] leading-[1.65] text-foreground/95">
+            <div className="whitespace-pre-line font-serif text-base leading-[1.68] text-foreground/95">
               {highlightEntitiesInString(
                 parsed.bodyText,
                 pcRegex,
@@ -362,7 +365,12 @@ export function NarrativeText({
   );
 
   return (
-    <div className="typeset typeset-docs text-foreground/92">
+    <div
+      className={cn(
+        "typeset typeset-narrative text-foreground/92",
+        dropCap && "narrative-dropcap",
+      )}
+    >
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {sanitizedDisplayedText}
       </ReactMarkdown>

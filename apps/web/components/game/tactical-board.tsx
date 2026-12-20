@@ -1064,7 +1064,7 @@ export function TacticalBoard({
                         y === rows - 1 && "border-b-0",
                         isInRange && "bg-primary/[0.06] dark:bg-primary/[0.14]",
                         isAoeCell &&
-                          "bg-amber-500/20 ring-1 ring-inset ring-amber-500/50",
+                          "bg-primary/20 ring-1 ring-inset ring-primary/50",
                         isHover &&
                           (hoverBlocked
                             ? "bg-destructive/15 outline-1 outline-destructive -outline-offset-1"

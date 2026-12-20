@@ -93,9 +93,9 @@ export function MessageActions({
           }}
         >
           {isLoadingAudio ? (
-            <Loader2Icon className="animate-spin text-amber-600 dark:text-amber-400" />
+            <Loader2Icon className="animate-spin text-primary" />
           ) : isSpeaking ? (
-            <SquareIcon className="fill-current text-amber-600 dark:text-amber-400" />
+            <SquareIcon className="fill-current text-primary" />
           ) : (
             <Volume2Icon />
           )}

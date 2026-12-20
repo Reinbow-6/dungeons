@@ -39,17 +39,17 @@ const PARTY_STATUS_BADGE: Record<
   estable: {
     label: "ESTABLE",
     className:
-      "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+      "border-primary/40 bg-primary/10 text-primary",
   },
   moribundo: {
     label: "MORIBUNDO",
     className:
-      "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+      "border-destructive/40 bg-destructive/10 text-destructive",
   },
   muerto: {
     label: "MUERTO",
     className:
-      "border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+      "border-destructive/50 bg-destructive/15 text-destructive",
   },
 };
 
@@ -337,7 +337,7 @@ export function EpilogueCard({
                 onClick={() => void handleCopy()}
               >
                 {copied ? (
-                  <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <CheckIcon className="size-3.5 text-success" />
                 ) : (
                   <CopyIcon className="size-3.5" />
                 )}

@@ -101,12 +101,12 @@ export function ContextIcon({
   const dashOffset = ICON_CIRCUMFERENCE * (1 - ratio);
 
   const strokeTone = isBusy
-    ? "text-amber-500"
+    ? "text-primary"
     : ratio >= 0.85
-      ? "text-rose-500"
+      ? "text-destructive"
       : ratio >= 0.65
-        ? "text-amber-500"
-        : "text-emerald-500";
+        ? "text-primary"
+        : "text-success";
 
   return (
     <svg
@@ -226,10 +226,10 @@ export function ContextContentHeader({
 
   const barTone =
     pct >= 85
-      ? "bg-rose-500"
+      ? "bg-destructive"
       : pct >= 65
-        ? "bg-amber-500"
-        : "bg-emerald-500";
+        ? "bg-primary"
+        : "bg-success";
 
   return (
     <div

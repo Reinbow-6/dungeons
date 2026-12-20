@@ -21,12 +21,14 @@ import {
 import { prepareCharacterForCampaign } from "@/lib/game/character-exchange";
 
 export type CharacterPresetId =
-  | "pc_kael"
-  | "pc_brenna"
-  | "pc_lira"
   | "pc_seraphina"
   | "pc_theron"
-  | "pc_orfeo";
+  | "pc_malakor"
+  | "pc_kurok"
+  | "pc_brenna"
+  | "pc_lilly"
+  | "pc_kael"
+  | "pc_pip";
 
 export interface CharacterPresetInfo {
   id: CharacterPresetId;
@@ -38,28 +40,6 @@ export interface CharacterPresetInfo {
 
 export const CHARACTER_PRESETS: CharacterPresetInfo[] = [
   {
-    id: "pc_kael",
-    name: "Kael de Oakhaven",
-    species: "Elfo del Bosque",
-    className: "Explorador",
-    summaryEs: "Sigilo +5 · Percepción/Investigación +4 · Arco corto",
-  },
-  {
-    id: "pc_brenna",
-    name: "Brenna de Piedrafría",
-    species: "Enana de las Colinas",
-    className: "Guerrera",
-    summaryEs: "PG 13 · CA 17 · Atletismo +5 · Supervivencia/Intimidación",
-  },
-  {
-    id: "pc_lira",
-    name: "Lira Vael",
-    species: "Humana",
-    className: "Pícara",
-    summaryEs:
-      "Engaño/Persuasión +4 · Sigilo/Investigación +5 (genera tensión con exploradores)",
-  },
-  {
     id: "pc_seraphina",
     name: "Seraphina Voss",
     species: "Humana",
@@ -70,29 +50,69 @@ export const CHARACTER_PRESETS: CharacterPresetInfo[] = [
   {
     id: "pc_theron",
     name: "Theron Ashveil",
-    species: "Alto Elfo",
-    className: "Mago",
+    species: "Dracónido",
+    className: "Hechicero",
     summaryEs:
-      "Magia arcana (INT CD 13, +5) · Descarga de fuego, Proyectil mágico, Escudo",
+      "Resistencia al fuego · Magia innata (CAR CD 13, +5) · Descarga de fuego, Escudo",
   },
   {
-    id: "pc_orfeo",
-    name: "Orfeo de Valen",
-    species: "Semielfo",
-    className: "Bardo",
+    id: "pc_malakor",
+    name: "Malakor Vane",
+    species: "Tiefling",
+    className: "Brujo",
     summaryEs:
-      "Persuasión/Interpretación +5 · Magia bárdica (CAR CD 13, +5) · Palabra de curación, Dormir, Fuego feérico",
+      "Resistencia al fuego · Magia de pacto (CAR CD 13, +5) · Explosión sobrenatural, Maleficio",
+  },
+  {
+    id: "pc_kurok",
+    name: "Kurok el Quieto",
+    species: "Orco",
+    className: "Monje",
+    summaryEs:
+      "CA 16 sin armadura · Artes marciales (DES/SAB +3) · Acrobacias, Sigilo, Atletismo",
+  },
+  {
+    id: "pc_brenna",
+    name: "Brenna de Piedrafría",
+    species: "Enana de las Colinas",
+    className: "Guerrera",
+    summaryEs: "PG 13 · CA 17 · Atletismo +5 · Supervivencia/Intimidación",
+  },
+  {
+    id: "pc_lilly",
+    name: "Lilly Dedos-Rápidos",
+    species: "Mediana",
+    className: "Pícara",
+    summaryEs:
+      "CA 14 · Sigilo/Investigación +7/+6 · Juego de manos +5 · Dagas y arco corto",
+  },
+  {
+    id: "pc_kael",
+    name: "Kael de Oakhaven",
+    species: "Elfo del Bosque",
+    className: "Explorador",
+    summaryEs: "Sigilo +5 · Percepción/Investigación +4 · Arco corto",
+  },
+  {
+    id: "pc_pip",
+    name: "Pip Bramble",
+    species: "Gnomo",
+    className: "Mago",
+    summaryEs:
+      "Astucia gnómica · Magia arcana (INT CD 13, +5) · Proyectil mágico, Escudo, Dormir",
   },
 ];
 
 export function isPresetId(value: string): value is CharacterPresetId {
   return (
-    value === "pc_kael" ||
-    value === "pc_brenna" ||
-    value === "pc_lira" ||
     value === "pc_seraphina" ||
     value === "pc_theron" ||
-    value === "pc_orfeo"
+    value === "pc_malakor" ||
+    value === "pc_kurok" ||
+    value === "pc_brenna" ||
+    value === "pc_lilly" ||
+    value === "pc_kael" ||
+    value === "pc_pip"
   );
 }
 
@@ -275,12 +295,12 @@ function buildPresetCharacterBase(
     };
   }
 
-  if (presetId === "pc_lira") {
+  if (presetId === "pc_lilly") {
     return {
-      id: "pc_lira",
-      name: "Lira Vael",
-      species: "Humana",
-      speciesId: "human",
+      id: "pc_lilly",
+      name: "Lilly Dedos-Rápidos",
+      species: "Mediana",
+      speciesId: "halfling",
       className: "Pícara",
       classId: "rogue",
       level: 1,
@@ -296,29 +316,32 @@ function buildPresetCharacterBase(
       },
       skillProficiencies: {
         deception: "proficient", // +4
-        insight: "proficient", // +3
         investigation: "expertise", // +6
-        persuasion: "proficient", // +4
+        perception: "proficient", // +3
+        sleight_of_hand: "proficient", // +5
         stealth: "expertise", // +7
       },
       savingThrowProficiencies: ["dex", "int"],
       hp: { current: 9, max: 9, temp: 0 },
-      ac: 13,
+      ac: 14,
       speed: 30,
       conditions: [],
       exhaustionLevel: 0,
+      weaponMasteries: ["dagger", "shortbow"],
       inventory: [
         { itemId: "dagger", name: "Daga", quantity: 2, equipped: true },
+        { itemId: "shortbow", name: "Arco corto", quantity: 1, equipped: true },
+        { itemId: "leather", name: "Armadura de cuero", quantity: 1, equipped: true },
         { itemId: "thieves-tools", name: "Herramientas de ladrón", quantity: 1 },
         { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
         { itemId: "rations", name: "Raciones de viaje", quantity: 2 },
       ],
-      equippedArmorId: null,
+      equippedArmorId: "leather",
       shieldEquipped: false,
       spellSlots: {},
       hitDice: { die: "d8", current: 1, max: 1 },
       concentratingOn: null,
-      features: buildPresetFeatures("rogue", "human"),
+      features: buildPresetFeatures("rogue", "halfling"),
       authority,
       rollAuthority,
     };
@@ -389,8 +412,177 @@ function buildPresetCharacterBase(
     return {
       id: "pc_theron",
       name: "Theron Ashveil",
-      species: "Alto Elfo",
-      speciesId: "high_elf",
+      species: "Dracónido",
+      speciesId: "dragonborn",
+      className: "Hechicero",
+      classId: "sorcerer",
+      level: 1,
+      xp: 0,
+      gold: 15,
+      abilities: {
+        str: 8, // -1
+        dex: 14, // +2
+        con: 14, // +2
+        int: 12, // +1
+        wis: 10, // +0
+        cha: 16, // +3
+      },
+      skillProficiencies: {
+        arcana: "proficient", // +3
+        deception: "proficient", // +5
+        intimidation: "proficient", // +5
+        persuasion: "proficient", // +5
+      },
+      savingThrowProficiencies: ["con", "cha"],
+      hp: { current: 8, max: 8, temp: 0 },
+      ac: 12,
+      speed: 30,
+      conditions: [],
+      exhaustionLevel: 0,
+      resistances: ["fire"],
+      inventory: [
+        { itemId: "dagger", name: "Daga", quantity: 2, equipped: true },
+        { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
+        { itemId: "rations", name: "Raciones de viaje", quantity: 2 },
+      ],
+      equippedArmorId: null,
+      shieldEquipped: false,
+      spellSlots: {
+        "1": { current: 2, max: 2 },
+      },
+      spellcastingAbility: "cha",
+      knownSpells: [
+        "fire-bolt",
+        "ray-of-frost",
+        "prestidigitation",
+        "magic-missile",
+        "burning-hands",
+        "shield",
+      ],
+      hitDice: { die: "d6", current: 1, max: 1 },
+      concentratingOn: null,
+      features: buildPresetFeatures("sorcerer", "dragonborn"),
+      featureUses: {
+        innate_sorcery: { current: 2, max: 2, recharge: "long" },
+      },
+      authority,
+      rollAuthority,
+    };
+  }
+
+  if (presetId === "pc_malakor") {
+    return {
+      id: "pc_malakor",
+      name: "Malakor Vane",
+      species: "Tiefling",
+      speciesId: "tiefling",
+      className: "Brujo",
+      classId: "warlock",
+      level: 1,
+      xp: 0,
+      gold: 15,
+      abilities: {
+        str: 8, // -1
+        dex: 12, // +1
+        con: 14, // +2
+        int: 14, // +2
+        wis: 10, // +0
+        cha: 16, // +3
+      },
+      skillProficiencies: {
+        arcana: "proficient", // +4
+        deception: "proficient", // +5
+        insight: "proficient", // +2
+        persuasion: "proficient", // +5
+      },
+      savingThrowProficiencies: ["wis", "cha"],
+      hp: { current: 10, max: 10, temp: 0 },
+      ac: 12,
+      speed: 30,
+      conditions: [],
+      exhaustionLevel: 0,
+      resistances: ["fire"],
+      inventory: [
+        { itemId: "dagger", name: "Daga", quantity: 1, equipped: true },
+        { itemId: "leather", name: "Armadura de cuero", quantity: 1, equipped: true },
+        { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
+        { itemId: "rations", name: "Raciones de viaje", quantity: 2 },
+      ],
+      equippedArmorId: "leather",
+      shieldEquipped: false,
+      spellSlots: {
+        "1": { current: 1, max: 1 },
+      },
+      spellcastingAbility: "cha",
+      knownSpells: [
+        "eldritch-blast",
+        "chill-touch",
+        "thaumaturgy",
+        "hex",
+        "hellish-rebuke",
+      ],
+      hitDice: { die: "d8", current: 1, max: 1 },
+      concentratingOn: null,
+      features: buildPresetFeatures("warlock", "tiefling"),
+      authority,
+      rollAuthority,
+    };
+  }
+
+  if (presetId === "pc_kurok") {
+    return {
+      id: "pc_kurok",
+      name: "Kurok el Quieto",
+      species: "Orco",
+      speciesId: "orc",
+      className: "Monje",
+      classId: "monk",
+      level: 1,
+      xp: 0,
+      gold: 15,
+      abilities: {
+        str: 12, // +1
+        dex: 16, // +3
+        con: 14, // +2
+        int: 10, // +0
+        wis: 16, // +3
+        cha: 8, // -1
+      },
+      skillProficiencies: {
+        acrobatics: "proficient", // +5
+        athletics: "proficient", // +3
+        insight: "proficient", // +5
+        stealth: "proficient", // +5
+      },
+      savingThrowProficiencies: ["str", "dex"],
+      hp: { current: 10, max: 10, temp: 0 },
+      ac: 16,
+      speed: 30,
+      conditions: [],
+      exhaustionLevel: 0,
+      inventory: [
+        { itemId: "shortsword", name: "Espada corta", quantity: 1, equipped: true },
+        { itemId: "dart", name: "Dardo", quantity: 10 },
+        { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
+        { itemId: "rations", name: "Raciones de viaje", quantity: 3 },
+      ],
+      equippedArmorId: null,
+      shieldEquipped: false,
+      spellSlots: {},
+      hitDice: { die: "d8", current: 1, max: 1 },
+      concentratingOn: null,
+      features: buildPresetFeatures("monk", "orc"),
+      authority,
+      rollAuthority,
+    };
+  }
+
+  if (presetId === "pc_pip") {
+    return {
+      id: "pc_pip",
+      name: "Pip Bramble",
+      species: "Gnomo",
+      speciesId: "gnome",
       className: "Mago",
       classId: "wizard",
       level: 1,
@@ -431,6 +623,7 @@ function buildPresetCharacterBase(
       knownSpells: [
         "fire-bolt",
         "ray-of-frost",
+        "prestidigitation",
         "magic-missile",
         "burning-hands",
         "shield",
@@ -438,73 +631,9 @@ function buildPresetCharacterBase(
       ],
       hitDice: { die: "d6", current: 1, max: 1 },
       concentratingOn: null,
-      features: buildPresetFeatures("wizard", "high_elf"),
+      features: buildPresetFeatures("wizard", "gnome"),
       featureUses: {
         arcane_recovery: { current: 1, max: 1, recharge: "long" },
-      },
-      authority,
-      rollAuthority,
-    };
-  }
-
-  if (presetId === "pc_orfeo") {
-    return {
-      id: "pc_orfeo",
-      name: "Orfeo de Valen",
-      species: "Semielfo",
-      speciesId: "half_elf",
-      className: "Bardo",
-      classId: "bard",
-      level: 1,
-      xp: 0,
-      gold: 15,
-      abilities: {
-        str: 10, // +0
-        dex: 14, // +2
-        con: 12, // +1
-        int: 12, // +1
-        wis: 10, // +0
-        cha: 16, // +3
-      },
-      skillProficiencies: {
-        deception: "proficient", // +5
-        insight: "proficient", // +2
-        perception: "proficient", // +2
-        performance: "proficient", // +5
-        persuasion: "proficient", // +5
-      },
-      savingThrowProficiencies: ["dex", "cha"],
-      hp: { current: 9, max: 9, temp: 0 },
-      ac: 13,
-      speed: 30,
-      conditions: [],
-      exhaustionLevel: 0,
-      inventory: [
-        { itemId: "rapier", name: "Estoque", quantity: 1, equipped: true },
-        { itemId: "dagger", name: "Daga", quantity: 1, equipped: true },
-        { itemId: "leather", name: "Armadura de cuero", quantity: 1, equipped: true },
-        { itemId: "potion-of-healing", name: "Poción de curación", quantity: 1 },
-        { itemId: "rations", name: "Raciones de viaje", quantity: 3 },
-      ],
-      equippedArmorId: "leather",
-      shieldEquipped: false,
-      spellSlots: {
-        "1": { current: 2, max: 2 },
-      },
-      spellcastingAbility: "cha",
-      knownSpells: [
-        "guidance",
-        "healing-word",
-        "cure-wounds",
-        "bane",
-        "sleep",
-        "faerie-fire",
-      ],
-      hitDice: { die: "d8", current: 1, max: 1 },
-      concentratingOn: null,
-      features: buildPresetFeatures("bard", "half_elf"),
-      featureUses: {
-        bardic_inspiration: { current: 3, max: 3, recharge: "long" },
       },
       authority,
       rollAuthority,

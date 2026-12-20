@@ -636,7 +636,7 @@ export function AuthDialog({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-primary/25 bg-primary/10 text-primary">
               <FlameIcon className="size-4" />
             </span>
             <div>
@@ -672,9 +672,9 @@ export function AuthDialog({
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-none border px-2.5 py-0.5 font-medium",
                 access.authenticated && access.whitelisted
-                  ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  ? "border-success/35 bg-success/15 text-success"
                   : access.authenticated
-                    ? "border-amber-500/35 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    ? "border-primary/35 bg-primary/15 text-primary"
                     : "border-border/80 bg-muted/70 text-foreground",
               )}
             >
@@ -715,8 +715,8 @@ export function AuthDialog({
         )}
 
         {noticeMsg && (
-          <Alert className="border-amber-500/35 bg-amber-500/10">
-            <SparklesIcon className="size-4 text-amber-600 dark:text-amber-400" />
+          <Alert className="border-primary/35 bg-primary/10">
+            <SparklesIcon className="size-4 text-primary" />
             <AlertTitle>Aviso de autenticación</AlertTitle>
             <AlertDescription>{noticeMsg}</AlertDescription>
           </Alert>
@@ -746,7 +746,7 @@ export function AuthDialog({
           </div>
         ) : !access.supabaseConfigured ? (
           <Alert>
-            <ShieldAlertIcon className="size-4 text-amber-600 dark:text-amber-400" />
+            <ShieldAlertIcon className="size-4 text-primary" />
             <AlertTitle>Supabase Auth sin configurar</AlertTitle>
             <AlertDescription>
               Faltan variables públicas de Supabase en este entorno. Podés
@@ -909,10 +909,10 @@ export function AuthButton({ className }: { className?: string }) {
                 "h-7 gap-1.5 rounded-none px-2.5 text-xs",
                 access.authenticated &&
                   access.whitelisted &&
-                  "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300",
+                  "border-success/35 bg-success/10 text-success hover:bg-success/20",
                 access.authenticated &&
                   !access.whitelisted &&
-                  "border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300",
+                  "border-primary/35 bg-primary/10 text-primary hover:bg-primary/20",
                 className,
               )}
             >

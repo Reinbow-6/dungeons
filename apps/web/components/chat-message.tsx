@@ -1,11 +1,7 @@
 "use client";
 
 import type { Character, GameEvent, RulesetProfile } from "@dungeons/rules";
-import {
-  ChevronDownIcon,
-  SparklesIcon,
-  UsersIcon,
-} from "lucide-react";
+import { ChevronDownIcon, UsersIcon } from "lucide-react";
 import * as React from "react";
 
 import type { SuggestedActionItem } from "@/agent/types";
@@ -107,10 +103,10 @@ function isDmToolPart(part: StepPart): part is DmToolPart {
 }
 
 const OUTCOME_TONE_CLASS: Record<TurnOutcomeSummary["tone"], string> = {
-  emerald: "text-emerald-600 dark:text-emerald-400",
-  rose: "text-rose-600 dark:text-rose-400",
-  amber: "text-amber-600 dark:text-amber-300",
-  indigo: "text-indigo-600 dark:text-indigo-300",
+  emerald: "text-success",
+  rose: "text-destructive",
+  amber: "text-primary",
+  indigo: "text-dice",
   neutral: "text-muted-foreground",
 };
 
@@ -197,7 +193,7 @@ function CollapsibleEngineTrace({
           playSound(next ? "overlay.expand" : "overlay.collapse");
           setExpanded(next);
         }}
-        className="inline-flex min-h-7 items-center gap-1.5 rounded-none border border-border/70 border-l-2 border-l-amber-500/70 bg-card/60 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex min-h-7 items-center gap-1.5 rounded-none border border-border/70 border-l-2 border-l-dice/60 bg-card/60 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <DieIcon die="d20" className="size-3.5 text-dice" />
         <span>
@@ -297,9 +293,9 @@ export const ChatMessage = React.memo(function ChatMessage({
     if (parsedParty.kind === "round") {
       return (
         <div className="flex justify-end">
-          <div className="w-full max-w-[92%] rounded-none border border-border border-l-2 border-l-amber-500/80 bg-amber-500/[0.05] px-3.5 py-3 dark:bg-amber-950/20 sm:max-w-[82%]">
+          <div className="w-full max-w-[92%] rounded-none border border-border border-l-2 border-l-primary bg-primary/[0.06] px-3.5 py-3 dark:bg-primary/[0.14] sm:max-w-[82%]">
             <div className="mb-2 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-amber-700 uppercase dark:text-amber-300">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.12em] text-primary uppercase">
                 <UsersIcon className="size-3.5" />
                 Escena grupal · {parsedParty.entries.length} acciones
               </span>
@@ -326,7 +322,7 @@ export const ChatMessage = React.memo(function ChatMessage({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-amber-700 dark:text-amber-400">
+                        <span className="truncate text-xs font-semibold text-primary">
                           {speaker}
                         </span>
                         {ch?.playerName && (
@@ -358,11 +354,11 @@ export const ChatMessage = React.memo(function ChatMessage({
 
     return (
       <div className="flex justify-end">
-        <div className="w-full max-w-[88%] rounded-none border border-border border-l-2 border-l-amber-500/80 bg-amber-500/[0.05] px-3.5 py-3 dark:bg-amber-950/20 sm:max-w-[78%]">
+        <div className="w-full max-w-[88%] rounded-none border border-border border-l-2 border-l-primary bg-primary/[0.06] px-3.5 py-3 dark:bg-primary/[0.14] sm:max-w-[78%]">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-xs font-semibold tracking-tight text-amber-700 dark:text-amber-400">
+                <span className="truncate text-xs font-semibold tracking-tight text-primary">
                   {displayName}
                 </span>
                 {singleChar?.playerName && (
@@ -434,16 +430,10 @@ export const ChatMessage = React.memo(function ChatMessage({
       <MessageContent className="w-full gap-3">
         {resolvedSceneHeader && (
           <div className="mb-1 border-b border-border pb-3">
-            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-              <span className="inline-flex size-5 items-center justify-center rounded-none border border-primary/35 bg-primary/10 text-primary">
-                <SparklesIcon className="size-3" />
-              </span>
-              <span>Director de Juego</span>
-            </div>
-            <div className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-muted-foreground">
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
               {resolvedSceneHeader.microLabel}
             </div>
-            <h2 className="mt-0.5 font-serif text-xl font-semibold tracking-tight text-foreground">
+            <h2 className="mt-0.5 font-serif text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
               {resolvedSceneHeader.title}
             </h2>
           </div>
@@ -606,6 +596,9 @@ export const ChatMessage = React.memo(function ChatMessage({
                 streamSpeed={streamSpeed}
                 pcNames={pcNames}
                 npcNames={npcNames}
+                dropCap={
+                  Boolean(resolvedSceneHeader) && index === firstTextBlockIndex
+                }
               />
             );
           });

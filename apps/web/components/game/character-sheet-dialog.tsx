@@ -193,15 +193,15 @@ export function CharacterSheetDialog({
                   className={cn(
                     "rounded-none border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase",
                     isHybrid
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      : "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                      ? "border-primary/40 bg-primary/15 text-primary"
+                      : "border-success/40 bg-success/15 text-success",
                   )}
                 >
                   {isHybrid ? "Manual" : "Auto"}
                 </span>
                 {character.hp.current <= 0 &&
                   (character.deathSaves?.failures ?? 0) >= 3 && (
-                    <span className="rounded-none border border-rose-500/50 bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-rose-700 dark:text-rose-300">
+                    <span className="rounded-none border border-destructive/50 bg-destructive/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-destructive">
                       Muerto
                     </span>
                   )}
@@ -286,7 +286,7 @@ export function CharacterSheetDialog({
             <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               <div className="rounded-none border border-border bg-card/85 p-2.5">
                 <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  <HeartPulseIcon className="size-3 text-rose-500" />
+                  <HeartPulseIcon className="size-3 text-destructive" />
                   <span>Puntos de golpe</span>
                 </div>
                 <p className="mt-1 font-mono text-base font-semibold tabular-nums">
@@ -309,7 +309,7 @@ export function CharacterSheetDialog({
 
               <div className="rounded-none border border-border bg-card/85 p-2.5">
                 <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  <ShieldIcon className="size-3 text-sky-500" />
+                  <ShieldIcon className="size-3 text-dice" />
                   <span>Clase Armadura</span>
                 </div>
                 <p className="mt-1 font-mono text-base font-semibold tabular-nums">
@@ -356,10 +356,10 @@ export function CharacterSheetDialog({
 
               <div className="rounded-none border border-border bg-card/85 p-2.5">
                 <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  <CoinsIcon className="size-3 text-amber-500" />
+                  <CoinsIcon className="size-3 text-primary" />
                   <span>Oro</span>
                 </div>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-primary">
                   {goldPo.toLocaleString("es-AR")} po
                 </p>
               </div>
@@ -394,7 +394,7 @@ export function CharacterSheetDialog({
                 <div
                   className={cn(
                     "h-full rounded-none transition-all",
-                    canLevelUp ? "bg-emerald-500" : "bg-amber-500",
+                    canLevelUp ? "bg-success" : "bg-primary",
                   )}
                   style={{ width: `${xpPct}%` }}
                 />
@@ -468,12 +468,12 @@ export function CharacterSheetDialog({
                           </span>
                           <span className="flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums">
                             {breakdown.grantsAdvantage && (
-                              <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                              <span className="text-[10px] text-success">
                                 V
                               </span>
                             )}
                             {breakdown.imposesDisadvantage && (
-                              <span className="text-[10px] text-rose-600 dark:text-rose-400">
+                              <span className="text-[10px] text-destructive">
                                 D
                               </span>
                             )}
@@ -491,32 +491,32 @@ export function CharacterSheetDialog({
                   character.concentratingOn) && (
                   <section className="rounded-none border border-border bg-card/80 p-3">
                     <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                      <SparklesIcon className="size-3.5 text-amber-500" />
+                      <SparklesIcon className="size-3.5 text-primary" />
                       <span>Estados y efectos</span>
                     </h3>
                     <div className="flex flex-wrap gap-1.5">
                       {(character.exhaustionLevel ?? 0) > 0 && (
-                        <span className="rounded-none border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                        <span className="rounded-none border border-primary/40 bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary">
                           Agotamiento Nv.{character.exhaustionLevel}
                         </span>
                       )}
                       {character.conditions.map((c) => (
                         <span
                           key={c}
-                          className="rounded-none border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300"
+                          className="rounded-none border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive"
                         >
                           {CONDITION_LABELS_ES[c] ?? c}
                         </span>
                       ))}
                       {character.concentratingOn && (
-                        <span className="rounded-none border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                        <span className="rounded-none border border-dice/40 bg-dice/15 px-2 py-0.5 text-[11px] font-medium text-dice">
                           Concentración: {character.concentratingOn}
                         </span>
                       )}
                       {character.activeEffects?.map((eff) => (
                         <span
                           key={eff.id}
-                          className="rounded-none border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300"
+                          className="rounded-none border border-success/35 bg-success/10 px-2 py-0.5 text-[11px] text-success"
                         >
                           {eff.labelEs}
                         </span>
@@ -528,7 +528,7 @@ export function CharacterSheetDialog({
                 {features.length > 0 && (
                   <section className="rounded-none border border-border bg-card/80 p-3">
                     <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                      <AwardIcon className="size-3.5 text-amber-500" />
+                      <AwardIcon className="size-3.5 text-primary" />
                       <span>Rasgos y dotes ({features.length})</span>
                     </h3>
                     <div className="flex flex-col gap-2">
@@ -548,7 +548,7 @@ export function CharacterSheetDialog({
                               </span>
                               <div className="flex items-center gap-1">
                                 {pool && (
-                                  <span className="rounded-none border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-indigo-700 dark:text-indigo-300">
+                                  <span className="rounded-none border border-dice/35 bg-dice/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-dice">
                                     {pool.current}/{pool.max} ·{" "}
                                     {pool.recharge === "short" ? "corto" : "largo"}
                                   </span>
@@ -605,7 +605,7 @@ export function CharacterSheetDialog({
                               className={cn(
                                 "shrink-0 font-mono text-[10px]",
                                 tier === "expertise"
-                                  ? "text-amber-500"
+                                  ? "text-primary"
                                   : tier === "proficient"
                                     ? "text-primary"
                                     : "text-muted-foreground/45",
@@ -642,7 +642,7 @@ export function CharacterSheetDialog({
 
                 <section className="rounded-none border border-border bg-card/80 p-3">
                   <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    <SwordsIcon className="size-3.5 text-rose-500" />
+                    <SwordsIcon className="size-3.5 text-destructive" />
                     <span>Ataques y combate</span>
                   </h3>
                   <div className="flex flex-col gap-1.5">
@@ -675,7 +675,7 @@ export function CharacterSheetDialog({
                   (character.knownSpells?.length ?? 0) > 0) && (
                   <section className="rounded-none border border-border bg-card/80 p-3">
                     <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                      <BookOpenIcon className="size-3.5 text-indigo-500" />
+                      <BookOpenIcon className="size-3.5 text-dice" />
                       <span>Grimorio y conjuros</span>
                     </h3>
                     {spellStats && (
@@ -697,7 +697,7 @@ export function CharacterSheetDialog({
                         {spellSlotEntries.map(([lvl, slot]) => (
                           <span
                             key={lvl}
-                            className="rounded-none border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 font-mono text-[11px] text-indigo-700 dark:text-indigo-300"
+                            className="rounded-none border border-dice/35 bg-dice/10 px-2 py-0.5 font-mono text-[11px] text-dice"
                           >
                             Nv.{lvl}: {slot.current}/{slot.max}
                           </span>
@@ -717,7 +717,7 @@ export function CharacterSheetDialog({
 
                 <section className="rounded-none border border-border bg-card/80 p-3">
                   <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    <BackpackIcon className="size-3.5 text-emerald-500" />
+                    <BackpackIcon className="size-3.5 text-success" />
                     <span>Equipo e inventario ({character.inventory.length})</span>
                   </h3>
                   {character.inventory.length === 0 ? (
@@ -744,7 +744,7 @@ export function CharacterSheetDialog({
                             <div className="flex min-w-0 items-center gap-1.5">
                               <span className="truncate">{item.name}</span>
                               {isEquipped && (
-                                <span className="shrink-0 rounded-none border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 font-mono text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300">
+                                <span className="shrink-0 rounded-none border border-success/40 bg-success/15 px-1 py-0.5 font-mono text-[10px] font-medium text-success">
                                   [Equipado]
                                 </span>
                               )}

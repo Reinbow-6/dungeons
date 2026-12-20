@@ -36,7 +36,7 @@ async function setupRuntime(options: {
   presetId?:
     | "pc_kael"
     | "pc_brenna"
-    | "pc_lira"
+    | "pc_lilly"
     | "pc_seraphina"
     | "pc_theron";
   ruleset?: "5e-lite" | "5e-full";
@@ -95,14 +95,14 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
     expect(promptDigital).toContain("investigation: +4");
     expect(promptDigital).toContain("MODO AUTO");
 
-    const hybrid = await setupRuntime({ mode: "hybrid", presetId: "pc_lira" });
+    const hybrid = await setupRuntime({ mode: "hybrid", presetId: "pc_lilly" });
     const promptHybrid = buildDmSystemPrompt(
       hybrid.rt.getState(),
       hybrid.rt.getEvents(),
     );
     expect(promptHybrid).toContain("player-declared");
     expect(promptHybrid).toContain("MODO MANUAL");
-    expect(promptHybrid).toContain("Lira Vael");
+    expect(promptHybrid).toContain("Lilly Dedos-Rápidos");
   });
 
   it("incluye el texto de lectura al entrar a una escena y lo retira al cambiar", async () => {
@@ -623,7 +623,7 @@ describe("DM agent (Eve architecture) & Aguas Quietas E2E", () => {
       theronRun.rt.getEvents(),
     );
     expect(theronPrompt).toContain("Theron Ashveil");
-    expect(theronPrompt).toContain("Magia (INT): CD 13 | Ataque +5");
+    expect(theronPrompt).toContain("Magia (CHA): CD 13 | Ataque +5");
     expect(theronPrompt).toContain("magic-missile");
 
     const tools = createDmTools(seraphinaRun.rt);

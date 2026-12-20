@@ -1,26 +1,17 @@
 "use client"
 
 import {
-  CORE_SPELLS_521,
   computeEffectiveRollModeForActor,
   type Character,
-  type CoreSpellSpec,
   type GameEvent,
   type GameState,
   type RulesetProfile,
 } from "@dungeons/rules"
+import { spellDisplayName } from "@dungeons/srd"
 import {
-  getSpell,
-  resolveSpellQuery,
-  spellDisplayName,
-  type SrdSpell,
-} from "@dungeons/srd"
-import {
-  ArrowRightIcon,
   CheckIcon,
   LoaderCircleIcon,
   SparklesIcon,
-  XIcon,
 } from "lucide-react"
 import * as React from "react"
 
@@ -35,7 +26,21 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider"
 import { pushToast } from "@/components/ui/toaster"
+import {
+  CHECK_STEPS,
+  SKILL_LABELS,
+  addUpcastDiceExpr,
+  findActiveBonusDie,
+  parseDiceSpec,
+  resolveCardSpell,
+  rollDie,
+  scaleCantripDiceExpr,
+  type VerifiedCheck,
+} from "@/components/game/hybrid-check-helpers"
+import { HybridCheckVerifiedView } from "@/components/game/hybrid-check-verified"
 import { cn } from "@/lib/utils"
+
+export { findActiveBonusDie, parseDiceSpec }
 
 export interface HybridCheckCardProps {
   campaignId: string
@@ -88,178 +93,6 @@ export interface HybridCheckCardProps {
     event: GameEvent,
     stateVersion?: number
   ) => void
-}
-
-type VerifiedCheck = {
-  result: DeclareCheckToolOutput
-  state: GameState
-  event: GameEvent
-  stateVersion?: number
-}
-
-const CHECK_STEPS = ["Desafío", "Dados físicos", "Resultado"] as const
-const SKILL_LABELS: Record<string, string> = {
-  acrobatics: "Acrobacias",
-  animal_handling: "Trato con animales",
-  arcana: "Arcanos",
-  athletics: "Atletismo",
-  deception: "Engaño",
-  history: "Historia",
-  insight: "Perspicacia",
-  intimidation: "Intimidación",
-  investigation: "Investigación",
-  medicine: "Medicina",
-  nature: "Naturaleza",
-  perception: "Percepción",
-  performance: "Interpretación",
-  persuasion: "Persuasión",
-  religion: "Religión",
-  sleight_of_hand: "Juego de manos",
-  stealth: "Sigilo",
-  survival: "Supervivencia",
-  str: "Fuerza",
-  dex: "Destreza",
-  con: "Constitución",
-  int: "Inteligencia",
-  wis: "Sabiduría",
-  cha: "Carisma",
-}
-
-function resolveCardSpell(
-  spellId?: string,
-  skill?: string,
-): { core: CoreSpellSpec | undefined; srd: SrdSpell | undefined } {
-  const raw = (spellId ?? skill ?? "").trim()
-  if (!raw) return { core: undefined, srd: undefined }
-  const norm = raw.toLowerCase().replace(/[\s_]+/g, "-")
-  const directCore = CORE_SPELLS_521[norm]
-  const directSrd = getSpell(norm)
-  if (directCore || directSrd) {
-    return { core: directCore, srd: directSrd }
-  }
-  const queried = resolveSpellQuery(raw)
-  if (queried.ok) {
-    return {
-      core: CORE_SPELLS_521[queried.spell.index],
-      srd: queried.spell,
-    }
-  }
-  return { core: undefined, srd: undefined }
-}
-
-/**
- * Parses standard dice expressions (`2d6`, `1d8+3`) and multi-ray expressions
- * (`3×(2d6)`, `3x(1d4+1)`) into total dice count, sides, and a clean label.
- */
-export function parseDiceSpec(rawExpr: string): {
-  count: number
-  sides: number
-  label: string
-} {
-  const expr = rawExpr.trim()
-  const multiMatch =
-    /^\s*(\d+)\s*[×x*]\s*\(\s*(\d+)?\s*d(\d+)(?:\s*[+-]\s*\d+)?\s*\)\s*$/i.exec(
-      expr,
-    )
-  if (multiMatch) {
-    const projectiles = Math.max(1, Number(multiMatch[1]))
-    const perCount = multiMatch[2] ? Math.max(1, Number(multiMatch[2])) : 1
-    const sides = Math.max(2, Math.min(100, Number(multiMatch[3])))
-    const totalCount = Math.max(1, Math.min(40, projectiles * perCount))
-    return { count: totalCount, sides, label: `${totalCount}d${sides}` }
-  }
-
-  const m = /^\s*(\d+)?\s*d(\d+)/i.exec(expr)
-  const count = m && m[1] ? Math.max(1, Math.min(40, Number(m[1]))) : 1
-  const sides = m ? Math.max(2, Math.min(100, Number(m[2]))) : 6
-  return { count, sides, label: `${count}d${sides}` }
-}
-
-function scaleCantripDiceExpr(baseDice: string, casterLevel: number): string {
-  const tier =
-    casterLevel >= 17 ? 4 : casterLevel >= 11 ? 3 : casterLevel >= 5 ? 2 : 1
-  if (tier === 1) return baseDice
-  const match = /^(\d+)d(\d+)([+-]\d+)?$/i.exec(baseDice.trim())
-  if (!match) return baseDice
-  const count = Number(match[1]) * tier
-  return `${count}d${match[2]}${match[3] ?? ""}`
-}
-
-function addUpcastDiceExpr(
-  baseDice: string,
-  upcastDicePerLevel: string | undefined,
-  extraLevels: number,
-): string {
-  if (!upcastDicePerLevel || extraLevels <= 0) return baseDice
-  const baseMatch = /^(\d+)d(\d+)([+-]\d+)?$/i.exec(baseDice.trim())
-  const upMatch = /^(\d+)d(\d+)$/i.exec(upcastDicePerLevel.trim())
-  if (baseMatch && upMatch && baseMatch[2] === upMatch[2]) {
-    const totalCount = Number(baseMatch[1]) + Number(upMatch[1]) * extraLevels
-    return `${totalCount}d${baseMatch[2]}${baseMatch[3] ?? ""}`
-  }
-  return baseDice
-}
-
-export function findActiveBonusDie(
-  actor: Character | null | undefined,
-  purpose:
-    | "check"
-    | "investigate"
-    | "save"
-    | "attack"
-    | "initiative"
-    | "damage"
-    | "death_save"
-    | "spell"
-    | "short_rest"
-    | undefined,
-  spellId?: string,
-  skill?: string,
-): { label: string; dice: string; maxSides: number } | null {
-  if (
-    !actor?.activeEffects?.length ||
-    purpose === "damage" ||
-    purpose === "short_rest"
-  ) {
-    return null
-  }
-  let targetKind: "save" | "attack" | "check" =
-    purpose === "save" ? "save" : purpose === "attack" ? "attack" : "check"
-  if (purpose === "spell") {
-    const { core, srd } = resolveCardSpell(spellId, skill)
-    const isSpellAttack = core
-      ? core.kind === "attack"
-      : Boolean(srd?.attackType)
-    if (!isSpellAttack) {
-      return null
-    }
-    targetKind = "attack"
-  }
-  for (const eff of actor.activeEffects) {
-    for (const mod of eff.modifiers) {
-      if (!mod.dice) continue
-      const matches = mod.target === "d20" || mod.target === targetKind
-      if (!matches) continue
-      const m = /^\s*[+-]?\s*\d*d(\d+)\s*$/i.exec(mod.dice)
-      const sides = m ? Number(m[1]) : 4
-      return {
-        label: eff.labelEs || mod.labelEs,
-        dice: mod.dice,
-        maxSides: Number.isFinite(sides) && sides >= 2 ? sides : 4,
-      }
-    }
-  }
-  return null
-}
-
-function rollDie(sides: number): number {
-  const safeSides = Math.max(2, Math.trunc(sides))
-  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-    const buf = new Uint32Array(1)
-    crypto.getRandomValues(buf)
-    return (buf[0]! % safeSides) + 1
-  }
-  return Math.floor(Math.random() * safeSides) + 1
 }
 
 export function HybridCheckCard({
@@ -922,9 +755,9 @@ export function HybridCheckCard({
   const content = (
     <section
       aria-label={`Tirada física de ${headerTitle}`}
-      className="overflow-hidden rounded-none border border-border border-l-2 border-l-amber-500 bg-card text-card-foreground"
+      className="overflow-hidden rounded-none border border-border border-l-2 border-l-dice bg-card text-card-foreground"
     >
-      <div className="border-b border-border bg-amber-500/[0.06] px-4 py-4 sm:px-5">
+      <div className="border-b border-border bg-dice/[0.06] px-4 py-4 sm:px-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
             <span className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-dice/40 bg-dice/10 text-dice">
@@ -941,7 +774,7 @@ export function HybridCheckCard({
               )}
             </span>
             <div className="min-w-0">
-              <p className="text-[10px] font-semibold tracking-[0.18em] text-amber-700 uppercase dark:text-amber-300">
+              <p className="text-[10px] font-semibold tracking-[0.12em] text-dice uppercase">
                 Tirada física
                 {actorName
                   ? ` · ${actorName}${playerName ? ` (${playerName})` : ""}`
@@ -963,7 +796,7 @@ export function HybridCheckCard({
               </span>
             )}
             {queuePosition && queuePosition.total > 1 && (
-              <span className="rounded-none border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-700 tabular-nums dark:text-amber-300">
+              <span className="rounded-none border border-primary/35 bg-primary/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-primary tabular-nums">
                 Tirada {queuePosition.current} de {queuePosition.total}
               </span>
             )}
@@ -1001,11 +834,11 @@ export function HybridCheckCard({
               >
                 <span
                   aria-hidden="true"
-                  className={`inline-flex size-4 shrink-0 items-center justify-center rounded-none border font-mono text-[9px] font-semibold tabular-nums ${
+                  className={`inline-flex size-4 shrink-0 items-center justify-center rounded-none border font-mono text-[10px] font-semibold tabular-nums ${
                     isComplete
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      ? "border-primary/40 bg-primary/15 text-primary"
                       : isCurrent
-                        ? "border-amber-500 bg-amber-500 text-amber-950"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-background/50 text-muted-foreground"
                   }`}
                 >
@@ -1036,7 +869,7 @@ export function HybridCheckCard({
               {promptEs}
             </p>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-amber-500/35 bg-amber-500/[0.06] px-3 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-primary/35 bg-primary/[0.06] px-3 py-2.5 text-xs text-primary">
             <span className="inline-flex items-center gap-2">
               <LoaderCircleIcon className="size-3.5 animate-spin shrink-0" />
               <span>{readOnlyReasonEs}</span>
@@ -1072,263 +905,26 @@ export function HybridCheckCard({
           </div>
         </div>
       ) : verifiedCheck ? (
-        <div
-          aria-live="polite"
-          className="flex flex-col gap-4 p-4 motion-reduce:animate-none sm:p-5"
-        >
-          <div
-            className={`rounded-none border border-l-2 p-4 ${
-              verifiedCheck.result.success
-                ? "border-emerald-500/35 border-l-emerald-500 bg-emerald-500/[0.07]"
-                : "border-rose-500/35 border-l-rose-500 bg-rose-500/[0.06]"
-            }`}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p
-                  className={`text-xs font-semibold tracking-[0.14em] uppercase ${
-                    verifiedCheck.result.success
-                      ? "text-emerald-700 dark:text-emerald-300"
-                      : "text-rose-700 dark:text-rose-300"
-                  }`}
-                >
-                  Resultado verificado
-                </p>
-                <h3 className="mt-1 font-serif text-2xl font-semibold tracking-tight sm:text-3xl">
-                  {verifiedCheck.result.success
-                    ? "Lo lograste"
-                    : "No alcanzó esta vez"}
-                </h3>
-              </div>
-              <div className="text-right">
-                <p className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
-                  Total
-                </p>
-                <p className="font-mono text-3xl font-bold text-foreground tabular-nums">
-                  {verifiedCheck.result.declaredTotal}
-                </p>
-              </div>
-            </div>
-            <p className="mt-2 text-sm text-muted-foreground">
-              {verifiedCheck.result.purpose === "attack"
-                ? verifiedCheck.result.hit
-                  ? `Impacto${verifiedCheck.result.isCritical ? " CRÍTICO" : ""} contra ${verifiedCheck.result.targetName ?? "objetivo"}: ${verifiedCheck.result.damageApplied ?? 0} de daño (${verifiedCheck.result.damageType ?? ""}).${verifiedCheck.result.targetDefeated ? " ¡Derrotado!" : ` (${verifiedCheck.result.targetHpAfter ?? "?"} PG restantes)`}${verifiedCheck.result.nextActiveCombatantName ? ` · Siguiente turno: ${verifiedCheck.result.nextActiveCombatantName}.` : ""}`
-                  : `El ataque no superó la CA ${verifiedCheck.result.dc}.${verifiedCheck.result.nextActiveCombatantName ? ` Siguiente turno: ${verifiedCheck.result.nextActiveCombatantName}.` : ""}`
-                : verifiedCheck.result.purpose === "spell"
-                  ? verifiedCheck.result.hit === false
-                    ? `${verifiedCheck.result.spellNameEs ?? spellLabel} no superó la CA ${verifiedCheck.result.dc}.`
-                    : verifiedCheck.result.damageApplied !== undefined
-                      ? `${verifiedCheck.result.spellNameEs ?? spellLabel}${verifiedCheck.result.isCritical ? " ¡CRÍTICO!" : ""}: ${verifiedCheck.result.damageApplied} de daño${verifiedCheck.result.damageType ? ` (${verifiedCheck.result.damageType})` : ""}${verifiedCheck.result.targetName ? ` a ${verifiedCheck.result.targetName}` : ""}.`
-                      : verifiedCheck.result.healingApplied !== undefined
-                        ? `${verifiedCheck.result.spellNameEs ?? spellLabel}: +${verifiedCheck.result.healingApplied} PG${verifiedCheck.result.targetName ? ` para ${verifiedCheck.result.targetName}` : ""}.`
-                        : (verifiedCheck.result.messageEs ?? `${verifiedCheck.result.spellNameEs ?? spellLabel} resuelto.`)
-                  : verifiedCheck.result.purpose === "initiative"
-                    ? `Iniciativa fijada en ${verifiedCheck.result.declaredTotal}.`
-                    : verifiedCheck.result.purpose === "damage"
-                      ? `Daño aplicado: ${verifiedCheck.result.damageApplied ?? verifiedCheck.result.declaredTotal}.`
-                      : verifiedCheck.result.margin >= 0
-                        ? `Superaste la CD por ${verifiedCheck.result.margin}.`
-                        : `Te faltó ${Math.abs(verifiedCheck.result.margin)} para alcanzar la CD.`}
-            </p>
-            {verifiedCheck.result.unlockedClues &&
-              verifiedCheck.result.unlockedClues.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-emerald-500/20 pt-2.5">
-                  {verifiedCheck.result.unlockedClues.map((clue) => (
-                    <span
-                      key={clue.id}
-                      className="rounded-none border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
-                    >
-                      Pista: {clue.titleEs}
-                    </span>
-                  ))}
-                </div>
-              )}
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <p className="text-[10px] font-semibold tracking-[0.16em] text-muted-foreground uppercase">
-              Desglose de la tirada
-            </p>
-            <div className="grid grid-cols-3 divide-x divide-border border border-border bg-muted/20">
-              {verifiedCheck.result.purpose === "spell" &&
-              verifiedCheck.result.hit === undefined ? (
-                <>
-                  <div className="p-3">
-                    <p className="text-[10px] text-muted-foreground">
-                      Dados físicos
-                    </p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
-                      {verifiedCheck.result.dieResults.join(", ") || "—"}
-                    </p>
-                  </div>
-                  <div className="p-3">
-                    <p className="text-[10px] text-muted-foreground">
-                      Modificador
-                    </p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
-                      {verifiedCheck.result.expectedModifier > 0 ? "+" : ""}
-                      {verifiedCheck.result.expectedModifier}
-                    </p>
-                  </div>
-                  <div className="p-3">
-                    <p className="text-[10px] text-muted-foreground">
-                      {verifiedCheck.result.dc > 0
-                        ? "CD salvación"
-                        : "Efecto"}
-                    </p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
-                      {verifiedCheck.result.dc > 0
-                        ? verifiedCheck.result.dc
-                        : verifiedCheck.result.healingApplied !== undefined
-                          ? `+${verifiedCheck.result.healingApplied}`
-                          : verifiedCheck.result.declaredTotal}
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="p-3">
-                    <p className="text-[10px] text-muted-foreground">
-                      Dado{needsTwoDice ? " elegido" : " físico"}
-                    </p>
-                    <div className="mt-1 flex items-baseline gap-1.5">
-                      <span className="font-mono text-xl font-bold tabular-nums">
-                        {verifiedCheck.result.naturalRoll}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        d20
-                      </span>
-                    </div>
-                  </div>
-                  <div className="p-3">
-                    <p className="text-[10px] text-muted-foreground">
-                      Modificador
-                    </p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
-                      {verifiedCheck.result.expectedModifier > 0 ? "+" : ""}
-                      {verifiedCheck.result.expectedModifier}
-                    </p>
-                  </div>
-                  <div className="p-3">
-                    <p className="text-[10px] text-muted-foreground">
-                      {verifiedCheck.result.purpose === "attack"
-                        ? "CA objetivo"
-                        : "Clase de dificultad"}
-                    </p>
-                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
-                      {verifiedCheck.result.dc}
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
-            {verifiedCheck.result.breakdown &&
-              verifiedCheck.result.breakdown.length > 0 && (
-                <div className="flex flex-wrap gap-1 border border-border bg-muted/15 px-2.5 py-1.5 font-mono text-[10px] tabular-nums">
-                  {verifiedCheck.result.breakdown.map((item, idx) => (
-                    <span
-                      key={`${item.slug}-${idx}`}
-                      className={cn(
-                        "rounded-none border px-1.5 py-0.5",
-                        item.ignored
-                          ? "border-border/60 bg-muted/40 text-muted-foreground line-through opacity-60"
-                          : item.value >= 0
-                            ? "border-border bg-background/80 text-foreground"
-                            : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-                      )}
-                      title={
-                        item.ignored
-                          ? `Anulado por apilamiento (${item.type})`
-                          : `${item.labelEs} (${item.type})`
-                      }
-                    >
-                      {item.labelEs} {item.value >= 0 ? `+${item.value}` : item.value}
-                      {item.diceExpression ? ` (${item.diceExpression})` : ""}
-                    </span>
-                  ))}
-                </div>
-              )}
-          </div>
-
-          {needsTwoDice && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>{effectiveMode === "advantage" ? "Ventaja" : "Desventaja"}:</span>
-              {verifiedCheck.result.dieResults.map((roll, index) => {
-                const keptIndex = verifiedCheck.result.dieResults.reduce(
-                  (bestIndex, value, candidateIndex, rolls) => {
-                    const isBetter =
-                      effectiveMode === "advantage"
-                        ? value > rolls[bestIndex]
-                        : value < rolls[bestIndex]
-                    return isBetter ? candidateIndex : bestIndex
-                  },
-                  0
-                )
-                const kept = index === keptIndex
-
-                return (
-                  <span
-                    key={`${roll}-${index}`}
-                    aria-label={`${roll}, ${kept ? "dado considerado" : "dado descartado"}`}
-                    className={`inline-flex items-center gap-1 rounded-none border px-2 py-1 font-mono tabular-nums ${
-                      kept
-                        ? "border-amber-500/40 bg-amber-500/10 font-semibold text-foreground"
-                        : "border-border bg-muted/30 text-muted-foreground line-through"
-                    }`}
-                  >
-                    {kept ? (
-                      <CheckIcon className="size-3" aria-hidden="true" />
-                    ) : (
-                      <XIcon className="size-3" aria-hidden="true" />
-                    )}
-                    {roll}
-                  </span>
-                )
-              })}
-            </div>
-          )}
-
-          <div className="flex justify-end border-t border-border pt-3">
-            <Button
-              type="button"
-              className="rounded-none"
-              disabled={continuing}
-              onClick={continueNarration}
-            >
-              {continuing ? (
-                <>
-                  <LoaderCircleIcon
-                    className="animate-spin"
-                    data-icon="inline-start"
-                  />
-                  Enviando al DM…
-                </>
-              ) : (
-                <>
-                  {queuePosition &&
-                  queuePosition.current < queuePosition.total
-                    ? "Siguiente tirada"
-                    : "Continuar narración"}
-                  <ArrowRightIcon data-icon="inline-end" />
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
+        <HybridCheckVerifiedView
+          verifiedCheck={verifiedCheck}
+          spellLabel={spellLabel}
+          needsTwoDice={needsTwoDice}
+          effectiveMode={effectiveMode}
+          queuePosition={queuePosition}
+          continuing={continuing}
+          onContinue={continueNarration}
+        />
       ) : (
         <form
           onSubmit={handleSubmit}
           noValidate
           className="flex flex-col gap-4 p-4 sm:p-5"
         >
-          <div className="rounded-none border border-border border-l-2 border-l-amber-500/75 bg-muted/20 p-3.5 sm:p-4">
-            <div className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.16em] text-muted-foreground uppercase">
-              <span className="inline-flex size-5 items-center justify-center rounded-none bg-amber-500/10 text-amber-700 dark:text-amber-300">
-                <SparklesIcon className="size-3" aria-hidden="true" />
-              </span>
+          <div className="rounded-none border border-border border-l-2 border-l-dice bg-muted/20 p-3.5 sm:p-4">
+            <div className="font-mono text-[10px] font-semibold tracking-[0.12em] text-dice uppercase">
               Qué está en juego
             </div>
-            <p className="mt-2 text-sm leading-relaxed text-foreground/90">
+            <p className="mt-1.5 text-sm leading-relaxed text-foreground/90">
               {promptEs ??
                 "Hacé tu tirada física y declarala para resolver la acción."}
             </p>
@@ -1356,7 +952,7 @@ export function HybridCheckCard({
               </p>
               {!isMultiDiceStep &&
                 effectiveModePreview.reasonsEs.length > 0 && (
-                  <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  <p className="mt-1 text-[11px] font-medium text-primary">
                     {effectiveModePreview.reasonsEs.join(" · ")}
                   </p>
                 )}
@@ -1433,7 +1029,7 @@ export function HybridCheckCard({
                 {multiDiceSlots.map((slotValue, index) => (
                   <label
                     key={`${autoRollSpec.count}-${autoRollSpec.sides}-${index}`}
-                    className="flex min-w-0 flex-col gap-1.5 rounded-none border border-border bg-background/60 p-2.5 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]"
+                    className="flex min-w-0 flex-col gap-1.5 rounded-none border border-border bg-background/60 p-2.5 transition-colors focus-within:border-primary/70 focus-within:bg-primary/[0.04]"
                   >
                     <span className="flex items-center justify-between gap-1 text-[10px] font-medium text-muted-foreground">
                       <span>Dado #{index + 1}</span>
@@ -1485,7 +1081,7 @@ export function HybridCheckCard({
                 return (
                   <label
                     key={index}
-                    className="group flex min-w-0 flex-col gap-2 rounded-none border border-border bg-background/60 p-3 transition-colors focus-within:border-amber-500/70 focus-within:bg-amber-500/[0.04]"
+                    className="group flex min-w-0 flex-col gap-2 rounded-none border border-border bg-background/60 p-3 transition-colors focus-within:border-primary/70 focus-within:bg-primary/[0.04]"
                   >
                     <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                       <span>
@@ -1507,7 +1103,7 @@ export function HybridCheckCard({
                           errorMsg ? "hybrid-check-error" : undefined
                         }
                         autoComplete="off"
-                        className="h-16 rounded-none border-0 bg-transparent text-center font-mono text-4xl font-bold tabular-nums shadow-none placeholder:text-muted-foreground/25 focus-visible:ring-0"
+                        className="min-h-10 h-16 rounded-none border-0 bg-transparent text-center font-mono text-2xl font-bold tabular-nums shadow-none placeholder:text-muted-foreground/25 focus-visible:ring-0 sm:text-4xl"
                         value={value}
                         onChange={(event) => {
                           setValue(event.target.value)

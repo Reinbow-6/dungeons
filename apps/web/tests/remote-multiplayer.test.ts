@@ -461,7 +461,7 @@ describe("P4 HTTP route permissions, sync & hybrid check enforcement", () => {
       ),
       partyPostRoute(
         makeAuthedRequest("http://localhost/api/game/party", PLAYER_A_ID, {
-          body: { campaignId: created.campaignId, presetId: "pc_lira" },
+          body: { campaignId: created.campaignId, presetId: "pc_lilly" },
         }),
       ),
       partyDeleteRoute(

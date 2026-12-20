@@ -8,12 +8,8 @@ import {
 } from "@dungeons/rules";
 import * as React from "react";
 
-import type {
-  SuggestedActionItem,
-  SuggestedActionTone,
-} from "@/agent/types";
+import type { SuggestedActionItem } from "@/agent/types";
 import { usePlaySound } from "@/components/ui/sensory-ui/config/use-play-sound";
-import { cn } from "@/lib/utils";
 
 const LABEL_TO_SKILL: Record<string, Skill> = {
   acrobacias: "acrobatics",
@@ -53,96 +49,6 @@ function resolveSkillModifierText(
   const mod = getCheckModifier(char, skillKey, ruleset).totalMod;
   return mod >= 0 ? `+${mod}` : String(mod);
 }
-
-function inferTone(
-  tone: SuggestedActionTone | undefined,
-  skill: string,
-): SuggestedActionTone {
-  if (tone) return tone;
-  const s = skill.toLowerCase();
-  if (
-    s.includes("investig") ||
-    s.includes("percep") ||
-    s.includes("histor") ||
-    s.includes("perspic") ||
-    s.includes("relig")
-  ) {
-    return "blue";
-  }
-  if (
-    s.includes("intimid") ||
-    s.includes("combat") ||
-    s.includes("ataq") ||
-    s.includes("atlet") ||
-    s.includes("destruc") ||
-    s.includes("fuerz")
-  ) {
-    return "crimson";
-  }
-  if (
-    s.includes("sigil") ||
-    s.includes("arcan") ||
-    s.includes("conjur") ||
-    s.includes("hechiz") ||
-    s.includes("magi") ||
-    s.includes("engañ") ||
-    s.includes("engan")
-  ) {
-    return "violet";
-  }
-  if (
-    s.includes("curac") ||
-    s.includes("medicin") ||
-    s.includes("superv") ||
-    s.includes("descans") ||
-    s.includes("natural") ||
-    s.includes("sanar")
-  ) {
-    return "emerald";
-  }
-  return "amber";
-}
-
-const TONE_STYLES: Record<
-  SuggestedActionTone,
-  { container: string; skill: string; keycap: string }
-> = {
-  blue: {
-    container:
-      "border-border border-l-sky-500 bg-sky-500/[0.04] hover:border-sky-500/45 hover:border-l-sky-400 hover:bg-sky-500/[0.09] dark:bg-sky-950/25 dark:hover:bg-sky-950/45",
-    skill: "text-sky-700 dark:text-sky-300",
-    keycap:
-      "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  },
-  crimson: {
-    container:
-      "border-border border-l-rose-500 bg-rose-500/[0.04] hover:border-rose-500/45 hover:border-l-rose-400 hover:bg-rose-500/[0.09] dark:bg-rose-950/25 dark:hover:bg-rose-950/45",
-    skill: "text-rose-700 dark:text-rose-300",
-    keycap:
-      "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  },
-  violet: {
-    container:
-      "border-border border-l-violet-500 bg-violet-500/[0.04] hover:border-violet-500/45 hover:border-l-violet-400 hover:bg-violet-500/[0.09] dark:bg-violet-950/25 dark:hover:bg-violet-950/45",
-    skill: "text-violet-700 dark:text-violet-300",
-    keycap:
-      "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
-  },
-  emerald: {
-    container:
-      "border-border border-l-emerald-500 bg-emerald-500/[0.04] hover:border-emerald-500/45 hover:border-l-emerald-400 hover:bg-emerald-500/[0.09] dark:bg-emerald-950/25 dark:hover:bg-emerald-950/45",
-    skill: "text-emerald-700 dark:text-emerald-300",
-    keycap:
-      "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  },
-  amber: {
-    container:
-      "border-border border-l-amber-500 bg-amber-500/[0.04] hover:border-amber-500/45 hover:border-l-amber-400 hover:bg-amber-500/[0.09] dark:bg-amber-950/25 dark:hover:bg-amber-950/45",
-    skill: "text-amber-700 dark:text-amber-300",
-    keycap:
-      "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-};
 
 export function SuggestedActions({
   actions,
@@ -215,8 +121,6 @@ export function SuggestedActions({
       aria-label="Acciones sugeridas para este turno"
     >
       {actions.map((action, idx) => {
-        const tone = inferTone(action.tone, action.skill);
-        const styles = TONE_STYLES[tone];
         const modText = resolveSkillModifierText(
           action.skill,
           activeChar,
@@ -231,31 +135,21 @@ export function SuggestedActions({
               play();
               onSelect(action.label);
             }}
-            className={cn(
-              "group flex min-h-10 w-full items-center gap-2.5 rounded-none border border-l-2 px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 sm:w-fit sm:max-w-full",
-              styles.container,
-            )}
+            className="group flex min-h-10 w-full items-start gap-2.5 rounded-none border border-border border-l-2 border-l-border bg-card px-3 py-2 text-left transition-colors duration-150 hover:border-primary/40 hover:border-l-primary hover:bg-primary/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-primary/[0.14]"
           >
-            <span
-              className={cn(
-                "mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-none border font-mono text-[10px] font-semibold tabular-nums",
-                styles.keycap,
-              )}
-            >
+            <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-none border border-border bg-background font-mono text-[10px] font-semibold tabular-nums text-muted-foreground transition-colors group-hover:border-primary/60 group-hover:text-primary">
               {idx + 1}
             </span>
-            <span className="text-[13px] leading-snug">
-              <span className={cn("mr-2 font-semibold", styles.skill)}>
+            <span className="text-sm leading-snug">
+              <span className="mr-2 font-medium text-muted-foreground transition-colors group-hover:text-foreground">
                 {action.skill}
                 {modText ? (
-                  <span className="ml-1 font-mono text-[11px] opacity-85">
+                  <span className="ml-1 font-mono text-[11px] tabular-nums">
                     {modText}
                   </span>
                 ) : null}
               </span>
-              <span className="text-foreground/90 transition-colors group-hover:text-foreground">
-                {action.label}
-              </span>
+              <span className="text-foreground">{action.label}</span>
             </span>
           </button>
         );

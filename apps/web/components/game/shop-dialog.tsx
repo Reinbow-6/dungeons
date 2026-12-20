@@ -406,7 +406,7 @@ function ShopContent({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-none border border-amber-500/45 bg-amber-500/10 px-2.5 py-1 font-mono text-xs font-bold text-amber-700 dark:text-amber-300">
+          <div className="flex items-center gap-1.5 rounded-none border border-primary/45 bg-primary/10 px-2.5 py-1 font-mono text-xs font-bold text-primary">
             <CoinsIcon className="size-3.5" />
             <span>{gold.toLocaleString("es-AR")} po</span>
           </div>
@@ -428,7 +428,7 @@ function ShopContent({
 
       {/* Combat Lock Banner */}
       {inCombat && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-rose-500/45 bg-rose-500/12 px-5 py-2.5 text-[11.5px] font-medium text-rose-700 dark:text-rose-300">
+        <div className="flex shrink-0 items-center gap-2 border-b border-destructive/45 bg-destructive/10 px-5 py-2.5 text-xs font-medium text-destructive">
           <ShieldAlertIcon className="size-4 shrink-0" />
           <span>
             Combate activo: la tienda está bloqueada hasta que finalice el
@@ -511,7 +511,7 @@ function ShopContent({
       {/* Scrollable Catalog / Inventory */}
       <div className="flex-1 overflow-y-auto px-5 py-3.5">
         {errorMsg && (
-          <div className="mb-3 flex items-center gap-2 rounded-none border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-300">
+          <div className="mb-3 flex items-center gap-2 rounded-none border border-destructive/45 bg-destructive/10 px-3 py-2 text-[11px] text-destructive">
             <AlertTriangleIcon className="size-3.5 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -543,7 +543,7 @@ function ShopContent({
                         <span className="rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
                           {entry.categoryLabelEs}
                         </span>
-                        <span className="font-mono text-[10.5px] font-semibold text-amber-700 dark:text-amber-300">
+                        <span className="font-mono text-[11px] font-semibold text-primary">
                           {entry.goldPrice} po c/u
                         </span>
                       </div>
@@ -631,14 +631,14 @@ function ShopContent({
                         En mochila: ×{item.quantity}
                       </span>
                       {item.equipped && (
-                        <span className="rounded-none border border-sky-500/45 bg-sky-500/12 px-1.5 py-0.5 font-mono text-[9.5px] text-sky-700 dark:text-sky-300">
+                        <span className="rounded-none border border-dice/45 bg-dice/10 px-1.5 py-0.5 font-mono text-[10px] text-dice">
                           Equipado
                         </span>
                       )}
                     </div>
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       Valor de recompra (50%):{" "}
-                      <strong className="font-mono text-emerald-700 dark:text-emerald-300">
+                      <strong className="font-mono text-success">
                         {unitPrice} po c/u
                       </strong>
                       {knownCatalogPrice !== null

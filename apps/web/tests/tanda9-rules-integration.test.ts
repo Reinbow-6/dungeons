@@ -386,7 +386,7 @@ describe("Tanda 9 (9C/9D/9E) — web tools, prompts, hybrid boundary & board API
       ),
     );
     expect(html).toContain('data-aoe="true"');
-    expect(html).toContain("bg-amber-500/20");
+    expect(html).toContain("bg-primary/20");
 
     // Reset action economy and test magic-missile 1:1 targetIds splitting with duplicate target
     const nextCur = structuredClone(rt.getState());

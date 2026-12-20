@@ -493,7 +493,7 @@ describe("Bloque A UI regressions", () => {
       hp: { current: 18, max: 22, temp: 7 },
     };
     const stableMiro: Character = {
-      ...createPresetCharacter("pc_orfeo", "digital"),
+      ...createPresetCharacter("pc_malakor", "digital"),
       id: "pc_miro",
       name: "Miro",
       hp: { current: 0, max: 16, temp: 0 },

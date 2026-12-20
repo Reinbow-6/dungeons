@@ -23,29 +23,29 @@ const LEVEL_STYLES: Record<
   { icon: string; bar: string; badge: string }
 > = {
   calma: {
-    icon: "text-emerald-500",
-    bar: "bg-emerald-500",
-    badge: "text-emerald-700 dark:text-emerald-300",
+    icon: "text-success",
+    bar: "bg-success",
+    badge: "text-success",
   },
   alerta: {
-    icon: "text-sky-500",
-    bar: "bg-sky-500",
-    badge: "text-sky-700 dark:text-sky-300",
+    icon: "text-muted-foreground",
+    bar: "bg-muted-foreground",
+    badge: "text-foreground",
   },
   tension: {
-    icon: "text-amber-500",
-    bar: "bg-amber-500",
-    badge: "text-amber-700 dark:text-amber-300",
+    icon: "text-primary",
+    bar: "bg-primary",
+    badge: "text-primary",
   },
   peligro: {
-    icon: "text-orange-500",
-    bar: "bg-orange-500",
-    badge: "text-orange-700 dark:text-orange-300",
+    icon: "text-destructive",
+    bar: "bg-destructive",
+    badge: "text-destructive",
   },
   climax: {
-    icon: "text-rose-500",
-    bar: "bg-rose-500",
-    badge: "text-rose-700 dark:text-rose-300",
+    icon: "text-destructive",
+    bar: "bg-destructive",
+    badge: "text-destructive",
   },
 };
 
@@ -55,12 +55,14 @@ export function TensionMeter({
   adventurePack,
   pendingPlayerRoll = false,
   isStreaming = false,
+  popoverSide = "top",
 }: {
   state: GameState;
   events: readonly GameEvent[];
   adventurePack?: AdventurePack | null;
   pendingPlayerRoll?: boolean;
   isStreaming?: boolean;
+  popoverSide?: "top" | "bottom";
 }) {
   const { play } = usePlaySound({ sound: "interaction.subtle" });
 
@@ -95,7 +97,7 @@ export function TensionMeter({
       >
         <FlameIcon className={cn("size-3.5 shrink-0", tone.icon)} />
         <span className={cn("font-medium", tone.badge)}>{reading.labelEs}</span>
-        <span className="font-mono text-[10.5px] tabular-nums text-foreground/85">
+        <span className="font-mono text-[11px] tabular-nums text-foreground/85">
           {reading.score}
         </span>
         <span
@@ -111,8 +113,8 @@ export function TensionMeter({
 
       <Popover.Portal>
         <Popover.Positioner
-          side="top"
-          align="start"
+          side={popoverSide}
+          align={popoverSide === "bottom" ? "end" : "start"}
           sideOffset={8}
           className="isolate z-50"
         >
@@ -147,7 +149,7 @@ export function TensionMeter({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted-foreground">Fase de turno</span>
-                <span className="font-mono text-[10.5px] text-foreground">
+                <span className="font-mono text-[11px] text-foreground">
                   {turnCtx.phase}
                 </span>
               </div>
@@ -161,7 +163,7 @@ export function TensionMeter({
               )}
             </div>
 
-            <div className="space-y-1 bg-secondary/45 px-3 py-2 text-[10.5px] text-muted-foreground">
+            <div className="space-y-1 bg-secondary/45 px-3 py-2 text-[11px] text-muted-foreground">
               {reading.factorsEs.map((factor, idx) => (
                 <div key={idx} className="truncate">
                   · {factor}

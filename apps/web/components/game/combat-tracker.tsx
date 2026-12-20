@@ -7,7 +7,15 @@ import {
   type CombatState,
   type RulesetProfile,
 } from "@dungeons/rules";
-import { ChevronRight, Crosshair, Shield, Skull, Swords } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Crosshair,
+  Shield,
+  Skull,
+  Swords,
+} from "lucide-react";
+import * as React from "react";
 
 import { findNextCombatantIndex } from "@/components/game/combat-ribbon";
 
@@ -65,24 +73,48 @@ export function CombatTracker({
   selectedTargetId?: string | null;
   onSelectTarget?: (combatant: Combatant) => void;
 }) {
+  const [collapsed, setCollapsed] = React.useState(false);
+
   if (!combat || !combat.active) {
     return null;
   }
 
   const activeCombatant = combat.combatants[combat.turnIndex];
   const nextIndex = findNextCombatantIndex(combat, { characters, ruleset });
+  const selectedTarget = selectedTargetId
+    ? combat.combatants.find((c) => c.id === selectedTargetId && !c.defeated)
+    : undefined;
 
   return (
     <section
       aria-label="Rastreador de combate"
       className="flex flex-col gap-2.5 rounded-none border border-border border-l-2 border-l-destructive bg-card p-3"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
-        <div className="flex items-center gap-1.5">
-          <Swords className="size-3.5 text-destructive" />
-          <h3 className="font-serif text-sm font-semibold tracking-tight">Combate activo</h3>
-        </div>
-        <div className="flex items-center gap-1.5">
+      <div
+        className={[
+          "flex items-center justify-between gap-2",
+          collapsed ? "" : "border-b border-border pb-2",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed((prev) => !prev)}
+          className="flex min-w-0 items-center gap-1.5 rounded-none text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Swords className="size-3.5 shrink-0 text-destructive" />
+          <h3 className="truncate font-serif text-sm font-semibold tracking-tight">
+            Combate activo
+          </h3>
+          {collapsed ? (
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
           {onNextTurn && (
             <button
               type="button"
@@ -99,6 +131,26 @@ export function CombatTracker({
           </span>
         </div>
       </div>
+
+      {collapsed ? (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
+          {activeCombatant && !activeCombatant.defeated && (
+            <span className="truncate">
+              Turno:{" "}
+              <strong className="font-semibold text-foreground">
+                {activeCombatant.name}
+              </strong>
+            </span>
+          )}
+          {selectedTarget && (
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-destructive">
+              <Crosshair className="size-2.5" aria-hidden="true" />
+              {selectedTarget.name}
+            </span>
+          )}
+        </div>
+      ) : (
+        <>
 
       {activeCombatant && !activeCombatant.defeated && (
         <div className="flex items-center gap-1.5 rounded-none border border-border bg-muted/70 px-2 py-1.5 text-[11px]">
@@ -214,7 +266,7 @@ export function CombatTracker({
                   className={[
                     "inline-flex shrink-0 items-center gap-0.5 rounded-none border px-1 py-0.5 font-mono text-[10px]",
                     acModified
-                      ? "border-sky-500/40 bg-sky-500/10 font-semibold text-sky-700 dark:text-sky-300"
+                      ? "border-dice/40 bg-dice/10 font-semibold text-dice"
                       : "border-border bg-background text-muted-foreground",
                   ].join(" ")}
                   title={acTooltip}
@@ -254,7 +306,7 @@ export function CombatTracker({
                     c.activeEffects.map((ef) => (
                       <span
                         key={ef.id}
-                        className="rounded-none border border-sky-500/30 bg-sky-500/10 px-1 py-0.5 font-mono text-sky-700 dark:text-sky-300"
+                        className="rounded-none border border-dice/30 bg-dice/10 px-1 py-0.5 font-mono text-dice"
                         title={ef.concentrationSpell ? `Concentración: ${ef.concentrationSpell}` : ef.labelEs}
                       >
                         {ef.labelEs}
@@ -262,12 +314,12 @@ export function CombatTracker({
                       </span>
                     ))}
                   {c.vulnerabilities.length > 0 && (
-                    <span className="rounded-none border border-amber-500/25 bg-amber-500/10 px-1 py-0.5 text-amber-700 dark:text-amber-300">
+                    <span className="rounded-none border border-primary/30 bg-primary/10 px-1 py-0.5 text-primary">
                       Vuln: {c.vulnerabilities.join(", ")}
                     </span>
                   )}
                   {c.resistances && c.resistances.length > 0 && (
-                    <span className="rounded-none border border-indigo-500/25 bg-indigo-500/10 px-1 py-0.5 text-indigo-700 dark:text-indigo-300">
+                    <span className="rounded-none border border-dice/30 bg-dice/10 px-1 py-0.5 text-dice">
                       Res: {c.resistances.join(", ")}
                     </span>
                   )}
@@ -277,7 +329,7 @@ export function CombatTracker({
                     </span>
                   )}
                   {c.conditions && c.conditions.length > 0 && (
-                    <span className="rounded-none border border-rose-500/25 bg-rose-500/10 px-1 py-0.5 text-rose-700 dark:text-rose-300">
+                    <span className="rounded-none border border-destructive/30 bg-destructive/10 px-1 py-0.5 text-destructive">
                       Cond: {c.conditions.join(", ")}
                     </span>
                   )}
@@ -329,6 +381,8 @@ export function CombatTracker({
           );
         })}
       </ul>
+        </>
+      )}
     </section>
   );
 }

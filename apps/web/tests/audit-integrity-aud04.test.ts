@@ -42,7 +42,7 @@ describe("AUD-04: transferencias atómicas, autoRoll unificado e intro idempoten
       party: [
         { presetId: "pc_kael" },
         { presetId: "pc_brenna" },
-        { presetId: "pc_orfeo" },
+        { presetId: "pc_seraphina" },
       ],
       mode: "digital",
       ruleset: "5e-full",
@@ -107,7 +107,7 @@ describe("AUD-04: transferencias atómicas, autoRoll unificado e intro idempoten
       party: [
         { presetId: "pc_kael" },
         { presetId: "pc_brenna" },
-        { presetId: "pc_orfeo" },
+        { presetId: "pc_seraphina" },
       ],
       mode: "digital",
       ruleset: "5e-full",
@@ -345,7 +345,7 @@ describe("AUD-04: transferencias atómicas, autoRoll unificado e intro idempoten
       makeAuthedRequest("http://localhost/api/game/declare-check", hostId, {
         campaignId: created.campaignId,
         sceneId: created.state.sceneId,
-        actorId: "pc_orfeo",
+        actorId: "pc_seraphina",
         purpose: "spell",
         spellId: "healing-word",
         targetId: "pc_kael",

@@ -26,12 +26,14 @@ import { hashGuestId } from "@/lib/observability/logger";
 export const runtime = "nodejs";
 
 const PresetIdSchema = z.enum([
-  "pc_kael",
-  "pc_brenna",
-  "pc_lira",
   "pc_seraphina",
   "pc_theron",
-  "pc_orfeo",
+  "pc_malakor",
+  "pc_kurok",
+  "pc_brenna",
+  "pc_lilly",
+  "pc_kael",
+  "pc_pip",
 ]);
 
 const AddMemberBodySchema = z.union([

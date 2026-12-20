@@ -14,13 +14,15 @@ import {
   DefaultChatTransport,
   lastAssistantMessageIsCompleteWithToolCalls,
 } from "ai"
-import { PauseIcon, XIcon } from "lucide-react"
+import { XIcon } from "lucide-react"
 import * as React from "react"
 
 import { useAuthAccess } from "@/components/auth-dialog"
 import { ChatMessage } from "@/components/chat-message"
 import { AppSidebar } from "@/components/game/app-sidebar"
 import { ChatHeader } from "@/components/game/chat-header"
+import { ChatMobileNav } from "@/components/game/chat-mobile-nav"
+import { ChatPausedQueue } from "@/components/game/chat-paused-queue"
 import { CombatActionBar } from "@/components/game/combat-action-bar"
 import { CombatRibbon } from "@/components/game/combat-ribbon"
 import { ContextMeter } from "@/components/game/context-meter"
@@ -2268,6 +2270,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         activeSurface={activeSurface}
         onSelectSurface={selectRightSurface}
         combatActive={Boolean(gameState?.combat?.active)}
+        showDevEventLog={settings.showDevEventLog}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -2304,6 +2307,20 @@ export function Chat({ models }: { models: GatewayModel[] }) {
           onSelectActor={(actorId) => setSelectedActorId(actorId)}
           sidebarOpen={sidebarOpen}
           activeSurface={activeSurface}
+          tensionSlot={
+            hasActiveConversation && showTensionMeter && gameState ? (
+              <TensionMeter
+                state={gameState}
+                events={events}
+                adventurePack={adventurePack}
+                pendingPlayerRoll={Boolean(
+                  pendingDeclareCheck || pendingQuestion
+                )}
+                isStreaming={isBusy}
+                popoverSide="bottom"
+              />
+            ) : undefined
+          }
           onToggleSidebar={() => {
             const next = !sidebarOpen
             setSidebarOpen(next)
@@ -2583,55 +2600,15 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                         />
                       </MessageScrollerItem>
                     )}
-                    {effectivePausedQueue.map((entry) => {
-                      const speakerChar = gameState?.characters[entry.actorId]
-                      const playerLabel =
-                        entry.displayName || speakerChar?.playerName
-                      const canRemove = isHost || Boolean(entry.isMine)
-                      return (
-                        <MessageScrollerItem
-                          key={entry.id}
-                          messageId={`paused-${entry.id}`}
-                        >
-                          <div className="flex justify-end">
-                            <div className="w-full max-w-[88%] rounded-none border border-dashed border-primary/45 bg-primary/[0.04] px-3.5 py-2.5 sm:max-w-[78%]">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                  <span className="truncate text-xs font-semibold text-primary">
-                                    {speakerChar?.name ?? entry.actorId}
-                                  </span>
-                                  {playerLabel && (
-                                    <span className="rounded-none bg-background/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                      {playerLabel}
-                                    </span>
-                                  )}
-                                  <span className="inline-flex items-center gap-1 rounded-none border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9.5px] font-medium text-primary">
-                                    <PauseIcon className="size-2.5" />
-                                    En pausa
-                                  </span>
-                                </div>
-                                {canRemove && (
-                                  <button
-                                    type="button"
-                                    aria-label="Quitar mensaje en pausa"
-                                    onClick={() => {
-                                      playSound("interaction.tap")
-                                      void handleRemovePausedEntry(entry.id)
-                                    }}
-                                    className="rounded-none p-0.5 text-muted-foreground hover:text-rose-500"
-                                  >
-                                    <XIcon className="size-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                              <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-foreground/90">
-                                {entry.text}
-                              </p>
-                            </div>
-                          </div>
-                        </MessageScrollerItem>
-                      )
-                    })}
+                    <ChatPausedQueue
+                      entries={effectivePausedQueue}
+                      characters={gameState?.characters}
+                      isHost={isHost}
+                      onRemove={(id) => {
+                        playSound("interaction.tap")
+                        void handleRemovePausedEntry(id)
+                      }}
+                    />
                     {pendingDeclareCheck &&
                       pendingDeclareCheck.state === "input-available" &&
                       campaignId && (
@@ -2844,26 +2821,14 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                 </div>
               )}
               <div className="flex flex-col rounded-none">
-                {(showContextMeter ||
-                  (showTensionMeter && gameState) ||
+                {((showContextMeter && settings.showDevEventLog) ||
                   showCombatActionBar ||
                   activeTurnStatus !== null ||
                   typingStatusLabel !== null) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x border-t border-border bg-card/70 px-2.5 py-1">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                      {showContextMeter && (
+                      {showContextMeter && settings.showDevEventLog && (
                         <ContextMeter messages={messages} isBusy={isBusy} />
-                      )}
-                      {showTensionMeter && gameState && (
-                        <TensionMeter
-                          state={gameState}
-                          events={events}
-                          adventurePack={adventurePack}
-                          pendingPlayerRoll={Boolean(
-                            pendingDeclareCheck || pendingQuestion
-                          )}
-                          isStreaming={isBusy}
-                        />
                       )}
                       {showCombatActionBar &&
                         gameState?.combat &&
@@ -2938,6 +2903,25 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                 />
               </div>
             </div>
+          )}
+          {hasActiveConversation && (
+            <ChatMobileNav
+              sidebarOpen={sidebarOpen}
+              activeSurface={activeSurface}
+              onSelectCronica={() => {
+                playSound("navigation.tab")
+                setSidebarOpen(false)
+                setRightExpanded(false)
+              }}
+              onSelectSurface={(surface) => {
+                playSound("navigation.tab")
+                writeSidebarPrefs((prev) => ({
+                  ...prev,
+                  hudOpen: true,
+                  rightSurface: surface,
+                }))
+              }}
+            />
           )}
         </main>
 

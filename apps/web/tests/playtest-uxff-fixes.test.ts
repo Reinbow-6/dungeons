@@ -825,7 +825,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     const store = getDefaultGameStore();
     const loaded = await store.createCampaign({
       guestId: hostId,
-      party: [{ presetId: "pc_kael" }, { presetId: "pc_orfeo" }],
+      party: [{ presetId: "pc_kael" }, { presetId: "pc_malakor" }],
       mode: "hybrid",
     });
 
@@ -859,7 +859,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     );
     expect(shareDenied.status).toBe(403);
 
-    // Guest 1 joins as "Hermes" and claims pc_orfeo
+    // Guest 1 joins as "Hermes" and claims pc_malakor
     await joinRoomRoute(
       makeAuthedRequest("http://localhost/api/game/rooms/join", ghostGuestId, {
         body: { roomCode: room.roomCode, displayName: "Hermes" },
@@ -867,7 +867,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     );
     const claim1 = await claimPostRoute(
       makeAuthedRequest("http://localhost/api/game/rooms/claim", ghostGuestId, {
-        body: { campaignId: loaded.campaignId, actorId: "pc_orfeo" },
+        body: { campaignId: loaded.campaignId, actorId: "pc_malakor" },
       }),
     );
     expect(claim1.status).toBe(200);
@@ -882,7 +882,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     // Without reclaim: still 409
     const blocked = await claimPostRoute(
       makeAuthedRequest("http://localhost/api/game/rooms/claim", recoveredGuestId, {
-        body: { campaignId: loaded.campaignId, actorId: "pc_orfeo" },
+        body: { campaignId: loaded.campaignId, actorId: "pc_malakor" },
       }),
     );
     expect(blocked.status).toBe(409);
@@ -892,7 +892,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
       makeAuthedRequest("http://localhost/api/game/rooms/claim", recoveredGuestId, {
         body: {
           campaignId: loaded.campaignId,
-          actorId: "pc_orfeo",
+          actorId: "pc_malakor",
           reclaim: true,
         },
       }),
@@ -911,7 +911,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     );
     expect(hijackHost.status).toBe(403);
 
-    // Host reassigns pc_orfeo to the reconnected member and drops duplicate same-name ghost
+    // Host reassigns pc_malakor to the reconnected member and drops duplicate same-name ghost
     const afterJoin = await store.loadCampaign(loaded.campaignId, recoveredGuestId);
     const reconnectedMemberId = afterJoin?.room.myMemberId;
     expect(reconnectedMemberId).toBeTruthy();
@@ -920,7 +920,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
       makeAuthedRequest("http://localhost/api/game/rooms/claim", hostId, {
         body: {
           campaignId: loaded.campaignId,
-          actorId: "pc_orfeo",
+          actorId: "pc_malakor",
           memberId: reconnectedMemberId,
           reclaim: true,
         },
@@ -936,7 +936,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     );
     expect(activeHermes).toHaveLength(1);
     expect(activeHermes[0]?.memberId).toBe(reconnectedMemberId);
-    expect(activeHermes[0]?.actorId).toBe("pc_orfeo");
+    expect(activeHermes[0]?.actorId).toBe("pc_malakor");
   });
 
   it("BUG-19 & BUG-20: removes duplicate typing live region from GameSidebar and renders clear spell header in HybridCheckCard", () => {
@@ -998,7 +998,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     const store = getDefaultGameStore();
     const loaded = await store.createCampaign({
       guestId: hostId,
-      party: [{ presetId: "pc_kael" }, { presetId: "pc_orfeo" }],
+      party: [{ presetId: "pc_kael" }, { presetId: "pc_malakor" }],
       mode: "hybrid",
     });
 
@@ -1006,7 +1006,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
     expect(opened?.roomCode).toBeTruthy();
 
     await store.joinRoomByCode(opened!.roomCode!, guestId, "Hermes");
-    await store.claimActor(loaded.campaignId, guestId, "pc_orfeo");
+    await store.claimActor(loaded.campaignId, guestId, "pc_malakor");
 
     // Host configures a paid model and enables shareHostModel in room settings
     const sharedModel = DEFAULT_MODEL;
@@ -1021,7 +1021,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
         body: {
           campaignId: loaded.campaignId,
           model: DICE_ENGINE_MODEL_ID,
-          activeActorId: "pc_orfeo",
+          activeActorId: "pc_malakor",
           messages: [
             { id: "u1", role: "user", parts: [{ type: "text", text: "Exploro." }] },
           ],
@@ -1045,7 +1045,7 @@ describe("Playtest UXFF-FCPC bug fixes & FEAT-01 regressions", () => {
           body: {
             campaignId: loaded.campaignId,
             model: sharedModel,
-            activeActorId: "pc_orfeo",
+            activeActorId: "pc_malakor",
             clientStateVersion: 0,
             messages: [
               {

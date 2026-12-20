@@ -137,23 +137,23 @@ const TONE_STYLES: Record<
   },
   amber: {
     border: "border-l-amber-500",
-    iconBg: "bg-amber-500/15",
-    iconText: "text-amber-600 dark:text-amber-300",
+    iconBg: "bg-primary/15",
+    iconText: "text-primary",
   },
   emerald: {
     border: "border-l-emerald-500",
-    iconBg: "bg-emerald-500/15",
-    iconText: "text-emerald-600 dark:text-emerald-300",
+    iconBg: "bg-success/15",
+    iconText: "text-success",
   },
   rose: {
     border: "border-l-rose-500",
-    iconBg: "bg-rose-500/15",
-    iconText: "text-rose-600 dark:text-rose-300",
+    iconBg: "bg-destructive/15",
+    iconText: "text-destructive",
   },
   violet: {
     border: "border-l-violet-500",
-    iconBg: "bg-violet-500/15",
-    iconText: "text-violet-600 dark:text-violet-300",
+    iconBg: "bg-dice/15",
+    iconText: "text-dice",
   },
 };
 

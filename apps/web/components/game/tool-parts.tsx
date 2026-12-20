@@ -150,12 +150,12 @@ function BadgeChip({
 }) {
   const tones: Record<BadgeTone, string> = {
     emerald:
-      "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-    rose: "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+      "border-success/30 bg-success/15 text-success",
+    rose: "border-destructive/30 bg-destructive/15 text-destructive",
     amber:
-      "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+      "border-primary/30 bg-primary/15 text-primary",
     indigo:
-      "border-indigo-500/30 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300",
+      "border-dice/30 bg-dice/15 text-dice",
     neutral: "border-border bg-muted text-muted-foreground",
   };
 
@@ -943,9 +943,9 @@ export function DmToolPartView({
       <TraceLine status={isStreaming ? "running" : "error"}>
         <TraceIcon>
           {isStreaming ? (
-            <Loader2Icon className="size-3.5 animate-spin text-indigo-400" />
+            <Loader2Icon className="size-3.5 animate-spin text-dice" />
           ) : (
-            <XCircleIcon className="size-3.5 text-rose-500" />
+            <XCircleIcon className="size-3.5 text-destructive" />
           )}
         </TraceIcon>
         <TraceTitle>{LABELS[part.type]}…</TraceTitle>

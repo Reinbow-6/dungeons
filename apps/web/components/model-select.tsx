@@ -65,7 +65,7 @@ export function ModelSelect({
                       </span>
                     )}
                     {locked && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-none border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-none border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary">
                         <LockIcon className="size-2.5" />
                         Whitelist
                       </span>

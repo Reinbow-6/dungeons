@@ -708,15 +708,15 @@ function LevelUpContent({
               <div
                 className={cn(
                   "h-full transition-all",
-                  hasEnoughXp ? "bg-emerald-500" : "bg-amber-500",
+                  hasEnoughXp ? "bg-success" : "bg-primary",
                 )}
                 style={{ width: `${xpPercent}%` }}
               />
             </div>
 
             {!isMaxLevel && !hasEnoughXp && (
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-none border border-amber-500/45 bg-amber-500/10 px-3 py-2">
-                <span className="text-[11px] text-amber-800 dark:text-amber-300">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-none border border-primary/45 bg-primary/10 px-3 py-2">
+                <span className="text-[11px] text-primary">
                   Faltan{" "}
                   <strong className="font-mono">
                     {((requiredXp ?? 0) - currentXp).toLocaleString("es-AR")}
@@ -744,7 +744,7 @@ function LevelUpContent({
               <section className="rounded-none border border-border bg-card/75 p-3.5">
                 <div className="mb-2.5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <HeartPulseIcon className="size-3.5 text-rose-500" />
+                    <HeartPulseIcon className="size-3.5 text-destructive" />
                     <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                       Puntos de golpe (Dado {hitDie})
                     </h3>
@@ -772,7 +772,7 @@ function LevelUpContent({
                       <span className="font-semibold text-foreground">
                         Promedio fijo
                       </span>
-                      <span className="rounded-none border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <span className="rounded-none border border-success/40 bg-success/10 px-1.5 py-0.5 font-mono text-[11px] font-bold text-success">
                         +{totalAverageHpGain} PG
                       </span>
                     </div>
@@ -821,7 +821,7 @@ function LevelUpContent({
                 <section className="rounded-none border border-border bg-card/75 p-3.5">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <SparklesIcon className="size-3.5 text-amber-500" />
+                      <SparklesIcon className="size-3.5 text-primary" />
                       <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                         Mejora de Nivel {targetLevel} (ASI o Dote)
                       </h3>
@@ -935,7 +935,7 @@ function LevelUpContent({
                               <div className="font-mono text-xs tabular-nums">
                                 {current}
                                 {isSelected ? (
-                                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                  <span className="font-bold text-success">
                                     {" "}
                                     → {after} ({formatMod(getAbilityModifier(after))})
                                   </span>
@@ -1214,7 +1214,7 @@ function LevelUpContent({
                             </p>
                           )}
                           {lv3Spells.length > 0 && (
-                            <p className="mt-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                            <p className="mt-0.5 font-mono text-[10px] text-dice">
                               Conjuros bonus:{" "}
                               {lv3Spells.map((id) => spellDisplayName(id)).join(", ")}
                             </p>
@@ -1245,7 +1245,7 @@ function LevelUpContent({
                             className={cn(
                               "rounded-none border px-2 py-0.5 font-mono text-[10.5px]",
                               increased
-                                ? "border-indigo-500/50 bg-indigo-500/15 font-semibold text-indigo-700 dark:text-indigo-300"
+                                ? "border-dice/50 bg-dice/15 font-semibold text-dice"
                                 : "border-border bg-background text-muted-foreground",
                             )}
                           >
@@ -1286,7 +1286,7 @@ function LevelUpContent({
                 <section className="rounded-none border border-border bg-card/75 p-3.5">
                   <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <BookOpenIcon className="size-3.5 text-indigo-500" />
+                      <BookOpenIcon className="size-3.5 text-dice" />
                       <h3 className="font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                         Aprender nuevos conjuros
                       </h3>
@@ -1323,7 +1323,7 @@ function LevelUpContent({
                           className={cn(
                             "flex flex-col gap-0.5 rounded-none border px-2.5 py-1.5 text-left transition-colors disabled:opacity-45",
                             checked
-                              ? "border-indigo-500/60 bg-indigo-500/12"
+                              ? "border-dice/60 bg-dice/10"
                               : "border-border bg-background/60 hover:border-foreground/35",
                           )}
                         >
@@ -1348,7 +1348,7 @@ function LevelUpContent({
           )}
 
           {!asiValid && (
-            <div className="flex items-center gap-1.5 rounded-none border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+            <div className="flex items-center gap-1.5 rounded-none border border-primary/45 bg-primary/10 px-3 py-2 text-[11px] text-primary">
               <InfoIcon className="size-3.5 shrink-0" />
               <span>
                 Completá la selección de Mejora de atributos (+2 totales sin
@@ -1358,7 +1358,7 @@ function LevelUpContent({
           )}
 
           {errorMsg && (
-            <div className="rounded-none border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-300">
+            <div className="rounded-none border border-destructive/45 bg-destructive/10 px-3 py-2 text-[11px] text-destructive">
               {errorMsg}
             </div>
           )}

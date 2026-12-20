@@ -506,9 +506,28 @@ describe("Bloque A backend regressions", () => {
       expect(pausedAssistantRes.status).toBe(409);
       expect((await pausedAssistantRes.json()).code).toBe("ROOM_PAUSED");
 
-      // Unpause: assistant branch still enforces canActInCombat when acting out of turn
+      // Unpause: out-of-turn user message still enforces canActInCombat (403 NOT_YOUR_TURN)
       await store.setRoomPaused(created.campaignId, hostId, false);
-      const outOfTurnAssistantRes = await chatPostRoute(
+      const outOfTurnUserRes = await chatPostRoute(
+        makeAuthedRequest("http://localhost/api/chat", playerId, {
+          body: {
+            campaignId: created.campaignId,
+            activeActorId: "pc_brenna",
+            messages: [
+              {
+                id: "u2",
+                role: "user",
+                parts: [{ type: "text", text: "Intento colar turno." }],
+              },
+            ],
+          },
+        }),
+      );
+      expect(outOfTurnUserRes.status).toBe(403);
+      expect((await outOfTurnUserRes.json()).code).toBe("NOT_YOUR_TURN");
+
+      // Unmatched/forged assistant continuation is rejected by canonical history check (409 STALE_ROOM_STATE)
+      const unmatchedAssistantRes = await chatPostRoute(
         makeAuthedRequest("http://localhost/api/chat", playerId, {
           body: {
             campaignId: created.campaignId,
@@ -523,8 +542,8 @@ describe("Bloque A backend regressions", () => {
           },
         }),
       );
-      expect(outOfTurnAssistantRes.status).toBe(403);
-      expect((await outOfTurnAssistantRes.json()).code).toBe("NOT_YOUR_TURN");
+      expect(unmatchedAssistantRes.status).toBe(409);
+      expect((await unmatchedAssistantRes.json()).code).toBe("STALE_ROOM_STATE");
     } finally {
       if (prevKey === undefined) {
         delete process.env.OPENROUTER_API_KEY;

@@ -34,6 +34,7 @@ export interface ChatHeaderProps {
   sidebarOpen: boolean;
   activeSurface?: WorkspaceSurface;
   onToggleSidebar: () => void;
+  tensionSlot?: React.ReactNode;
 }
 
 export function ChatHeader({
@@ -54,6 +55,7 @@ export function ChatHeader({
   sidebarOpen,
   activeSurface = "ficha",
   onToggleSidebar,
+  tensionSlot,
 }: ChatHeaderProps) {
   const { playSound } = useSensoryUI();
 
@@ -86,6 +88,7 @@ export function ChatHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {hasActiveConversation && tensionSlot}
         {hasActiveConversation && campaignId && (
           <button
             type="button"

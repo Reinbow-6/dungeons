@@ -98,7 +98,7 @@ function makeSampleCustomHero(
 }
 
 describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Economy", () => {
-  it("populates xp=0, gold=15, classId, speciesId, features, and AC-consistent armor/shield on all 6 presets", () => {
+  it("populates xp=0, gold=15, classId, speciesId, features, and AC-consistent armor/shield on all 8 presets", () => {
     for (const info of CHARACTER_PRESETS) {
       const char = createPresetCharacter(info.id, "digital");
       expect(char.xp).toBe(0);
@@ -117,7 +117,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
       party: [
         { presetId: "pc_kael", playerName: "Eze" },
         { presetId: "pc_brenna" },
-        { presetId: "pc_lira" },
+        { presetId: "pc_lilly" },
         { presetId: "pc_seraphina" },
         { custom: makeSampleCustomHero(), playerName: "Sofi" },
       ],
@@ -181,10 +181,10 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
             party: [
               { presetId: "pc_kael" },
               { presetId: "pc_brenna" },
-              { presetId: "pc_lira" },
+              { presetId: "pc_lilly" },
               { presetId: "pc_seraphina" },
               { presetId: "pc_theron" },
-              { presetId: "pc_orfeo" },
+              { presetId: "pc_malakor" },
               { custom: makeSampleCustomHero({ id: "pc_seventh" }) },
             ],
           }),
@@ -265,7 +265,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
 
       const loaded = await store.createCampaign({
         guestId,
-        presetId: "pc_theron",
+        presetId: "pc_pip",
         ruleset: "5e-full",
       });
 
@@ -276,7 +276,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
           headers: { "content-type": "application/json", cookie },
           body: JSON.stringify({
             campaignId: loaded.campaignId,
-            actorId: "pc_theron",
+            actorId: "pc_pip",
             hpMethod: "average",
           }),
         }),
@@ -304,7 +304,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
             headers: { "content-type": "application/json", cookie },
             body: JSON.stringify({
               campaignId: loaded.campaignId,
-              actorId: "pc_theron",
+              actorId: "pc_pip",
               ...payload,
             }),
           }),
@@ -313,12 +313,12 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
       }
 
       const afterLv4 = await store.loadCampaign(loaded.campaignId, guestId);
-      const theron = afterLv4!.state.characters.pc_theron!;
-      expect(theron.level).toBe(4);
-      expect(theron.spellSlots["1"]).toEqual({ current: 4, max: 4 });
-      expect(theron.spellSlots["2"]).toEqual({ current: 3, max: 3 });
-      expect(theron.knownSpells).toContain("misty-step");
-      expect(theron.features?.some((f) => f.id === "tough")).toBe(true);
+      const pip = afterLv4!.state.characters.pc_pip!;
+      expect(pip.level).toBe(4);
+      expect(pip.spellSlots["1"]).toEqual({ current: 4, max: 4 });
+      expect(pip.spellSlots["2"]).toEqual({ current: 3, max: 3 });
+      expect(pip.knownSpells).toContain("misty-step");
+      expect(pip.features?.some((f) => f.id === "tough")).toBe(true);
       expect(
         afterLv4!.memoryFacts.some((f) => f.content.includes("nivel 4")),
       ).toBe(true);
@@ -332,8 +332,8 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
       });
       expect(rb.ok).toBe(true);
       if (!rb.ok) return;
-      expect(rb.state.characters.pc_theron?.level).toBe(3);
-      expect(rb.state.characters.pc_theron?.spellSlots["2"]).toEqual({
+      expect(rb.state.characters.pc_pip?.level).toBe(3);
+      expect(rb.state.characters.pc_pip?.spellSlots["2"]).toEqual({
         current: 2,
         max: 2,
       });
@@ -348,7 +348,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
           headers: { "content-type": "application/json", cookie },
           body: JSON.stringify({
             campaignId: loaded.campaignId,
-            actorId: "pc_theron",
+            actorId: "pc_pip",
             hpMethod: "average",
             milestone: true,
             asiIncreases: { int: 2 },
@@ -359,7 +359,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
       const afterAsi = (await asiLv4.json()) as {
         state: { characters: Record<string, { abilities: { int: number } }> };
       };
-      expect(afterAsi.state.characters.pc_theron?.abilities.int).toBe(18);
+      expect(afterAsi.state.characters.pc_pip?.abilities.int).toBe(18);
     });
   });
 
@@ -852,7 +852,7 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
                 },
               },
               {
-                presetId: "pc_theron",
+                presetId: "pc_pip",
               },
             ],
           }),
@@ -874,10 +874,10 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
         ...liveState,
         characters: {
           ...liveState.characters,
-          pc_theron: {
-            ...liveState.characters.pc_theron!,
+          pc_pip: {
+            ...liveState.characters.pc_pip!,
             knownSpells: [
-              ...(liveState.characters.pc_theron?.knownSpells ?? []),
+              ...(liveState.characters.pc_pip?.knownSpells ?? []),
               "detect-magic",
             ],
             spellSlots: { "1": { current: 0, max: 2 } },
@@ -914,21 +914,21 @@ describe("P3 Presets, Custom Character Creator, Progression & Integer-Gold Econo
 
       const ritualOut = await execTool(allTools.cast_spell, {
         sceneId: liveState.sceneId,
-        casterId: "pc_theron",
+        casterId: "pc_pip",
         spellId: "detect-magic",
         asRitual: true,
       });
       expect(ritualOut.ok).toBe(true);
       expect(ritualOut.messageEs).toContain("Ritual");
-      expect(liveState.characters.pc_theron?.spellSlots["1"]?.current).toBe(0);
+      expect(liveState.characters.pc_pip?.spellSlots["1"]?.current).toBe(0);
 
       const recOut = await execTool(allTools.use_feature, {
         sceneId: liveState.sceneId,
-        actorId: "pc_theron",
+        actorId: "pc_pip",
         featureId: "arcane_recovery",
       });
       expect(recOut.ok).toBe(true);
-      expect(liveState.characters.pc_theron?.spellSlots["1"]?.current).toBe(1);
+      expect(liveState.characters.pc_pip?.spellSlots["1"]?.current).toBe(1);
 
       const featureEv = capturedEvents.find((e) => e.type === "FEATURE_USED");
       expect(featureEv).toBeDefined();

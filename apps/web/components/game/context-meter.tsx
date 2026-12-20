@@ -156,7 +156,7 @@ export function ContextMeter({
           {metrics.windowMessages}/{metrics.maxWindowMessages} msg
         </span>
         {metrics.trimmedMessages > 0 && (
-          <span className="rounded-none bg-amber-500/15 px-1 py-0 font-mono text-[9.5px] font-medium tabular-nums text-amber-700 dark:text-amber-300">
+          <span className="rounded-none bg-primary/15 px-1 py-0 font-mono text-[10px] font-medium tabular-nums text-primary">
             +{metrics.trimmedMessages} comp.
           </span>
         )}
