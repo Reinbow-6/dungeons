@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
 import { MODELS, type ReasoningEffort } from "@/lib/models";
+import { NARRATIVE_STYLES } from "@/lib/ai/narrative-style";
 import {
   type StreamSpeed,
   useAppSettings,
@@ -230,6 +231,9 @@ export function SettingsPanel() {
   const activeReasoningOption =
     REASONING_OPTIONS.find((opt) => opt.value === settings.reasoningEffort) ??
     REASONING_OPTIONS[0]!;
+  const activeNarrativeStyle =
+    NARRATIVE_STYLES.find((opt) => opt.id === settings.narrativeStyle) ??
+    NARRATIVE_STYLES[0]!;
 
   const handleOpenChange = React.useCallback(
     (nextOpen: boolean) => {
@@ -805,6 +809,53 @@ export function SettingsPanel() {
                           volver a Whale.
                         </p>
                       )}
+                    </div>
+                  </SettingGroup>
+
+                  <SettingGroup title="Estilo de narración">
+                    <div className="flex flex-col gap-2 p-3">
+                      <div
+                        role="radiogroup"
+                        aria-label="Estilo de narración del DM"
+                        className="grid grid-cols-2 gap-1 rounded-none border border-border bg-muted p-1"
+                      >
+                        {NARRATIVE_STYLES.map((option) => {
+                          const active =
+                            settings.narrativeStyle === option.id;
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => {
+                                if (settings.narrativeStyle !== option.id) {
+                                  handleToggleSound();
+                                  updateSettings({
+                                    narrativeStyle: option.id,
+                                  });
+                                }
+                              }}
+                              className={cn(
+                                "min-h-8 rounded-none px-2 py-1 text-[11px] font-medium transition-colors",
+                                active
+                                  ? "border border-primary/40 bg-card text-foreground"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {option.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        <span className="font-medium text-foreground">
+                          {activeNarrativeStyle.label}:
+                        </span>{" "}
+                        {activeNarrativeStyle.hint} Aplica a Whale y a Dice v2
+                        (solo al narrador; no cambia las reglas).
+                      </p>
                     </div>
                   </SettingGroup>
                 </>

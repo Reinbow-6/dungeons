@@ -162,12 +162,14 @@ describe("AUD-04: transferencias atómicas, autoRoll unificado e intro idempoten
     );
     expect(saveRes.status).toBe(200);
 
-    // 4. damage
+    // 4. damage (con objetivo explícito: una tirada de daño sin targetId ya no
+    //    se aplica al propio actor; se rechaza con INVALID_INPUT)
     const dmgRes = await declareCheckPostRoute(
       makeAuthedRequest("http://localhost/api/game/declare-check", hostId, {
         campaignId: created.campaignId,
         sceneId: created.state.sceneId,
         actorId: "pc_kael",
+        targetId: "pc_brenna",
         purpose: "damage",
         diceExpression: "1d8+2",
         autoRoll: true,

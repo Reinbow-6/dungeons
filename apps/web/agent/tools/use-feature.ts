@@ -54,6 +54,15 @@ export function createUseFeatureTool(rt: DmToolRuntime) {
         slotLevels: z.array(z.number().int().min(1).max(5)).optional(),
         amount: z.number().int().min(1).optional(),
         damageType: z.string().min(1).optional(),
+        declaredRoll: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe(
+            "Resultado natural del dado que declaró el jugador (modo Manual), para rasgos que lo requieren: p. ej. second_wind usa el 1d10 (1..10) y breath_weapon el dado de daño. Pasalo solo cuando el jugador ya informó su tirada; nunca inventes el dado.",
+          ),
         actionCost: z
           .enum(["action", "bonus_action", "reaction", "free"])
           .optional(),

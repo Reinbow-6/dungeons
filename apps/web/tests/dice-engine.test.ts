@@ -14,6 +14,7 @@ import {
   buildSpoilerFreeNarrativeContext,
   selectDicePass1Tools,
   selectDicePass2Tools,
+  shouldNarrateDicePass2,
   stripSpoilersFromDynamicContext,
 } from "@/agent/dice-engine";
 import { POST as chatPost } from "@/app/api/chat/route";
@@ -229,6 +230,11 @@ describe("Dice v2 two-pass engine & cache stickiness", () => {
     const p2Blocked = selectDicePass2Tools(active, true);
     expect(p2Blocked).toBeUndefined();
 
+    // Pass 2 (Narrador) no corre con una tirada física pendiente: el turno termina
+    // en la tarjeta y se narra recién cuando el jugador valida (orden tipo Whale).
+    expect(shouldNarrateDicePass2(false)).toBe(true);
+    expect(shouldNarrateDicePass2(true)).toBe(false);
+
     const p1Prompt = buildDicePass1SystemPrompt(
       loaded.state,
       loaded.adventurePack,
@@ -239,6 +245,12 @@ describe("Dice v2 two-pass engine & cache stickiness", () => {
     );
     expect(p1Prompt).toContain("Árbitro Mecánico (Pass 1)");
     expect(p2Prompt).toContain("Narrador / Dungeon Master (Pass 2)");
+    // Guardas de prompt: Pass 1 resuelve turnos enemigos con tools (nunca en prosa)
+    // y Pass 2 copia los objetivos exactos de la resolución y no anuncia turnos sin tool.
+    expect(p1Prompt).toContain("Bucle de turnos de combate (obligatorio)");
+    expect(p1Prompt).toContain("Tiradas físicas pendientes");
+    expect(p2Prompt).toContain("Copiá los resultados con exactitud");
+    expect(p2Prompt).toContain("No anuncies de quién es el turno");
 
     const validation = buildPass15Validation([
       {

@@ -8,6 +8,11 @@ import {
   type ReasoningEffort,
 } from "@/lib/models";
 import {
+  DEFAULT_NARRATIVE_STYLE,
+  normalizeNarrativeStyle,
+  type NarrativeStyle,
+} from "@/lib/ai/narrative-style";
+import {
   DEFAULT_FISH_NARRATOR_VOICE_ID,
   DEFAULT_TTS_MODEL,
   TTS_MODELS,
@@ -42,6 +47,7 @@ export const DEFAULT_TTS_VOICE_CAST: TtsVoiceCastSettings = Object.freeze({
 export interface AppSettings {
   textModel: string;
   reasoningEffort: ReasoningEffort;
+  narrativeStyle: NarrativeStyle;
   streamSpeed: StreamSpeed;
   ttsEnabled: boolean;
   ttsModel: TtsModelId;
@@ -59,6 +65,7 @@ export interface AppSettings {
 export const DEFAULT_APP_SETTINGS: AppSettings = Object.freeze({
   textModel: DEFAULT_MODEL,
   reasoningEffort: "none",
+  narrativeStyle: DEFAULT_NARRATIVE_STYLE,
   streamSpeed: "normal",
   ttsEnabled: true,
   ttsModel: DEFAULT_TTS_MODEL,
@@ -223,6 +230,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
   return {
     textModel: normalizeTextModelValue(obj.textModel),
     reasoningEffort: normalizeReasoningEffortValue(obj.reasoningEffort),
+    narrativeStyle: normalizeNarrativeStyle(obj.narrativeStyle),
     streamSpeed: normalizeStreamSpeedValue(obj.streamSpeed),
     ttsEnabled:
       typeof obj.ttsEnabled === "boolean"

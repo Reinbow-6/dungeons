@@ -106,6 +106,20 @@ function normalizeLanguage(raw?: string): string {
   return STT_DEFAULT_LANGUAGE;
 }
 
+const STT_SPEAKER_TAG_REGEX = /<\|\s*speaker:\s*\d+\s*\|>/gi;
+
+/**
+ * Algunos proveedores de STT (p. ej. `fish-audio/transcribe-2-pro`) prefijan la
+ * transcripción con marcas de hablante tipo `<|speaker:0|>`. No son parte de lo que
+ * dijo el jugador: se eliminan antes de devolver el texto al cliente.
+ */
+export function stripSttSpeakerTags(raw: string): string {
+  return raw
+    .replace(STT_SPEAKER_TAG_REGEX, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 /**
  * Transcribes spoken player audio via OpenRouter (`fish-audio/transcribe-2-pro:free`).
  */
@@ -202,7 +216,7 @@ export async function transcribeAudioWithOpenRouter(
     typeof (payload as { text?: unknown }).text === "string"
       ? (payload as { text: string }).text
       : "";
-  const text = rawText.trim();
+  const text = stripSttSpeakerTags(rawText);
 
   if (text.length === 0) {
     throw new SttError(

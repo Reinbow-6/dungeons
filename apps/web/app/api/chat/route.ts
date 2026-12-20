@@ -29,9 +29,14 @@ import {
   buildSpoilerFreeNarrativeContext,
   selectDicePass1Tools,
   selectDicePass2Tools,
+  shouldNarrateDicePass2,
 } from "@/agent/dice-engine";
 import { extractDeterministicFactsFromEvent } from "@/agent/subagents/memory/agent";
 import { compactConversationContext } from "@/lib/ai/context-window";
+import {
+  buildNarrativeStyleDirective,
+  normalizeNarrativeStyle,
+} from "@/lib/ai/narrative-style";
 import {
   detectPromptInjectionSignals,
   wrapUserMessagesForModel,
@@ -535,6 +540,8 @@ export async function POST(req: Request) {
   const tools = createDmTools(toolRuntime);
 
   const continueNarration = bodyRecord.continueNarration === true;
+  const narrativeStyle = normalizeNarrativeStyle(bodyRecord.narrativeStyle);
+  const narrativeStyleDirective = buildNarrativeStyleDirective(narrativeStyle);
 
   let incomingMessages: DmChatUIMessage[];
   const rawIncomingList = (body as { messages?: unknown })?.messages;
@@ -659,21 +666,11 @@ export async function POST(req: Request) {
         );
       }
 
-      if (
-        clientStateVersion !== undefined &&
-        clientStateVersion < loaded.room.stateVersion
-      ) {
-        return jsonWithGuestCookie(
-          {
-            error:
-              "La sala recibió cambios recientes. Sincronizando antes de continuar…",
-            code: "STALE_ROOM_STATE",
-            stateVersion: loaded.room.stateVersion,
-          },
-          409,
-          guest.setCookieHeader,
-        );
-      }
+      // Las continuaciones (continueNarration o mensajes assistant con el output
+      // verificado de declare_check/ask_user) no traen una acción nueva del jugador:
+      // el estado autoritativo se relee de la DB y las tools ya se validaron server-side.
+      // No se exige clientStateVersion acá; si no, validar una tirada física en sala
+      // remota siempre choca con 409 STALE_ROOM_STATE antes de narrar la consecuencia.
 
       if (!isCampaignHost(loaded.room) && !loaded.room.myActorId) {
         return jsonWithGuestCookie(
@@ -765,21 +762,11 @@ export async function POST(req: Request) {
         );
       }
 
-      if (
-        clientStateVersion !== undefined &&
-        clientStateVersion < loaded.room.stateVersion
-      ) {
-        return jsonWithGuestCookie(
-          {
-            error:
-              "La sala recibió cambios recientes. Sincronizando antes de continuar…",
-            code: "STALE_ROOM_STATE",
-            stateVersion: loaded.room.stateVersion,
-          },
-          409,
-          guest.setCookieHeader,
-        );
-      }
+      // Las continuaciones (continueNarration o mensajes assistant con el output
+      // verificado de declare_check/ask_user) no traen una acción nueva del jugador:
+      // el estado autoritativo se relee de la DB y las tools ya se validaron server-side.
+      // No se exige clientStateVersion acá; si no, validar una tirada física en sala
+      // remota siempre choca con 409 STALE_ROOM_STATE antes de narrar la consecuencia.
 
       if (!isCampaignHost(loaded.room) && !loaded.room.myActorId) {
         return jsonWithGuestCookie(
@@ -1027,10 +1014,13 @@ export async function POST(req: Request) {
     const hasUserMessage = effectiveWrappedMessages.some(
       (m) => m.role === "user",
     );
-    const v1DynamicContext =
+    const v1DynamicContextBase =
       continueNarration && !needsEphemeralContinueUser
         ? `${promptLayers.dynamicTurnContext}\n\n[Continuar narración]: Respondé narrando únicamente la continuación de la escena sin invocar herramientas mecánicas ni inventar tiradas.`
         : promptLayers.dynamicTurnContext;
+    const v1DynamicContext = narrativeStyleDirective
+      ? `${narrativeStyleDirective}\n\n${v1DynamicContextBase}`
+      : v1DynamicContextBase;
     const modelMessages = hasUserMessage
       ? injectDynamicContextIntoMessages(
           effectiveWrappedMessages,
@@ -1252,6 +1242,12 @@ export async function POST(req: Request) {
               system: dicePass1EffectiveSystem,
               messages: modelMessages,
               tools: dicePass1AllTools,
+              // Las tools commitean eventos con expectedSeq optimista: si el SDK las
+              // ejecuta en paralelo dentro del mismo step (use_feature + cast_spell,
+              // move + attack), la segunda lee un logHeadSeq viejo y falla con
+              // STALE_SEQ → el modelo reintenta y duplica la tool. En serie, cada
+              // tool ve el estado/seq que dejó la anterior.
+              toolCallConcurrency: 1,
               prepareStep: ({ steps }) => {
                 const nextActive = selectActiveDmToolNames(
                   tools,
@@ -1300,6 +1296,61 @@ export async function POST(req: Request) {
             writer.write({ type: "finish-step" });
           }
 
+          if (!shouldNarrateDicePass2(pass15.hasBlockingInteraction)) {
+            // Tirada física o pregunta pendiente: el turno termina en la tarjeta.
+            // Pass 2 (Narrador) corre recién cuando el jugador valida la tirada y la
+            // continuación trae el output verificado — mismo orden que Whale (v1):
+            // primero se tira, después se narra la consecuencia.
+            const blockLatencyMs = Date.now() - startedAt;
+            logServerEvent({
+              level: "info",
+              requestId,
+              route: "/api/chat",
+              event: "dice_pass2_skipped_pending_interaction",
+              provider: diceModels.pass1.provider,
+              modelId: diceModels.pass1.modelId,
+              engine: "v2",
+              accessTier: access.tier,
+              status: 200,
+              promptTokens: pass1Usage.promptTokens,
+              completionTokens: pass1Usage.completionTokens,
+              cachedTokens: pass1Usage.cachedTokens,
+              toolCalls: pass15.executedTools.map((t) => t.toolName),
+              lastSeq: currentState.lastSeq,
+              latencyMs: blockLatencyMs,
+              guestIdHash,
+            });
+            scheduleAfter(async () => {
+              await Promise.allSettled([
+                ...(access.tier !== "whitelisted"
+                  ? [
+                      recordSpendUsagePersistent(
+                        guest.guestId,
+                        {
+                          requests: 0,
+                          totalTokens:
+                            pass1Usage.promptTokens + pass1Usage.completionTokens,
+                        },
+                        undefined,
+                        undefined,
+                        clientIp,
+                      ),
+                    ]
+                  : []),
+                recordProviderHealth({
+                  provider: diceModels.pass1.provider,
+                  modelId: diceModels.pass1.modelId,
+                  ok: true,
+                  latencyMs: blockLatencyMs,
+                  promptTokens: pass1Usage.promptTokens,
+                  completionTokens: pass1Usage.completionTokens,
+                  cachedTokens: pass1Usage.cachedTokens,
+                }),
+              ]);
+            });
+            return;
+          }
+
           // Re-build dynamic context AFTER Pass 1 mutations, stripped of hidden clues/secrets
           const postPass1Context = buildSpoilerFreeNarrativeContext(
             currentState,
@@ -1320,7 +1371,10 @@ export async function POST(req: Request) {
             currentState,
             loaded.adventurePack,
           );
-          const pass2DynamicBlock = `${postPass1Context.dynamicTurnContext}\n\n${pass15.turnResolutionBlock}`;
+          const pass2StyleBlock = narrativeStyleDirective
+            ? `${narrativeStyleDirective}\n\n`
+            : "";
+          const pass2DynamicBlock = `${pass2StyleBlock}${postPass1Context.dynamicTurnContext}\n\n${pass15.turnResolutionBlock}`;
           const pass2ModelMessages = hasUserMessage
             ? injectDynamicContextIntoMessages(
                 effectiveWrappedMessages,
@@ -1579,6 +1633,9 @@ export async function POST(req: Request) {
       system: effectiveSystemPrompt,
       messages: modelMessages,
       tools: v1Tools,
+      // Igual que Pass 1 de Dice v2: tool calls de un mismo step en serie para que
+      // los commits con seq optimista no choquen entre sí (STALE_SEQ y reintentos).
+      toolCallConcurrency: 1,
       prepareStep: ({ steps }) => {
         if (steps.length >= chatSpendCap.config.maxAgentSteps) {
           // Paso final reservado exclusivamente para redactar la narración sin nuevas tools (BUG-02).

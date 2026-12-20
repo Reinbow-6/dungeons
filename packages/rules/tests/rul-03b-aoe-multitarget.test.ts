@@ -310,11 +310,14 @@ describe('RUL-03 parte B — resolución AoE híbrida, fuego amigo y multi-objet
       replayed.combat?.combatants.find((c) => c.id === 'goblin_1')?.hp.current,
     ).toBe(3);
 
-    // Avanzar turno limpia lastAoeOverlay
+    // El overlay del último AoE sobrevive al avance de turno (el DM suele encadenar
+    // `cast_spell` + `combat_next_turn` en la misma respuesta y el Tablero lo muestra).
     const adv = advanceCombatTurn(res.nextState, { sceneId: 'escena_01_orilla' }, makeCtx([]));
     expect(adv.ok).toBe(true);
     if (adv.ok) {
-      expect(adv.nextState.combat?.board?.lastAoeOverlay).toBeUndefined();
+      expect(adv.nextState.combat?.board?.lastAoeOverlay?.spellId).toBe(
+        'burning-hands',
+      );
     }
   });
 

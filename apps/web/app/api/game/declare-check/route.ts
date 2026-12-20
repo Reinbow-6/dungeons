@@ -152,6 +152,7 @@ async function commitDeclaredEventOrStale(params: {
 async function finishDeclaredResponse(params: {
   store: GameStore;
   campaignId: string;
+  guestId?: string;
   checkId?: string;
   result: Record<string, unknown>;
   state: GameState;
@@ -169,6 +170,21 @@ async function finishDeclaredResponse(params: {
       // Non-fatal shared message patch
     }
   }
+  // La validación appendea eventos y sube `stateVersion`: devolvemos el valor
+  // actual para que el cliente lo adopte antes de auto-continuar (evita el 409
+  // STALE_ROOM_STATE "Sincronizando antes de continuar…" tras validar una tirada).
+  let stateVersion: number | undefined;
+  if (params.guestId) {
+    try {
+      const sync = await params.store.getRoomSyncState(
+        params.campaignId,
+        params.guestId,
+      );
+      stateVersion = sync?.stateVersion;
+    } catch {
+      // Non-fatal: el cliente sincroniza por su cuenta si falta el hint
+    }
+  }
   const headers = new Headers();
   if (params.setCookieHeader) {
     headers.set("Set-Cookie", params.setCookieHeader);
@@ -179,6 +195,7 @@ async function finishDeclaredResponse(params: {
       result: params.result,
       state: params.state,
       event: params.event,
+      ...(stateVersion !== undefined ? { stateVersion } : {}),
     },
     { status: 200, headers },
   );
@@ -609,12 +626,12 @@ export async function POST(req: Request) {
         result: initResultPayload,
         state: initRes.nextState,
         event: initRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
 
     if (purpose === "damage") {
-      const effectiveTargetId = targetId ?? actorId;
       if (!diceExpression) {
         return Response.json(
           {
@@ -625,6 +642,21 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
+      // Sin targetId NO hay daño: antes se caía a `targetId ?? actorId` y un dado
+      // de curación mal declarado (p. ej. Tomar aliento con purpose "damage")
+      // terminaba lastimando al propio PJ. El daño siempre necesita objetivo.
+      if (!targetId) {
+        return Response.json(
+          {
+            ok: false,
+            code: "INVALID_INPUT",
+            messageEs:
+              "Falta indicar el objetivo (`targetId`) para una tirada de daño. Para los dados de un rasgo en modo Manual (p. ej. Tomar aliento 1d10), pedile al jugador que tire su dado y lo diga en el chat, y después usá use_feature con declaredRoll.",
+          },
+          { status: 400 },
+        );
+      }
+      const effectiveTargetId = targetId;
 
       const dmgRes = resolveDamageRoll(
         loaded.state,
@@ -690,6 +722,7 @@ export async function POST(req: Request) {
         result: dmgResultPayload,
         state: dmgRes.nextState,
         event: dmgRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
@@ -746,6 +779,7 @@ export async function POST(req: Request) {
         result: dsPayload,
         state: dsRes.nextState,
         event: dsRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
@@ -799,6 +833,7 @@ export async function POST(req: Request) {
         result: restPayload,
         state: restRes.nextState,
         event: restRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
@@ -971,6 +1006,7 @@ export async function POST(req: Request) {
         result: spellPayload,
         state: spellRes.nextState,
         event: spellRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
@@ -1159,6 +1195,7 @@ export async function POST(req: Request) {
         result: attackResultPayload,
         state: authoritativeState,
         event: atkRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
@@ -1245,6 +1282,7 @@ export async function POST(req: Request) {
         result: saveResultPayload,
         state: saveRes.nextState,
         event: saveRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
@@ -1358,6 +1396,7 @@ export async function POST(req: Request) {
         result: investigateResultPayload,
         state: invRes.nextState,
         event: invRes.event,
+        guestId: guest.guestId,
         setCookieHeader: guest.setCookieHeader,
       });
     }
@@ -1462,6 +1501,7 @@ export async function POST(req: Request) {
       result: checkResultPayload,
       state: result.nextState,
       event: result.event,
+      guestId: guest.guestId,
       setCookieHeader: guest.setCookieHeader,
     });
   } catch (err) {

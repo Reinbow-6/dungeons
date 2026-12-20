@@ -106,6 +106,7 @@ import {
   type GatewayModel,
   type ReasoningEffort,
 } from "@/lib/models"
+import type { NarrativeStyle } from "@/lib/ai/narrative-style"
 import {
   buildSpeakerVoiceMap,
   useAppSettings,
@@ -407,6 +408,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       activeActorId?: string | null
       clientStateVersion?: number
       hostOverride?: boolean
+      narrativeStyle?: NarrativeStyle
     } = {
       model: GUEST_DEFAULT_MODEL,
       campaignId: null,
@@ -421,6 +423,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         activeActorId?: string | null
         clientStateVersion?: number
         hostOverride?: boolean
+        narrativeStyle?: NarrativeStyle
       }) {
         currentBody = next
       },
@@ -485,6 +488,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       model: effectiveModel,
       campaignId,
       reasoningEffort: effectiveReasoningEffort,
+      narrativeStyle: settings.narrativeStyle,
       activeActorId: actionActorId,
       ...(roomState ? { clientStateVersion: roomState.stateVersion } : {}),
       ...(hostOverrideActive ? { hostOverride: true } : {}),
@@ -494,6 +498,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     effectiveModel,
     campaignId,
     effectiveReasoningEffort,
+    settings.narrativeStyle,
     actionActorId,
     roomState,
     hostOverrideActive,
@@ -1618,6 +1623,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
             model: effectiveModel,
             campaignId: targetCampaignId,
             reasoningEffort: effectiveReasoningEffort,
+            narrativeStyle: settings.narrativeStyle,
             activeActorId: resolvedActorId,
             ...(roomState
               ? { clientStateVersion: roomState.stateVersion }
@@ -1633,6 +1639,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
       effectiveModel,
       effectivePausedMode,
       effectiveReasoningEffort,
+      settings.narrativeStyle,
       ensureCampaignId,
       gameState?.combat?.active,
       hostOverrideActive,
@@ -1902,6 +1909,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
               model: effectiveModel,
               campaignId,
               reasoningEffort: effectiveReasoningEffort,
+              narrativeStyle: settings.narrativeStyle,
               activeActorId: actionActorId ?? nextPcFallback,
               ...(typeof nextRoomVersion === "number"
                 ? { clientStateVersion: nextRoomVersion }
@@ -1927,6 +1935,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     canAdvanceCombatTurn,
     effectiveModel,
     effectiveReasoningEffort,
+    settings.narrativeStyle,
     hostOverrideActive,
     isBusy,
     isHost,
@@ -2149,6 +2158,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
         model: effectiveModel,
         campaignId,
         reasoningEffort: effectiveReasoningEffort,
+        narrativeStyle: settings.narrativeStyle,
         activeActorId: actionActorId,
         continueNarration: true,
         ...(roomState ? { clientStateVersion: roomState.stateVersion } : {}),
@@ -2161,6 +2171,7 @@ export function Chat({ models }: { models: GatewayModel[] }) {
     canContinueNarration,
     effectiveModel,
     effectiveReasoningEffort,
+    settings.narrativeStyle,
     hostOverrideActive,
     roomState,
     sendMessage,
@@ -2680,7 +2691,21 @@ export function Chat({ models }: { models: GatewayModel[] }) {
                                 tone: "amber",
                               })
                             }}
-                            onVerified={(output, nextState, event) => {
+                            onVerified={(output, nextState, event, stateVersion) => {
+                              // La validación de la tirada appendea eventos y sube el
+                              // stateVersion de la sala: adoptamos el valor que devuelve
+                              // declare-check para que la continuación no salga con una
+                              // versión vieja (409 STALE_ROOM_STATE).
+                              if (
+                                typeof stateVersion === "number" &&
+                                Number.isFinite(stateVersion)
+                              ) {
+                                setRoomState((prev) =>
+                                  prev && stateVersion > prev.stateVersion
+                                    ? { ...prev, stateVersion }
+                                    : prev
+                                )
+                              }
                               const latestAssistant = messagesRef.current.at(-1)
                               const matchingPart = latestAssistant?.parts.find(
                                 (

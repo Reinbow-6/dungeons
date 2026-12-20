@@ -2865,9 +2865,9 @@ export function advanceCombatTurn(
   nextCombat.turnIndex = nextIdx;
   nextCombat.round = nextRound;
   delete nextCombat.pendingOpportunityAttacks;
-  if (nextCombat.board?.lastAoeOverlay) {
-    delete nextCombat.board.lastAoeOverlay;
-  }
+  // `board.lastAoeOverlay` se conserva hasta que otro AoE lo reemplace: el DM suele
+  // encadenar el conjuro con `combat_next_turn` en el mismo turno y el Tablero debe
+  // seguir mostrando la última plantilla (el campo es "last", no "current turn").
 
   const activeCombatant = nextCombat.combatants[nextIdx]!;
   const tick = tickCombatEffects(state, {

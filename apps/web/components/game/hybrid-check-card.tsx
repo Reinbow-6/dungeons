@@ -81,7 +81,8 @@ export interface HybridCheckCardProps {
   onVerified: (
     result: DeclareCheckToolOutput,
     nextState: GameState,
-    event: GameEvent
+    event: GameEvent,
+    stateVersion?: number
   ) => void
 }
 
@@ -89,6 +90,7 @@ type VerifiedCheck = {
   result: DeclareCheckToolOutput
   state: GameState
   event: GameEvent
+  stateVersion?: number
 }
 
 const CHECK_STEPS = ["Desafío", "Dados físicos", "Resultado"] as const
@@ -548,6 +550,7 @@ export function HybridCheckCard({
         result?: DeclareCheckToolOutput
         state?: GameState
         event?: GameEvent
+        stateVersion?: number
       }
 
       if (data.code === "CHECK_EXPIRED" || data.code === "CHECK_NOT_FOUND") {
@@ -618,10 +621,11 @@ export function HybridCheckCard({
         result: data.result,
         state: data.state,
         event: data.event,
+        stateVersion: data.stateVersion,
       })
       setContinuing(true)
       resolvedAndContinuing = true
-      onVerified(data.result, data.state, data.event)
+      onVerified(data.result, data.state, data.event, data.stateVersion)
     } catch {
       const networkMessage =
         "No pudimos conectar con el motor. Tus dados siguen guardados; intentá validar otra vez."
@@ -722,7 +726,12 @@ export function HybridCheckCard({
   function continueNarration() {
     if (!verifiedCheck || continuing) return
     setContinuing(true)
-    onVerified(verifiedCheck.result, verifiedCheck.state, verifiedCheck.event)
+    onVerified(
+      verifiedCheck.result,
+      verifiedCheck.state,
+      verifiedCheck.event,
+      verifiedCheck.stateVersion
+    )
   }
 
   const activeDie = pendingSecondStep

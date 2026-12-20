@@ -291,7 +291,7 @@ export const CORE_SPELLS_521: Record<string, CoreSpellSpec> = {
     damageType: 'thunder',
     rangeFeet: 15,
     aoe: { shape: 'cube', sizeFeet: 15, excludeCaster: true },
-    summaryEs: 'Onda de choque (salvación de CON mitad; empuja 3 m si falla).',
+    summaryEs: 'Onda de choque (salvación de CON; mitad de daño con éxito).',
   },
   'inflict-wounds': {
     id: 'inflict-wounds',

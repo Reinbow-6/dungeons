@@ -12,6 +12,7 @@ import {
   STT_MODEL_ID,
   SttError,
   normalizeAudioMediaType,
+  stripSttSpeakerTags,
   transcribeAudioWithOpenRouter,
 } from "../lib/ai/stt";
 
@@ -239,6 +240,55 @@ describe("transcribeAudioWithOpenRouter", () => {
       language: STT_DEFAULT_LANGUAGE,
       durationMs: expect.any(Number),
     });
+  });
+
+  it("strips <|speaker:N|> provider tags from the returned transcript", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json(
+        { text: "<|speaker:0|> Convencerlos de que no somos tropas del sur." },
+        { status: 200 },
+      ),
+    );
+
+    const result = await transcribeAudioWithOpenRouter({
+      audioBytes: new Uint8Array(256),
+      mimeType: "audio/wav",
+      apiKey: "or_test_key",
+      fetchImpl: fetchMock,
+    });
+
+    expect(result.text).toBe("Convencerlos de que no somos tropas del sur.");
+    expect(result.text).not.toContain("speaker");
+  });
+
+  it("throws EMPTY_TRANSCRIPT when the provider only returns speaker tags", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ text: "<|speaker:0|>   " }, { status: 200 }));
+
+    await expect(
+      transcribeAudioWithOpenRouter({
+        audioBytes: new Uint8Array(256),
+        mimeType: "audio/wav",
+        apiKey: "or_test_key",
+        fetchImpl: fetchMock,
+      }),
+    ).rejects.toMatchObject({
+      name: "SttError",
+      code: "EMPTY_TRANSCRIPT",
+    });
+  });
+});
+
+describe("stripSttSpeakerTags", () => {
+  it("removes speaker tags anywhere in the text and collapses the leftover spaces", () => {
+    expect(
+      stripSttSpeakerTags("<|speaker:0|>  Ataco al trasgo.  <|speaker:1|>"),
+    ).toBe("Ataco al trasgo.");
+    expect(stripSttSpeakerTags("Tiro 1d20 <| speaker:12 |> para Sigilo")).toBe(
+      "Tiro 1d20 para Sigilo",
+    );
+    expect(stripSttSpeakerTags("Texto sin marcas.")).toBe("Texto sin marcas.");
   });
 });
 
