@@ -214,8 +214,8 @@ export function GameSidebar({
   const [shopOpen, setShopOpen] = React.useState(false)
   const [economyBusy, setEconomyBusy] = React.useState(false)
   const [fichaTab, setFichaTab] = React.useState<
-    "habilidades" | "magia" | "equipo" | "todo"
-  >("habilidades")
+    "combate" | "habilidades" | "magia" | "equipo" | "todo"
+  >("combate")
 
   const merchantContext = React.useMemo(
     () =>
@@ -755,7 +755,18 @@ export function GameSidebar({
         characters={partyChars}
         onSelectCharacter={onSelectActor}
         ruleset={state?.ruleset ?? "5e-full"}
+        campaignId={campaignId}
+        events={activeEvents}
+        memoryFacts={memoryFacts}
+        combatActive={combatActive}
+        showDevEventLog={showDevEventLog}
+        canUseMilestone={isHost || !isRemoteRoom}
+        economyBusy={economyBusy}
         onSaveToLibrary={onSaveCharacterToLibrary}
+        onQuickAction={onQuickAction}
+        onQuickEquipToggle={
+          onEconomyAction ? handleQuickEquipToggle : undefined
+        }
         onOpenLevelUp={
           onLevelUp
             ? () => {

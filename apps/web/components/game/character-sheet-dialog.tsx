@@ -13,107 +13,57 @@ import {
   getSavingThrowModifier,
   getSpellcastingStats,
   getXpForNextLevel,
-  isStandardArmorId,
-  resolveEquippedArmorId,
-  resolveShieldEquipped,
   SKILL_TO_ABILITY,
   SUBCLASS_SPECS,
-  type Ability,
   type Character,
-  type CharacterFeatureSource,
+  type GameEvent,
   type RulesetProfile,
-  type Skill,
 } from "@dungeons/rules";
 import {
   ArrowUpCircleIcon,
-  AwardIcon,
-  BackpackIcon,
-  BookOpenIcon,
   BookmarkPlusIcon,
-  CoinsIcon,
   DownloadIcon,
-  HeartPulseIcon,
-  ShieldIcon,
+  MoonIcon,
   SparklesIcon,
-  SwordsIcon,
   XIcon,
 } from "lucide-react";
+import * as React from "react";
 
-import { Avatar } from "@/components/game/avatar";
-import { DieIcon, parseDieType } from "@/components/game/die-icon";
-import { SpellCard } from "@/components/game/spell-card";
-import { Button } from "@/components/ui/button";
 import {
-  downloadJsonFile,
-  slugifyFilename,
-} from "@/lib/game/browser-files";
+  DossierCombateTab,
+  DossierEquipoTab,
+  DossierMagiaTab,
+  DossierPerfilTab,
+  DossierRasgosTab,
+} from "@/components/game/character-sheet-tabs";
+import { DieIcon, parseDieType } from "@/components/game/die-icon";
+import {
+  EditorialPortraitSlot,
+  resolveClassIconSlug,
+} from "@/components/game/editorial-slot";
+import { ElderberryIcon } from "@/components/game/elderberry-icon";
+import { getHpBarColor } from "@/components/game/game-sidebar-spell-tile";
+import { Button } from "@/components/ui/button";
+import { downloadJsonFile, slugifyFilename } from "@/lib/game/browser-files";
+import {
+  ABILITY_META,
+  ABILITY_ORDER,
+  CONDITION_LABELS_ES,
+  SKILL_NAMES_ES,
+  SKILL_ORDER,
+  formatMod,
+  getArmorSummaryEs,
+  getDossierProfile,
+  getDossierRegCode,
+  getFeatureResourceLabelEs,
+  getPrimaryAbilitiesForCharacter,
+  getSpeciesTraitsSummary,
+} from "@/lib/game/character-dossier";
 import { serializeCharacterExport } from "@/lib/game/character-exchange";
+import type { StoredMemoryFact } from "@/lib/game/store";
 import { cn, formatFeetAsMeters } from "@/lib/utils";
 
-const ABILITY_ORDER: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
-
-const ABILITY_META: Record<Ability, { shortEs: string; nameEs: string }> = {
-  str: { shortEs: "FUE", nameEs: "Fuerza" },
-  dex: { shortEs: "DES", nameEs: "Destreza" },
-  con: { shortEs: "CON", nameEs: "Constitución" },
-  int: { shortEs: "INT", nameEs: "Inteligencia" },
-  wis: { shortEs: "SAB", nameEs: "Sabiduría" },
-  cha: { shortEs: "CAR", nameEs: "Carisma" },
-};
-
-const SKILL_NAMES_ES: Record<Skill, string> = {
-  acrobatics: "Acrobacias",
-  animal_handling: "Trato con Animales",
-  arcana: "Arcano",
-  athletics: "Atletismo",
-  deception: "Engaño",
-  history: "Historia",
-  insight: "Perspicacia",
-  intimidation: "Intimidación",
-  investigation: "Investigación",
-  medicine: "Medicina",
-  nature: "Naturaleza",
-  perception: "Percepción",
-  performance: "Interpretación",
-  persuasion: "Persuasión",
-  religion: "Religión",
-  sleight_of_hand: "Juego de Manos",
-  stealth: "Sigilo",
-  survival: "Supervivencia",
-};
-
-const SKILL_ORDER = (Object.keys(SKILL_TO_ABILITY) as Skill[]).sort((a, b) =>
-  SKILL_NAMES_ES[a].localeCompare(SKILL_NAMES_ES[b], "es"),
-);
-
-const CONDITION_LABELS_ES: Record<string, string> = {
-  blinded: "Cegado",
-  charmed: "Hechizado",
-  deafened: "Ensordecido",
-  frightened: "Asustado",
-  grappled: "Agarrado",
-  incapacitated: "Incapacitado",
-  invisible: "Invisible",
-  paralyzed: "Paralizado",
-  petrified: "Petrificado",
-  poisoned: "Envenenado",
-  prone: "Derribado",
-  restrained: "Apresado",
-  stunned: "Aturdido",
-  unconscious: "Inconsciente",
-  exhaustion: "Agotamiento",
-};
-
-const FEATURE_SOURCE_LABEL_ES: Record<CharacterFeatureSource, string> = {
-  class: "Clase",
-  species: "Especie",
-  feat: "Dote",
-  background: "Trasfondo",
-};
-
-function formatMod(n: number): string {
-  return n >= 0 ? `+${n}` : `${n}`;
-}
+type DossierTab = "combate" | "magia" | "equipo" | "rasgos" | "perfil";
 
 export interface CharacterSheetDialogProps {
   open: boolean;
@@ -122,8 +72,17 @@ export interface CharacterSheetDialogProps {
   characters?: Character[];
   onSelectCharacter?: (actorId: string) => void;
   ruleset: RulesetProfile;
+  campaignId?: string | null;
+  events?: readonly GameEvent[];
+  memoryFacts?: readonly StoredMemoryFact[];
+  combatActive?: boolean;
+  showDevEventLog?: boolean;
+  canUseMilestone?: boolean;
+  economyBusy?: boolean;
   onOpenLevelUp?: (actorId: string) => void;
   onSaveToLibrary?: (character: Character) => Promise<void>;
+  onQuickAction?: (prompt: string) => void;
+  onQuickEquipToggle?: (itemId: string, equipped: boolean) => Promise<void>;
 }
 
 export function CharacterSheetDialog({
@@ -133,9 +92,21 @@ export function CharacterSheetDialog({
   characters = [],
   onSelectCharacter,
   ruleset,
+  campaignId = null,
+  events = [],
+  memoryFacts = [],
+  combatActive = false,
+  showDevEventLog = false,
+  canUseMilestone = false,
+  economyBusy = false,
   onOpenLevelUp,
   onSaveToLibrary,
+  onQuickAction,
+  onQuickEquipToggle,
 }: CharacterSheetDialogProps) {
+  const [activeTab, setActiveTab] = React.useState<DossierTab>("combate");
+  const [onlyProficientSkills, setOnlyProficientSkills] = React.useState(false);
+
   if (!character) return null;
 
   const { effectiveAc, baseAc } = getEffectiveAc(character);
@@ -144,7 +115,10 @@ export function CharacterSheetDialog({
   const initiativeMod = getAbilityModifier(character.abilities.dex);
   const attacks = deriveCharacterAttacks(character);
   const spellStats = getSpellcastingStats(character);
-  const spellSlotEntries = Object.entries(character.spellSlots);
+  const spellSlotEntries = Object.entries(character.spellSlots).sort(
+    ([a], [b]) => Number(a) - Number(b),
+  );
+  const featureUseEntries = Object.entries(character.featureUses ?? {});
   const isHybrid = character.rollAuthority === "player-declared";
   const currentXp = character.xp ?? 0;
   const nextLevelXp = getXpForNextLevel(character.level);
@@ -160,9 +134,63 @@ export function CharacterSheetDialog({
         );
   const canLevelUp = canCharacterLevelUp(character);
   const goldPo = character.gold ?? 0;
-  const equippedArmorId = resolveEquippedArmorId(character);
-  const shieldEquipped = resolveShieldEquipped(character);
-  const features = character.features ?? [];
+  const hpPct =
+    character.hp.max > 0
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round((character.hp.current / character.hp.max) * 100),
+          ),
+        )
+      : 0;
+  const profile = getDossierProfile(character);
+  const regCode = getDossierRegCode(character);
+  const primaryAbilities = new Set(getPrimaryAbilitiesForCharacter(character));
+  const classIcon = resolveClassIconSlug(character.className);
+  const speciesSummary = getSpeciesTraitsSummary(character);
+  const passivePerception =
+    10 + getCheckModifier(character, "perception", ruleset).totalMod;
+  const passiveInvestigation =
+    10 + getCheckModifier(character, "investigation", ruleset).totalMod;
+  const passiveInsight =
+    10 + getCheckModifier(character, "insight", ruleset).totalMod;
+  const isDead =
+    character.hp.current <= 0 && (character.deathSaves?.failures ?? 0) >= 3;
+  const hasConditions =
+    character.conditions.length > 0 ||
+    (character.exhaustionLevel ?? 0) > 0 ||
+    (character.activeEffects?.length ?? 0) > 0 ||
+    Boolean(character.concentratingOn);
+
+  const visibleSkills = onlyProficientSkills
+    ? SKILL_ORDER.filter(
+        (sk) => (character.skillProficiencies[sk] ?? "none") !== "none",
+      )
+    : SKILL_ORDER;
+
+  const headerRimStyle = profile
+    ? ({
+        backgroundImage: `linear-gradient(105deg, var(--card) 0%, var(--card) 62%, color-mix(in oklch, ${profile.rimOklch} 8%, var(--card)) 100%)`,
+      } as React.CSSProperties)
+    : undefined;
+
+  const tabs: ReadonlyArray<{
+    id: DossierTab;
+    label: string;
+    shortLabel?: string;
+    count?: number;
+  }> = [
+    { id: "combate", label: "Combate", count: attacks.length },
+    {
+      id: "magia",
+      label: "Magia",
+      count: character.knownSpells?.length ?? 0,
+    },
+    { id: "equipo", label: "Equipo", count: character.inventory.length },
+    { id: "rasgos", label: "Rasgos", count: character.features?.length ?? 0 },
+    { id: "perfil", label: "Perfil y Crónica", shortLabel: "Perfil" },
+  ];
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -170,52 +198,17 @@ export function CharacterSheetDialog({
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Popup
           aria-labelledby="character-sheet-modal-title"
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[min(94vw,56rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-background text-foreground shadow-2xl outline-none transition-all duration-200 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[92vh] w-[min(96vw,70rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-none border border-border bg-card text-foreground shadow-2xl outline-none transition-all duration-200 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0"
         >
-          {/* Header */}
-          <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border bg-card/90 px-5 py-3.5">
-            <div className="flex min-w-0 items-center gap-3">
-              <Avatar
-                id={character.id}
-                name={character.name}
-                size="md"
-                active
-              />
-              <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <Dialog.Title
-                  id="character-sheet-modal-title"
-                  className="font-serif text-lg font-semibold tracking-tight text-primary"
-                >
-                  {character.name}
-                </Dialog.Title>
-                <span
-                  className={cn(
-                    "rounded-none border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase",
-                    isHybrid
-                      ? "border-primary/40 bg-primary/15 text-primary"
-                      : "border-success/40 bg-success/15 text-success",
-                  )}
-                >
-                  {isHybrid ? "Manual" : "Auto"}
-                </span>
-                {character.hp.current <= 0 &&
-                  (character.deathSaves?.failures ?? 0) >= 3 && (
-                    <span className="rounded-none border border-destructive/50 bg-destructive/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-destructive">
-                      Muerto
-                    </span>
-                  )}
-              </div>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {character.species} · {character.className}
-                {character.subclassId && character.subclassId in SUBCLASS_SPECS
-                  ? ` (${SUBCLASS_SPECS[character.subclassId as keyof typeof SUBCLASS_SPECS].nameEs})`
-                  : ""}{" "}
-                Nv. {character.level}
-                {character.backgroundEs ? ` · ${character.backgroundEs}` : ""}
-                {character.playerName ? ` · Jugador: ${character.playerName}` : ""}
-              </p>
-              </div>
+          {/* File folio topbar */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-4 py-2">
+            <div className="flex min-w-0 items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em]">
+              <span className="truncate text-primary">
+                Dossier de Aventurero
+              </span>
+              <span className="hidden text-muted-foreground sm:inline">
+                · {regCode} · SRD 5.2.1
+              </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               {onSaveToLibrary && (
@@ -249,7 +242,7 @@ export function CharacterSheetDialog({
               </Button>
               <Dialog.Close
                 aria-label="Cerrar ficha expandida"
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-none border border-border/70 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-none border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <XIcon className="size-4" />
               </Dialog.Close>
@@ -258,7 +251,7 @@ export function CharacterSheetDialog({
 
           {/* Party switcher */}
           {characters.length > 1 && onSelectCharacter && (
-            <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-muted/35 px-5 py-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-muted/40 px-4 py-1.5">
               {characters.map((member) => {
                 const selected = member.id === character.id;
                 return (
@@ -267,10 +260,10 @@ export function CharacterSheetDialog({
                     type="button"
                     onClick={() => onSelectCharacter(member.id)}
                     className={cn(
-                      "rounded-none border px-2.5 py-1 text-xs font-medium transition-colors",
+                      "rounded-none border px-2.5 py-0.5 text-xs font-medium transition-colors",
                       selected
-                        ? "border-primary/50 bg-primary/15 text-primary"
-                        : "border-border/70 bg-background/70 text-muted-foreground hover:bg-accent hover:text-foreground",
+                        ? "border-primary/45 border-l-2 border-l-primary bg-primary/[0.08] text-foreground dark:bg-primary/[0.14]"
+                        : "border-border bg-background/70 text-muted-foreground hover:bg-accent hover:text-foreground",
                     )}
                   >
                     {member.name}
@@ -280,313 +273,325 @@ export function CharacterSheetDialog({
             </div>
           )}
 
-          {/* Scrollable RPG Body */}
-          <div className="flex-1 overflow-y-auto px-5 py-4">
-            {/* Top Vitals Strip */}
-            <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-              <div className="rounded-none border border-border bg-card/85 p-2.5">
-                <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  <HeartPulseIcon className="size-3 text-destructive" />
-                  <span>Puntos de golpe</span>
-                </div>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums">
-                  {character.hp.current} / {character.hp.max}
-                  {character.hp.temp > 0 ? ` (+${character.hp.temp})` : ""}
-                </p>
-                {character.hitDice && (
-                  <p className="inline-flex items-center gap-1 font-mono text-[10px] tabular-nums text-muted-foreground">
-                    <DieIcon
-                      die={parseDieType(character.hitDice.die)}
-                      className="size-3 text-dice"
-                    />
-                    <span>
-                      DG: {character.hitDice.current}/{character.hitDice.max}{" "}
-                      {character.hitDice.die}
-                    </span>
-                  </p>
-                )}
-              </div>
-
-              <div className="rounded-none border border-border bg-card/85 p-2.5">
-                <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  <ShieldIcon className="size-3 text-dice" />
-                  <span>Clase Armadura</span>
-                </div>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums">
-                  {effectiveAc}
-                  {effectiveAc !== baseAc && (
-                    <span className="ml-1 text-[11px] font-normal text-muted-foreground">
-                      (base {baseAc})
-                    </span>
-                  )}
-                </p>
-              </div>
-
-              <div className="rounded-none border border-border bg-card/85 p-2.5">
-                <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Iniciativa
-                </span>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums">
-                  {formatMod(initiativeMod)}
-                </p>
-              </div>
-
-              <div className="rounded-none border border-border bg-card/85 p-2.5">
-                <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Velocidad
-                </span>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums">
-                  {formatFeetAsMeters(effectiveSpeed)}
-                  {effectiveSpeed !== baseSpeed && (
-                    <span className="ml-1 text-[11px] font-normal text-muted-foreground">
-                      ({baseSpeed})
-                    </span>
-                  )}
-                </p>
-              </div>
-
-              <div className="rounded-none border border-border bg-card/85 p-2.5">
-                <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Competencia
-                </span>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums">
-                  +{pb}
-                </p>
-              </div>
-
-              <div className="rounded-none border border-border bg-card/85 p-2.5">
-                <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  <CoinsIcon className="size-3 text-primary" />
-                  <span>Oro</span>
-                </div>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-primary">
-                  {goldPo.toLocaleString("es-AR")} po
-                </p>
-              </div>
-            </div>
-
-            {/* XP / Nivel Bar */}
-            <div className="mb-4 flex flex-col gap-1.5 rounded-none border border-border bg-card/85 px-3 py-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="font-mono font-semibold text-foreground">
-                    Nivel {character.level}
-                  </span>
-                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {nextLevelXp !== null
-                      ? `${currentXp.toLocaleString("es-AR")} / ${nextLevelXp.toLocaleString("es-AR")} PX`
-                      : `${currentXp.toLocaleString("es-AR")} PX · Nivel máx.`}
-                  </span>
-                </div>
-                {canLevelUp && onOpenLevelUp && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    onClick={() => onOpenLevelUp(character.id)}
-                    className="h-6 gap-1 rounded-none px-2 text-[11px]"
-                  >
-                    <ArrowUpCircleIcon className="size-3" />
-                    <span>Subir a Nv. {character.level + 1}</span>
-                  </Button>
-                )}
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-none bg-muted">
+          {/* Scrollable Dossier */}
+          <div className="flex-1 overflow-y-auto">
+            {/* Hero Header */}
+            <header
+              style={headerRimStyle}
+              className="relative grid grid-cols-[88px_minmax(0,1fr)] gap-3 overflow-hidden border-b border-border p-4 sm:grid-cols-[112px_minmax(0,1.25fr)_minmax(264px,1fr)] sm:gap-4"
+            >
+              {classIcon && (
                 <div
-                  className={cn(
-                    "h-full rounded-none transition-all",
-                    canLevelUp ? "bg-success" : "bg-primary",
-                  )}
-                  style={{ width: `${xpPct}%` }}
-                />
-              </div>
-            </div>
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-4 -right-3 text-primary opacity-[0.055]"
+                >
+                  <ElderberryIcon name={classIcon} className="size-44" />
+                </div>
+              )}
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-              {/* Left Column: Abilities, Saves, Conditions */}
-              <div className="flex flex-col gap-4 md:col-span-5">
-                <section className="rounded-none border border-border bg-card/80 p-3">
-                  <h3 className="mb-2.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Atributos
-                  </h3>
-                  <div className="grid grid-cols-3 gap-2">
-                    {ABILITY_ORDER.map((ab) => {
-                      const score = character.abilities[ab];
-                      const mod = getAbilityModifier(score);
-                      return (
-                        <div
-                          key={ab}
-                          className="flex flex-col items-center rounded-none border border-border/80 bg-background/70 px-2 py-2 text-center"
-                        >
-                          <span className="text-[10px] font-semibold tracking-wider text-muted-foreground">
-                            {ABILITY_META[ab].shortEs}
-                          </span>
-                          <span className="font-mono text-base font-bold tabular-nums text-foreground">
-                            {formatMod(mod)}
-                          </span>
-                          <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                            {score}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
+              <EditorialPortraitSlot
+                characterClass={character.className}
+                level={character.level}
+                label="4:5"
+                rimColor={profile?.rimOklch}
+                className="w-full"
+              />
 
-                <section className="rounded-none border border-border bg-card/80 p-3">
-                  <h3 className="mb-2 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    Tiradas de salvación
-                  </h3>
-                  <div className="flex flex-col divide-y divide-border/60">
-                    {ABILITY_ORDER.map((ab) => {
-                      const isProf =
-                        character.savingThrowProficiencies.includes(ab);
-                      const breakdown = getSavingThrowModifier(
-                        character,
-                        ab,
-                        ruleset,
-                      );
-                      return (
-                        <div
-                          key={ab}
-                          className="flex items-center justify-between py-1.5 text-xs"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={cn(
-                                "font-mono text-[11px]",
-                                isProf
-                                  ? "text-primary"
-                                  : "text-muted-foreground/50",
-                              )}
-                              title={isProf ? "Competente" : "Sin competencia"}
-                            >
-                              {isProf ? "●" : "○"}
-                            </span>
-                            <span className="font-medium">
-                              {ABILITY_META[ab].nameEs}
-                            </span>
-                          </span>
-                          <span className="flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums">
-                            {breakdown.grantsAdvantage && (
-                              <span className="text-[10px] text-success">
-                                V
-                              </span>
-                            )}
-                            {breakdown.imposesDisadvantage && (
-                              <span className="text-[10px] text-destructive">
-                                D
-                              </span>
-                            )}
-                            <span>{formatMod(breakdown.totalMod)}</span>
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                {(character.conditions.length > 0 ||
-                  (character.exhaustionLevel ?? 0) > 0 ||
-                  (character.activeEffects?.length ?? 0) > 0 ||
-                  character.concentratingOn) && (
-                  <section className="rounded-none border border-border bg-card/80 p-3">
-                    <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                      <SparklesIcon className="size-3.5 text-primary" />
-                      <span>Estados y efectos</span>
-                    </h3>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(character.exhaustionLevel ?? 0) > 0 && (
-                        <span className="rounded-none border border-primary/40 bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary">
-                          Agotamiento Nv.{character.exhaustionLevel}
-                        </span>
+              <div className="relative z-10 flex min-w-0 flex-col justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Dialog.Title
+                      id="character-sheet-modal-title"
+                      className="font-serif text-xl font-semibold tracking-tight text-foreground sm:text-2xl"
+                    >
+                      {character.name}
+                    </Dialog.Title>
+                    <span
+                      className={cn(
+                        "rounded-none border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase",
+                        isHybrid
+                          ? "border-primary/40 bg-primary/10 text-primary"
+                          : "border-success/40 bg-success/10 text-success",
                       )}
-                      {character.conditions.map((c) => (
-                        <span
-                          key={c}
-                          className="rounded-none border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive"
-                        >
-                          {CONDITION_LABELS_ES[c] ?? c}
-                        </span>
-                      ))}
-                      {character.concentratingOn && (
-                        <span className="rounded-none border border-dice/40 bg-dice/15 px-2 py-0.5 text-[11px] font-medium text-dice">
-                          Concentración: {character.concentratingOn}
-                        </span>
-                      )}
-                      {character.activeEffects?.map((eff) => (
-                        <span
-                          key={eff.id}
-                          className="rounded-none border border-success/35 bg-success/10 px-2 py-0.5 text-[11px] text-success"
-                        >
-                          {eff.labelEs}
-                        </span>
-                      ))}
-                    </div>
-                  </section>
+                    >
+                      {isHybrid ? "Manual" : "Auto"}
+                    </span>
+                    {isDead && (
+                      <span className="rounded-none border border-destructive/45 bg-destructive/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-destructive">
+                        Muerto
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {character.species} ·{" "}
+                    <strong className="font-semibold text-foreground">
+                      {character.className}
+                      {character.subclassId &&
+                      character.subclassId in SUBCLASS_SPECS
+                        ? ` (${SUBCLASS_SPECS[character.subclassId as keyof typeof SUBCLASS_SPECS].nameEs})`
+                        : ""}{" "}
+                      Nv. {character.level}
+                    </strong>
+                    {character.backgroundEs
+                      ? ` · ${character.backgroundEs}`
+                      : ""}
+                    {character.playerName
+                      ? ` · Jugador: ${character.playerName}`
+                      : ""}
+                  </p>
+                </div>
+
+                {profile && (
+                  <blockquote className="border-l-2 border-l-primary/70 pl-2.5 font-serif text-sm italic leading-snug text-foreground/90">
+                    {profile.mottoEs}
+                  </blockquote>
                 )}
 
-                {features.length > 0 && (
-                  <section className="rounded-none border border-border bg-card/80 p-3">
-                    <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                      <AwardIcon className="size-3.5 text-primary" />
-                      <span>Rasgos y dotes ({features.length})</span>
-                    </h3>
-                    <div className="flex flex-col gap-2">
-                      {features.map((feat) => {
-                        const poolKey = feat.id.split(":")[0] ?? feat.id;
-                        const pool =
-                          character.featureUses?.[feat.id] ??
-                          character.featureUses?.[poolKey];
-                        return (
-                          <div
-                            key={`${feat.source}:${feat.id}:${feat.level}`}
-                            className="rounded-none border border-border/70 bg-background/60 p-2 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <span className="font-semibold text-foreground">
-                                {feat.nameEs}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {pool && (
-                                  <span className="rounded-none border border-dice/35 bg-dice/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-dice">
-                                    {pool.current}/{pool.max} ·{" "}
-                                    {pool.recharge === "short" ? "corto" : "largo"}
-                                  </span>
-                                )}
-                                <span className="rounded-none border border-border bg-muted px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
-                                  {FEATURE_SOURCE_LABEL_ES[feat.source]} · Nv.{feat.level}
-                                </span>
-                              </div>
-                            </div>
-                            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                              {feat.descriptionEs}
-                            </p>
-                          </div>
-                        );
-                      })}
-                      {character.weaponMasteries &&
-                        character.weaponMasteries.length > 0 && (
-                          <div className="rounded-none border border-border/70 bg-background/60 px-2 py-1.5 text-[11px] text-muted-foreground">
-                            <span className="font-medium text-foreground">
-                              Maestrías con armas:
-                            </span>{" "}
-                            {character.weaponMasteries.join(", ")}
-                          </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-none border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-muted-foreground">
+                    Comp. +{pb}
+                  </span>
+                  <span className="rounded-none border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-muted-foreground">
+                    Inic. {formatMod(initiativeMod)}
+                  </span>
+                  <span
+                    className="rounded-none border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-muted-foreground"
+                    title={
+                      effectiveSpeed !== baseSpeed
+                        ? `Velocidad base: ${formatFeetAsMeters(baseSpeed)}`
+                        : undefined
+                    }
+                  >
+                    Vel. {formatFeetAsMeters(effectiveSpeed)}
+                  </span>
+                  {character.resistances?.map((res) => (
+                    <span
+                      key={res}
+                      className="rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-primary"
+                    >
+                      Res. {res}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Vitals box */}
+              <div className="relative z-10 col-span-2 flex flex-col justify-between gap-2 border border-border bg-background p-3 sm:col-span-1">
+                <div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      Puntos de golpe
+                    </span>
+                    <span className="font-mono text-lg font-bold leading-none tabular-nums text-foreground">
+                      {character.hp.current}
+                      <span className="font-medium text-muted-foreground">
+                        /{character.hp.max}
+                      </span>
+                      {character.hp.temp > 0 && (
+                        <span className="ml-1 text-xs text-dice">
+                          +{character.hp.temp}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden bg-muted">
+                    <div
+                      className={cn(
+                        "h-full transition-all",
+                        getHpBarColor(character.hp.current, character.hp.max),
+                      )}
+                      style={{ width: `${hpPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 divide-x divide-border border border-border bg-card text-center">
+                  <div
+                    className="flex flex-col items-center justify-center px-1 py-1.5"
+                    title={
+                      effectiveAc !== baseAc
+                        ? `CA base ${baseAc} · ${getArmorSummaryEs(character)}`
+                        : getArmorSummaryEs(character)
+                    }
+                  >
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      CA
+                    </span>
+                    <span className="font-mono text-sm font-bold tabular-nums text-foreground">
+                      {effectiveAc}
+                    </span>
+                  </div>
+                  <div className="flex flex-col items-center justify-center px-1 py-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      Inic
+                    </span>
+                    <span className="font-mono text-sm font-bold tabular-nums text-foreground">
+                      {formatMod(initiativeMod)}
+                    </span>
+                  </div>
+                  <div className="flex flex-col items-center justify-center px-1 py-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      DG
+                    </span>
+                    <span className="font-mono text-sm font-bold tabular-nums text-dice">
+                      {character.hitDice
+                        ? `${character.hitDice.current}/${character.hitDice.max}`
+                        : "1/1"}
+                    </span>
+                  </div>
+                  <div className="flex flex-col items-center justify-center px-1 py-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      Oro
+                    </span>
+                    <span className="font-mono text-sm font-bold tabular-nums text-primary">
+                      {goldPo.toLocaleString("es-AR")}
+                    </span>
+                  </div>
+                </div>
+
+                {onQuickAction && !combatActive && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={isDead}
+                      className="h-7 rounded-none text-[11px]"
+                      onClick={() => {
+                        onOpenChange(false);
+                        onQuickAction("/descanso corto");
+                      }}
+                    >
+                      <MoonIcon className="size-3 text-success" />
+                      <span>Corto</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={isDead}
+                      className="h-7 rounded-none text-[11px]"
+                      onClick={() => {
+                        onOpenChange(false);
+                        onQuickAction("/descanso largo");
+                      }}
+                    >
+                      <MoonIcon className="size-3 text-dice" />
+                      <span>Largo</span>
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </header>
+
+            {/* Unified 6 Abilities + Saves Strip */}
+            <section
+              aria-label="Características y tiradas de salvación"
+              className="grid grid-cols-3 divide-x divide-y divide-border border-b border-border bg-background md:grid-cols-6 md:divide-y-0"
+            >
+              {ABILITY_ORDER.map((ab) => {
+                const score = character.abilities[ab];
+                const mod = getAbilityModifier(score);
+                const isSaveProf =
+                  character.savingThrowProficiencies.includes(ab);
+                const saveBreakdown = getSavingThrowModifier(
+                  character,
+                  ab,
+                  ruleset,
+                );
+                const isPrimary = primaryAbilities.has(ab);
+
+                return (
+                  <div
+                    key={ab}
+                    className={cn(
+                      "flex flex-col gap-1.5 px-2.5 py-2",
+                      isPrimary &&
+                        "border-t-2 border-t-primary bg-primary/[0.06] dark:bg-primary/[0.14]",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={cn(
+                          "font-mono text-[10px] font-semibold uppercase tracking-[0.12em]",
+                          isPrimary ? "text-primary" : "text-muted-foreground",
                         )}
+                      >
+                        {ABILITY_META[ab].shortEs}
+                      </span>
+                      <span className="border border-border bg-card px-1.5 py-0 font-mono text-[11px] font-semibold tabular-nums text-muted-foreground">
+                        {score}
+                      </span>
                     </div>
-                  </section>
-                )}
-              </div>
+                    <div className="grid grid-cols-2 divide-x divide-border border border-border bg-card text-center">
+                      <div className="px-1 py-1">
+                        <div className="font-mono text-sm font-bold tabular-nums leading-tight text-foreground">
+                          {formatMod(mod)}
+                        </div>
+                        <div className="font-mono text-[10px] uppercase text-muted-foreground">
+                          Mod
+                        </div>
+                      </div>
+                      <div
+                        className={cn(
+                          "px-1 py-1",
+                          isSaveProf &&
+                            "bg-primary/[0.08] dark:bg-primary/[0.15]",
+                        )}
+                        title={
+                          isSaveProf
+                            ? `Competente en salvación de ${ABILITY_META[ab].nameEs}`
+                            : `Salvación de ${ABILITY_META[ab].nameEs}`
+                        }
+                      >
+                        <div
+                          className={cn(
+                            "flex items-center justify-center gap-0.5 font-mono text-sm font-bold tabular-nums leading-tight",
+                            isSaveProf ? "text-primary" : "text-foreground",
+                          )}
+                        >
+                          <span>{formatMod(saveBreakdown.totalMod)}</span>
+                          {saveBreakdown.grantsAdvantage && (
+                            <span className="text-[10px] text-success">V</span>
+                          )}
+                          {saveBreakdown.imposesDisadvantage && (
+                            <span className="text-[10px] text-destructive">
+                              D
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono text-[10px] uppercase text-muted-foreground">
+                          {isSaveProf ? "●" : "○"} Salv
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
 
-              {/* Right Column: 18 Skills, Attacks, Spellbook, Inventory */}
-              <div className="flex flex-col gap-4 md:col-span-7">
-                <section className="rounded-none border border-border bg-card/80 p-3">
-                  <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    <DieIcon die="d20" className="size-3.5 text-dice" />
-                    <span>Habilidades (18)</span>
-                  </h3>
-                  <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-                    {SKILL_ORDER.map((skill) => {
+            {/* 3-Column Dossier Body */}
+            <div className="grid grid-cols-1 min-[960px]:grid-cols-[224px_minmax(0,1fr)_224px] xl:grid-cols-[244px_minmax(0,1fr)_244px]">
+              {/* Left Column: Skills + Senses */}
+              <aside className="order-2 flex flex-col divide-y divide-border border-t border-border bg-sidebar min-[960px]:order-1 min-[960px]:border-t-0 min-[960px]:border-r">
+                <section className="flex flex-col gap-2 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      <span className="text-primary" aria-hidden="true">
+                        —
+                      </span>
+                      Habilidades
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOnlyProficientSkills((prev) => !prev)}
+                      className="rounded-none border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+                    >
+                      {onlyProficientSkills ? "Ver 18" : "Solo comp."}
+                    </button>
+                  </div>
+                  <div className="flex flex-col divide-y divide-border/60">
+                    {visibleSkills.map((skill) => {
                       const tier =
                         character.skillProficiencies[skill] ?? "none";
                       const ab = SKILL_TO_ABILITY[skill];
@@ -595,43 +600,56 @@ export function CharacterSheetDialog({
                         skill,
                         ruleset,
                       );
+                      const isProf = tier !== "none";
                       return (
                         <div
                           key={skill}
-                          className="flex items-center justify-between border-b border-border/50 py-1 text-xs"
+                          className={cn(
+                            "grid grid-cols-[14px_minmax(0,1fr)_28px_32px] items-center gap-1.5 px-1 py-1 text-xs",
+                            isProf &&
+                              "bg-primary/[0.06] dark:bg-primary/[0.12]",
+                          )}
                         >
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className={cn(
-                                "shrink-0 font-mono text-[10px]",
-                                tier === "expertise"
-                                  ? "text-primary"
-                                  : tier === "proficient"
-                                    ? "text-primary"
-                                    : "text-muted-foreground/45",
-                              )}
-                              title={
-                                tier === "expertise"
-                                  ? "Pericia (×2)"
-                                  : tier === "proficient"
-                                    ? "Competencia"
-                                    : "Sin competencia"
-                              }
-                            >
-                              {tier === "expertise"
-                                ? "◆"
+                          <span
+                            className={cn(
+                              "text-center font-mono text-[10px]",
+                              isProf
+                                ? "font-bold text-primary"
+                                : "text-muted-foreground/50",
+                            )}
+                            title={
+                              tier === "expertise"
+                                ? "Pericia (×2)"
                                 : tier === "proficient"
-                                  ? "●"
-                                  : "○"}
-                            </span>
-                            <span className="truncate font-medium">
-                              {SKILL_NAMES_ES[skill]}
-                            </span>
-                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                              {ABILITY_META[ab].shortEs}
-                            </span>
+                                  ? "Competente"
+                                  : "Sin competencia"
+                            }
+                          >
+                            {tier === "expertise"
+                              ? "◆"
+                              : tier === "proficient"
+                                ? "●"
+                                : "○"}
                           </span>
-                          <span className="ml-2 shrink-0 font-mono text-xs font-semibold tabular-nums">
+                          <span
+                            className={cn(
+                              "truncate",
+                              isProf
+                                ? "font-semibold text-foreground"
+                                : "text-foreground/90",
+                            )}
+                          >
+                            {SKILL_NAMES_ES[skill]}
+                          </span>
+                          <span className="text-right font-mono text-[10px] text-muted-foreground">
+                            {ABILITY_META[ab].shortEs}
+                          </span>
+                          <span
+                            className={cn(
+                              "text-right font-mono text-xs font-semibold tabular-nums",
+                              isProf ? "text-primary" : "text-foreground",
+                            )}
+                          >
                             {formatMod(breakdown.totalMod)}
                           </span>
                         </div>
@@ -640,130 +658,354 @@ export function CharacterSheetDialog({
                   </div>
                 </section>
 
-                <section className="rounded-none border border-border bg-card/80 p-3">
-                  <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    <SwordsIcon className="size-3.5 text-destructive" />
-                    <span>Ataques y combate</span>
-                  </h3>
-                  <div className="flex flex-col gap-1.5">
-                    {attacks.map((atk) => (
-                      <div
-                        key={atk.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-border/70 bg-background/70 px-2.5 py-1.5 text-xs"
-                      >
-                        <span className="font-medium text-foreground">
-                          {atk.nameEs}
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-                          <span>{formatMod(atk.attackBonus)} al impacto ·</span>
-                          <DieIcon
-                            die={parseDieType(atk.damageDice)}
-                            className="size-3.5 text-dice"
-                          />
-                          <span className="text-foreground">
-                            {atk.damageDice}
-                          </span>
-                          <span>{atk.damageType}</span>
-                        </span>
-                      </div>
-                    ))}
+                <section className="flex flex-col gap-1.5 p-3">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    <span className="mr-1 text-primary" aria-hidden="true">
+                      —
+                    </span>
+                    Sentidos y pasivas
+                  </span>
+                  <div className="flex items-center justify-between border border-border bg-card px-2 py-1 text-[11px]">
+                    <span className="text-muted-foreground">
+                      Percepción pasiva
+                    </span>
+                    <span className="font-mono font-bold tabular-nums text-foreground">
+                      {passivePerception}
+                    </span>
                   </div>
+                  <div className="flex items-center justify-between border border-border bg-card px-2 py-1 text-[11px]">
+                    <span className="text-muted-foreground">
+                      Investigación pasiva
+                    </span>
+                    <span className="font-mono font-bold tabular-nums text-foreground">
+                      {passiveInvestigation}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border border-border bg-card px-2 py-1 text-[11px]">
+                    <span className="text-muted-foreground">
+                      Perspicacia pasiva
+                    </span>
+                    <span className="font-mono font-bold tabular-nums text-foreground">
+                      {passiveInsight}
+                    </span>
+                  </div>
+                  {speciesSummary.sizeEs && (
+                    <p className="pt-1 text-[11px] text-muted-foreground">
+                      · Tamaño {speciesSummary.sizeEs} · Vel.{" "}
+                      {speciesSummary.speedMeters}
+                    </p>
+                  )}
                 </section>
+              </aside>
 
-                {(spellStats ||
-                  spellSlotEntries.length > 0 ||
-                  (character.knownSpells?.length ?? 0) > 0) && (
-                  <section className="rounded-none border border-border bg-card/80 p-3">
-                    <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                      <BookOpenIcon className="size-3.5 text-dice" />
-                      <span>Grimorio y conjuros</span>
-                    </h3>
-                    {spellStats && (
-                      <div className="mb-2 flex flex-wrap gap-2 font-mono text-[11px] text-muted-foreground">
-                        <span className="rounded-none border border-border px-2 py-0.5">
-                          Aptitud: {ABILITY_META[spellStats.ability].shortEs}
+              {/* Center Column: Tabs */}
+              <div className="order-1 flex min-w-0 flex-col bg-card min-[960px]:order-2">
+                <div
+                  role="tablist"
+                  aria-label="Secciones del dossier"
+                  className="flex flex-nowrap overflow-x-auto border-b border-border bg-background [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {tabs.map((tab) => {
+                    const selected = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={cn(
+                          "relative inline-flex shrink-0 items-center gap-1 border-r border-border/60 px-2.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-1.5 sm:px-3.5",
+                          selected
+                            ? "bg-card text-foreground after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-primary after:content-['']"
+                            : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                        )}
+                      >
+                        {tab.shortLabel ? (
+                          <>
+                            <span className="sm:hidden">{tab.shortLabel}</span>
+                            <span className="hidden sm:inline">{tab.label}</span>
+                          </>
+                        ) : (
+                          <span>{tab.label}</span>
+                        )}
+                        {typeof tab.count === "number" && tab.count > 0 && (
+                          <span className="font-mono text-[10px] tabular-nums opacity-70">
+                            {tab.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex-1 p-4">
+                  {activeTab === "combate" && (
+                    <DossierCombateTab
+                      character={character}
+                      attacks={attacks}
+                      spellStats={spellStats}
+                    />
+                  )}
+                  {activeTab === "magia" && (
+                    <DossierMagiaTab
+                      character={character}
+                      spellStats={spellStats}
+                    />
+                  )}
+                  {activeTab === "equipo" && (
+                    <DossierEquipoTab
+                      character={character}
+                      effectiveAc={effectiveAc}
+                      goldPo={goldPo}
+                      economyBusy={economyBusy}
+                      onQuickEquipToggle={onQuickEquipToggle}
+                    />
+                  )}
+                  {activeTab === "rasgos" && (
+                    <DossierRasgosTab character={character} />
+                  )}
+                  {activeTab === "perfil" && (
+                    <DossierPerfilTab
+                      character={character}
+                      campaignId={campaignId}
+                      events={events}
+                      memoryFacts={memoryFacts}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Right Column: Resources, Defenses, Progression, Signature */}
+              <aside className="order-3 flex flex-col divide-y divide-border border-t border-border bg-sidebar min-[960px]:border-t-0 min-[960px]:border-l">
+                <section className="flex flex-col gap-2 p-3">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    <span className="mr-1 text-primary" aria-hidden="true">
+                      —
+                    </span>
+                    Recursos
+                  </span>
+
+                  {spellSlotEntries.map(([lvl, pool]) => (
+                    <div
+                      key={`slot-${lvl}`}
+                      className="flex flex-col gap-1 border border-border bg-card px-2.5 py-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium text-foreground">
+                          Espacios Nv.{lvl}
                         </span>
-                        <span className="rounded-none border border-border px-2 py-0.5 text-foreground">
-                          CD salvación: {spellStats.spellSaveDc}
-                        </span>
-                        <span className="rounded-none border border-border px-2 py-0.5 text-foreground">
-                          Ataque conjuro:{" "}
-                          {formatMod(spellStats.spellAttackBonus)}
+                        <span className="font-mono font-bold tabular-nums text-dice">
+                          {pool.current}/{pool.max}
                         </span>
                       </div>
-                    )}
-                    {spellSlotEntries.length > 0 && (
-                      <div className="mb-2 flex flex-wrap gap-1.5">
-                        {spellSlotEntries.map(([lvl, slot]) => (
+                      <div className="flex items-center gap-1">
+                        {Array.from({ length: pool.max }, (_, idx) => (
                           <span
-                            key={lvl}
-                            className="rounded-none border border-dice/35 bg-dice/10 px-2 py-0.5 font-mono text-[11px] text-dice"
-                          >
-                            Nv.{lvl}: {slot.current}/{slot.max}
-                          </span>
+                            key={idx}
+                            aria-hidden="true"
+                            className={cn(
+                              "h-1.5 flex-1 border border-dice/60",
+                              idx < pool.current ? "bg-dice" : "bg-transparent",
+                            )}
+                          />
                         ))}
                       </div>
-                    )}
-                    {character.knownSpells &&
-                      character.knownSpells.length > 0 && (
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {character.knownSpells.map((slug) => (
-                            <SpellCard key={slug} slug={slug} />
-                          ))}
-                        </div>
-                      )}
-                  </section>
-                )}
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        Recarga: Descanso largo
+                      </span>
+                    </div>
+                  ))}
 
-                <section className="rounded-none border border-border bg-card/80 p-3">
-                  <h3 className="mb-2 flex items-center gap-1.5 font-serif text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                    <BackpackIcon className="size-3.5 text-success" />
-                    <span>Equipo e inventario ({character.inventory.length})</span>
-                  </h3>
-                  {character.inventory.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      Mochila vacía.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                      {character.inventory.map((item) => {
-                        const normalizedId = item.itemId.trim().toLowerCase();
-                        const isArmorOrShield = isStandardArmorId(normalizedId);
-                        const isEquipped =
-                          item.quantity > 0 &&
-                          (normalizedId === "shield"
-                            ? shieldEquipped
-                            : isArmorOrShield
-                              ? equippedArmorId === normalizedId
-                              : Boolean(item.equipped));
-                        return (
-                          <div
-                            key={item.itemId}
-                            className="flex items-center justify-between gap-2 rounded-none border border-border/60 bg-background/60 px-2.5 py-1 text-xs"
-                          >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="truncate">{item.name}</span>
-                              {isEquipped && (
-                                <span className="shrink-0 rounded-none border border-success/40 bg-success/15 px-1 py-0.5 font-mono text-[10px] font-medium text-success">
-                                  [Equipado]
-                                </span>
-                              )}
-                            </div>
-                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                              ×{item.quantity}
-                            </span>
-                          </div>
-                        );
-                      })}
+                  {featureUseEntries.map(([key, pool]) => (
+                    <div
+                      key={`use-${key}`}
+                      className="flex flex-col gap-1 border border-border bg-card px-2.5 py-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate font-medium text-foreground">
+                          {getFeatureResourceLabelEs(character, key)}
+                        </span>
+                        <span className="shrink-0 font-mono font-bold tabular-nums text-primary">
+                          {pool.current}/{pool.max}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {Array.from({ length: pool.max }, (_, idx) => (
+                          <span
+                            key={idx}
+                            aria-hidden="true"
+                            className={cn(
+                              "h-1.5 flex-1 border border-primary/55",
+                              idx < pool.current
+                                ? "bg-primary"
+                                : "bg-transparent",
+                            )}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        Recarga:{" "}
+                        {pool.recharge === "short"
+                          ? "Descanso corto"
+                          : "Descanso largo"}
+                      </span>
+                    </div>
+                  ))}
+
+                  {character.hitDice && (
+                    <div className="flex flex-col gap-1 border border-border bg-card px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                          <DieIcon
+                            die={parseDieType(character.hitDice.die)}
+                            className="size-3 text-dice"
+                          />
+                          Dados de golpe ({character.hitDice.die})
+                        </span>
+                        <span className="font-mono font-bold tabular-nums text-dice">
+                          {character.hitDice.current}/{character.hitDice.max}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        Recarga: Descanso largo
+                      </span>
                     </div>
                   )}
                 </section>
-              </div>
+
+                <section className="flex flex-col gap-1.5 p-3 text-[11px]">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    <span className="mr-1 text-primary" aria-hidden="true">
+                      —
+                    </span>
+                    Defensas y estado
+                  </span>
+                  <div className="text-muted-foreground">
+                    <strong className="font-medium text-foreground">
+                      Resistencias:
+                    </strong>{" "}
+                    {character.resistances && character.resistances.length > 0
+                      ? character.resistances.join(", ")
+                      : "Ninguna"}
+                  </div>
+                  <div className="text-muted-foreground">
+                    <strong className="font-medium text-foreground">
+                      Armadura:
+                    </strong>{" "}
+                    {getArmorSummaryEs(character)}
+                  </div>
+                  {hasConditions ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {(character.exhaustionLevel ?? 0) > 0 && (
+                        <span className="rounded-none border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                          Agotamiento Nv.{character.exhaustionLevel}
+                        </span>
+                      )}
+                      {character.conditions.map((c) => (
+                        <span
+                          key={c}
+                          className="rounded-none border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
+                        >
+                          {CONDITION_LABELS_ES[c] ?? c}
+                        </span>
+                      ))}
+                      {character.concentratingOn && (
+                        <span className="inline-flex items-center gap-1 rounded-none border border-dice/40 bg-dice/10 px-1.5 py-0.5 text-[10px] font-medium text-dice">
+                          <SparklesIcon className="size-2.5" />
+                          {character.concentratingOn}
+                        </span>
+                      )}
+                      {character.activeEffects?.map((eff) => (
+                        <span
+                          key={eff.id}
+                          className="rounded-none border border-success/35 bg-success/10 px-1.5 py-0.5 text-[10px] text-success"
+                        >
+                          {eff.labelEs}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-muted-foreground">
+                      <strong className="font-medium text-foreground">
+                        Condiciones:
+                      </strong>{" "}
+                      Ninguna activa
+                    </div>
+                  )}
+                </section>
+
+                <section className="flex flex-col gap-2 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      <span className="mr-1 text-primary" aria-hidden="true">
+                        —
+                      </span>
+                      Progresión
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-foreground">
+                      Nv. {character.level}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden bg-muted">
+                    <div
+                      className={cn(
+                        "h-full transition-all",
+                        canLevelUp ? "bg-success" : "bg-primary",
+                      )}
+                      style={{ width: `${xpPct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-muted-foreground">
+                    <span>{currentXp.toLocaleString("es-AR")} PX</span>
+                    <span>
+                      {nextLevelXp !== null
+                        ? `Próx: ${nextLevelXp.toLocaleString("es-AR")}`
+                        : "Máx."}
+                    </span>
+                  </div>
+                  {(canLevelUp || (showDevEventLog && canUseMilestone)) &&
+                    onOpenLevelUp &&
+                    character.level < 20 && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={canLevelUp ? "default" : "outline"}
+                        onClick={() => onOpenLevelUp(character.id)}
+                        className="h-7 w-full gap-1 rounded-none text-[11px]"
+                      >
+                        <ArrowUpCircleIcon className="size-3" />
+                        <span>
+                          {canLevelUp
+                            ? `Subir a Nv. ${character.level + 1}`
+                            : "Subir por hito"}
+                        </span>
+                      </Button>
+                    )}
+                </section>
+
+                {profile && (
+                  <section className="flex flex-col gap-1.5 p-3">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      <span className="mr-1 text-primary" aria-hidden="true">
+                        —
+                      </span>
+                      Firma del personaje
+                    </span>
+                    <p className="font-serif text-xs italic leading-relaxed text-foreground">
+                      {profile.mottoEs}
+                    </p>
+                    <p className="text-[11px] leading-snug text-muted-foreground">
+                      {profile.signatureEs}
+                    </p>
+                  </section>
+                )}
+              </aside>
             </div>
           </div>
 
           {/* Footer */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card/75 px-5 py-2.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-sidebar px-4 py-2">
             <span className="font-mono text-[10px] text-muted-foreground">
               SRD 5.2.1 · {ruleset}
               {character.hitDice ? ` · Dado ${character.hitDice.die}` : ""}

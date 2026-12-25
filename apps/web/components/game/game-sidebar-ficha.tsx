@@ -5,10 +5,13 @@ import {
   STANDARD_ARMORS,
   XP_THRESHOLDS_BY_LEVEL,
   canCharacterLevelUp,
+  deriveCharacterAttacks,
   getAbilityModifier,
   getCheckModifier,
   getEffectiveAc,
   getEffectiveSpeed,
+  getProficiencyBonus,
+  getSavingThrowModifier,
   getSpellcastingStats,
   getXpForNextLevel,
   isStandardArmorId,
@@ -54,6 +57,17 @@ import {
 } from "@/components/game/game-sidebar-spell-tile";
 import { Button } from "@/components/ui/button";
 import { useSensoryUI } from "@/components/ui/sensory-ui/config/provider";
+import {
+  ABILITY_META,
+  ABILITY_ORDER,
+  formatAttackRangeEs,
+  formatDamageTypeShortEs,
+  formatMod,
+  getAttackMasteryMeta,
+  getDossierProfile,
+  getFeatureResourceLabelEs,
+  getPrimaryAbilitiesForCharacter,
+} from "@/lib/game/character-dossier";
 import { downloadJsonFile, slugifyFilename } from "@/lib/game/browser-files";
 import { serializeCharacterExport } from "@/lib/game/character-exchange";
 import { getActorOwnerMember, type RoomState } from "@/lib/game/permissions";
@@ -138,8 +152,10 @@ export function GameSidebarFicha({
   typingActorIds?: ReadonlySet<string>;
   combatActive: boolean;
   showDevEventLog: boolean;
-  fichaTab: "habilidades" | "magia" | "equipo" | "todo";
-  onFichaTabChange: (tab: "habilidades" | "magia" | "equipo" | "todo") => void;
+  fichaTab: "combate" | "habilidades" | "magia" | "equipo" | "todo";
+  onFichaTabChange: (
+    tab: "combate" | "habilidades" | "magia" | "equipo" | "todo",
+  ) => void;
   merchantContext: { available: boolean; reasonEs?: string };
   showAddMember: boolean;
   onSetShowAddMember: React.Dispatch<React.SetStateAction<boolean>>;
@@ -208,12 +224,26 @@ export function GameSidebarFicha({
       : 0;
   const activeEffAc = getEffectiveAc(activeChar);
   const activeEffSpeed = getEffectiveSpeed(activeChar);
+  const pb = getProficiencyBonus(activeChar.level);
+  const initiativeMod = getAbilityModifier(activeChar.abilities.dex);
+  const profile = getDossierProfile(activeChar);
+  const primaryAbilities = new Set(getPrimaryAbilitiesForCharacter(activeChar));
+  const attacks = deriveCharacterAttacks(activeChar);
+  const featureUseEntries = Object.entries(activeChar.featureUses ?? {});
+  const passivePerception =
+    10 + getCheckModifier(activeChar, "perception", state.ruleset).totalMod;
+  const heroRimStyle = profile
+    ? ({
+        backgroundImage: `linear-gradient(115deg, var(--card) 0%, color-mix(in oklch, ${profile.rimOklch} 8%, var(--card)) 100%)`,
+      } as React.CSSProperties)
+    : undefined;
 
   return (
     <>
-      {/* IDENTIDAD: avatar + nombre + especie/clase + icono de clase + modo de tiradas */}
+      {/* IDENTIDAD: avatar + nombre + especie/clase + cita + modo de tiradas */}
       <section
         aria-label="Identidad del personaje activo"
+        style={heroRimStyle}
         className="flex flex-col gap-2 px-2.5 py-2.5"
       >
         <div className="flex items-center justify-between gap-2">
@@ -264,10 +294,10 @@ export function GameSidebarFicha({
                 onOpenSheetModal();
               }}
               className="h-6 shrink-0 rounded-none px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
-              title="Abrir hoja completa de personaje (habilidades, salvaciones y grimorio)"
+              title="Abrir dossier completo de personaje (combate, habilidades, grimorio y perfil)"
             >
               <Maximize2Icon className="size-3" />
-              Expandir
+              Dossier
             </Button>
           </div>
         </div>
@@ -276,6 +306,8 @@ export function GameSidebarFicha({
             <EditorialPortraitSlot
               compact
               characterClass={activeChar.className}
+              level={activeChar.level}
+              rimColor={profile?.rimOklch}
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -295,6 +327,14 @@ export function GameSidebarFicha({
                 {activeChar.species} · {activeChar.className} Nv.{" "}
                 {activeChar.level}
               </p>
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                <span className="rounded-none border border-border bg-background/85 px-1 py-0 font-mono text-[10px] font-medium tabular-nums text-muted-foreground">
+                  Comp. +{pb}
+                </span>
+                <span className="rounded-none border border-border bg-background/85 px-1 py-0 font-mono text-[10px] font-medium tabular-nums text-muted-foreground">
+                  Inic. {formatMod(initiativeMod)}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -362,6 +402,11 @@ export function GameSidebarFicha({
             </button>
           </div>
         </div>
+        {profile && (
+          <blockquote className="border-l-2 border-l-primary/70 pl-2 font-serif text-xs italic leading-snug text-foreground/90">
+            {profile.mottoEs}
+          </blockquote>
+        )}
       </section>
 
       {/* Barra de integrantes de la mesa local + botón + Sumar PJ */}
@@ -990,10 +1035,11 @@ export function GameSidebarFicha({
       <div
         role="tablist"
         aria-label="Secciones de la ficha"
-        className="grid grid-cols-4 bg-background/80"
+        className="grid grid-cols-5 bg-background/80"
       >
         {(
           [
+            { id: "combate" as const, label: "Comb." },
             { id: "habilidades" as const, label: "Habil." },
             {
               id: "magia" as const,
@@ -1007,7 +1053,7 @@ export function GameSidebarFicha({
             },
             { id: "todo" as const, label: "Todo" },
           ] as ReadonlyArray<{
-            id: "habilidades" | "magia" | "equipo" | "todo";
+            id: "combate" | "habilidades" | "magia" | "equipo" | "todo";
             label: string;
             count?: number;
           }>
@@ -1040,6 +1086,102 @@ export function GameSidebarFicha({
           );
         })}
       </div>
+
+      {/* COMBATE: ataques rápidos + recursos de clase */}
+      {(fichaTab === "combate" || fichaTab === "todo") && (
+        <section
+          aria-label="Combate y recursos"
+          className="flex flex-col gap-2 px-2.5 py-2.5"
+        >
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+            <span className="text-primary" aria-hidden="true">
+              —
+            </span>
+            Ataques rápidos
+          </span>
+          <div className="flex flex-col gap-1.5">
+            {attacks.map((atk) => {
+              const mastery = getAttackMasteryMeta(activeChar, atk);
+              return (
+                <div
+                  key={atk.id}
+                  className="flex items-center justify-between gap-2 border border-border bg-background/70 px-2 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-foreground">
+                      {atk.nameEs}
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-muted-foreground">
+                      {formatAttackRangeEs(atk)}
+                      {mastery?.active ? ` · ${mastery.labelEs}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-primary">
+                      {formatMod(atk.attackBonus)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums text-foreground">
+                      <DieIcon
+                        die={parseDieType(atk.damageDice)}
+                        className="size-3 text-dice"
+                      />
+                      {atk.damageDice}{" "}
+                      <span className="font-normal text-muted-foreground">
+                        {formatDamageTypeShortEs(atk.damageType)}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {featureUseEntries.length > 0 && (
+            <div className="mt-1 flex flex-col gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                <span className="text-primary" aria-hidden="true">
+                  —
+                </span>
+                Recursos de clase
+              </span>
+              {featureUseEntries.map(([key, pool]) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between gap-2 border border-border bg-background/70 px-2 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[11px] font-medium text-foreground">
+                      {getFeatureResourceLabelEs(activeChar, key)}
+                    </div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      {pool.recharge === "short" ? "Corto" : "Largo"}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="inline-flex items-center gap-0.5">
+                      {Array.from({ length: pool.max }, (_, idx) => (
+                        <span
+                          key={idx}
+                          aria-hidden="true"
+                          className={cn(
+                            "inline-block size-2 border border-primary/60",
+                            idx < pool.current
+                              ? "bg-primary"
+                              : "bg-transparent",
+                          )}
+                        />
+                      ))}
+                    </span>
+                    <span className="font-mono text-[11px] font-bold tabular-nums text-foreground">
+                      {pool.current}/{pool.max}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* MAGIA */}
       {spellStats && (fichaTab === "magia" || fichaTab === "todo") && (
@@ -1245,27 +1387,48 @@ export function GameSidebarFicha({
             Habilidades
           </span>
           <div className="grid grid-cols-6 gap-px rounded-none border border-border bg-border text-center font-mono tabular-nums">
-            {(
-              [
-                ["FUE", activeChar.abilities.str],
-                ["DES", activeChar.abilities.dex],
-                ["CON", activeChar.abilities.con],
-                ["INT", activeChar.abilities.int],
-                ["SAB", activeChar.abilities.wis],
-                ["CAR", activeChar.abilities.cha],
-              ] as const
-            ).map(([label, score]) => {
+            {ABILITY_ORDER.map((ab) => {
+              const score = activeChar.abilities[ab];
               const mod = getAbilityModifier(score);
+              const isPrimary = primaryAbilities.has(ab);
+              const isSaveProf =
+                activeChar.savingThrowProficiencies.includes(ab);
+              const saveBreakdown = getSavingThrowModifier(
+                activeChar,
+                ab,
+                state.ruleset,
+              );
               return (
                 <div
-                  key={label}
-                  className="rounded-none bg-background/85 py-1"
+                  key={ab}
+                  title={
+                    isSaveProf
+                      ? `Competente en salvación de ${ABILITY_META[ab].nameEs} (${formatMod(saveBreakdown.totalMod)})`
+                      : `Salvación de ${ABILITY_META[ab].nameEs} (${formatMod(saveBreakdown.totalMod)})`
+                  }
+                  className={cn(
+                    "relative rounded-none py-1",
+                    isPrimary
+                      ? "border-t-2 border-t-primary bg-primary/[0.06] dark:bg-primary/[0.14]"
+                      : "bg-background/85",
+                  )}
                 >
-                  <div className="font-sans text-[10px] font-medium text-muted-foreground">
-                    {label}
+                  {isSaveProf && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+                    />
+                  )}
+                  <div
+                    className={cn(
+                      "font-sans text-[10px] font-medium",
+                      isPrimary ? "text-primary" : "text-muted-foreground",
+                    )}
+                  >
+                    {ABILITY_META[ab].shortEs}
                   </div>
                   <div className="text-xs font-semibold">
-                    {mod >= 0 ? `+${mod}` : mod}
+                    {formatMod(mod)}
                   </div>
                   <div className="text-[10px] text-muted-foreground">
                     {score}
@@ -1293,6 +1456,20 @@ export function GameSidebarFicha({
                 </span>
               );
             })}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+            <div className="flex items-center justify-between border border-border bg-background/70 px-2 py-1 text-[11px]">
+              <span className="text-muted-foreground">Perc. pasiva</span>
+              <span className="font-mono font-bold tabular-nums text-foreground">
+                {passivePerception}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border border-border bg-background/70 px-2 py-1 text-[11px]">
+              <span className="text-muted-foreground">Iniciativa</span>
+              <span className="font-mono font-bold tabular-nums text-foreground">
+                {formatMod(initiativeMod)}
+              </span>
+            </div>
           </div>
         </section>
       )}
@@ -1376,10 +1553,52 @@ export function GameSidebarFicha({
         </section>
       )}
 
+      {/* PERFIL (compacto dentro de Todo) */}
+      {profile && fichaTab === "todo" && (
+        <section
+          aria-label="Perfil del personaje"
+          className="flex flex-col gap-2 px-2.5 py-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+              <span className="text-primary" aria-hidden="true">
+                —
+              </span>
+              Perfil
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                playSound("interaction.tap");
+                onOpenSheetModal();
+              }}
+              className="font-mono text-[10px] text-primary underline underline-offset-2 hover:opacity-80"
+            >
+              Abrir dossier completo
+            </button>
+          </div>
+          <div className="flex flex-col gap-1 border border-border bg-background/70 px-2.5 py-2 text-[11px]">
+            <p className="text-foreground">
+              <strong className="font-medium text-muted-foreground">
+                Carácter:
+              </strong>{" "}
+              {profile.personalityEs}
+            </p>
+            <p className="text-muted-foreground">
+              <strong className="font-medium text-foreground">
+                Bajo presión:
+              </strong>{" "}
+              {profile.underPressureEs}
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* DESCANSOS */}
       {!state.combat?.active &&
         onQuickAction &&
-        (fichaTab === "equipo" ||
+        (fichaTab === "combate" ||
+          fichaTab === "equipo" ||
           fichaTab === "habilidades" ||
           fichaTab === "todo") && (
           <section
